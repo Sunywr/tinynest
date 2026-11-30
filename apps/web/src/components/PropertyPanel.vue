@@ -299,9 +299,14 @@ function commit() {
 </template>
 
 <style scoped>
+.asset-detail-card { padding: 12px clamp(14px, 2vw, 20px); }
 .property-summary { display: grid; gap: 5px 12px; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); width: 100%; text-align: start; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); padding: 10px 0; }
 .property-summary span { display: grid; color: var(--muted); }
 .property-summary b { color: var(--text); }
+@media (max-width: 560px) {
+  .property-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+  .property-summary > strong { grid-column: 1 / -1; }
+}
 .property-trigger, .property-header, .property-actions { display: flex; align-items: center; gap: 10px; }
 .property-trigger, .property-header { justify-content: space-between; }
 .property-trigger { width: 100%; color: inherit; text-align: left; background: none; border: 0; padding: 0; min-height: var(--touch-min); }

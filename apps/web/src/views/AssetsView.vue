@@ -303,11 +303,18 @@ onMounted(() => void load())
         </div>
         <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)"
           class="investment-list-controls">
-          <button type="button" class="btn-quiet investment-sort" :disabled="loading"
-            @click="load(1, investmentOrder === 'desc' ? 'asc' : investmentOrder === 'asc' ? 'dividend_desc' : 'desc')">
-            <component :is="investmentOrder === 'asc' ? ArrowUpNarrowWide : ArrowDownWideNarrow" :size="17" aria-hidden="true" />
-            {{ investmentOrder === 'dividend_desc' ? '股息率从高到低' : investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}
-          </button>
+          <div class="investment-sort-actions">
+            <button type="button" class="btn-quiet investment-sort" :disabled="loading"
+              :aria-pressed="investmentOrder !== 'dividend_desc'"
+              @click="load(1, investmentOrder === 'desc' ? 'asc' : 'desc')">
+              <component :is="investmentOrder === 'asc' ? ArrowUpNarrowWide : ArrowDownWideNarrow" :size="17" aria-hidden="true" />
+              {{ investmentOrder === 'asc' ? '收益率从低到高' : '收益率从高到低' }}
+            </button>
+            <button type="button" class="btn-quiet investment-sort" :disabled="loading"
+              :aria-pressed="investmentOrder === 'dividend_desc'" @click="load(1, 'dividend_desc')">
+              <ArrowDownWideNarrow :size="17" aria-hidden="true" /> 股息率从高到低
+            </button>
+          </div>
           <nav v-if="investmentPages > 1" class="investment-pagination" aria-label="投资资产分页">
             <button type="button" class="icon-btn" aria-label="上一页" :disabled="loading || investmentPage === 1"
               @click="load(investmentPage - 1)"><ChevronLeft :size="20" aria-hidden="true" /></button>
@@ -585,6 +592,14 @@ onMounted(() => void load())
   flex-wrap: wrap;
   gap: 8px 12px;
   margin-block: 10px;
+}
+.investment-sort-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.investment-sort[aria-pressed="true"] {
+  border-color: var(--primary);
 }
 .investment-sort, .investment-pagination, .investment-page-count {
   display: inline-flex;

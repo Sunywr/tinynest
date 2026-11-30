@@ -206,6 +206,17 @@ func TestInvestmentOverviewUsesHoldingDividendsForMissingAccountTotal(t *testing
 	if got := number(inv["total_dividends_minor"]); got != 12345 {
 		t.Fatalf("total_dividends_minor = %d, want 12345", got)
 	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO investment_history
+		(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,dividend_holding_id)
+		SELECT household_id,1,account_id,'2026-01-21','dividend',20000,'[股息差别税:10.00]',id
+		FROM investment_holdings WHERE id='div-holding'`); err != nil {
+		t.Fatal(err)
+	}
+	body = c.mustOK("GET", "/api/v1/accounts?include=investments", nil)
+	inv = body["investments"].(map[string]any)
+	if got := number(inv["total_dividends_minor"]); got != 19000 {
+		t.Fatalf("total_dividends_minor with linked PFM history = %d, want 19000", got)
+	}
 }
 
 func TestInvestmentOverviewPaginate(t *testing.T) {

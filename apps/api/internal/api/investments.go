@@ -318,6 +318,12 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		acc := &accounts[idx]
 		h := holdings[i]
 		summarizeHoldingDividends(&h, operations[h.ID], importedDividends[h.ID], today)
+		// The account total already includes its snapshot dividends.
+		acc.DividendsMinor += h.ObservedDividendsMinor - h.DividendsMinor
+		h.DividendsMinor = h.ObservedDividendsMinor
+		h.DividendYieldBP = invBasisPoints(h.DividendsMinor, h.CostMinor)
+		h.TotalReturnMinor = h.UnrealizedPNLMinor + h.DividendsMinor
+		h.TotalReturnBP = invBasisPoints(h.TotalReturnMinor, h.CostMinor)
 		h.AnnualReturns = annualByHolding[h.ID]
 		if h.MarketValueMinor > 0 {
 			// Weight is filled after the account total is known below.
