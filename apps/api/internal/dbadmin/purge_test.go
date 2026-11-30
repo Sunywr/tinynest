@@ -54,6 +54,14 @@ func seedAll(t *testing.T, admin *Admin) fixture {
 	ctx := context.Background()
 	f := fixture{household: "hh1", user: "usr1", member: "mem1", account: "acct1"}
 	mustExec(t, admin, `INSERT INTO households (id, name) VALUES (?, ?)`, f.household, "我的小家")
+	mustExec(t, admin, `INSERT INTO pfm_sync_households (household_id, enabled) VALUES (?,1)`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_inbox(household_id,event_id,transaction_id,payload_digest) VALUES (?,'fixture','fixture','fixture')`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_links(household_id,pfm_row_id,transaction_id) VALUES (?,1,'fixture')`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_repayments(household_id,pfm_row_id,debt_id,next_status) VALUES (?,1,1,0)`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_bill_choices(household_id,transaction_id,pfm_debt_id) VALUES (?,'fixture',1)`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_bindings(household_id,kind,local_id,pfm_id) VALUES (?,'cash','fixture',1)`, f.household)
+	mustExec(t, admin, `INSERT INTO pfm_sync_outbox (household_id, operation, transaction_id, payload_json) VALUES (?,'create','fixture','{}')`, f.household)
+
 	mustExec(t, admin, `INSERT INTO users (id, household_id, username, password_hash, role, status) VALUES (?,?,?,?,?,?)`,
 		f.user, f.household, "admin", "$argon2id$fake", "admin", "active")
 	mustExec(t, admin, `INSERT INTO users (id, household_id, username, password_hash, role, status) VALUES (?,?,?,?,?,?)`,

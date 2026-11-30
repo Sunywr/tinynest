@@ -17,7 +17,14 @@ const memberNames = computed(() => new Map(session.members.value.map(member => [
 const emit = defineEmits<{
   edit: [transaction: Transaction]
   remove: [transaction: Transaction]
+  chooseBill: [transaction: Transaction]
 }>()
+
+const syncLabels: Record<string, string> = {
+  pending: '待同步至 PFM', bill_required: '等待选择 PFM 账单', unmapped: '等待账户或分类映射',
+  conflict: 'PFM 同步冲突', unsupported: '待核对 PFM 流水',
+  retry: 'PFM 同步待重试',
+}
 
 type Group = {
   day: string
@@ -124,6 +131,9 @@ onBeforeUnmount(cancelPress)
               <span class="tx-name">{{ title(tx) }}</span>
                 <span v-if="subtitle(tx)" class="tx-category" :title="subtitle(tx)">{{ subtitle(tx) }}</span>
                 <span v-if="tx.budget_name" class="tx-category">{{ tx.budget_name }}</span>
+                <span v-if="tx.pfm_sync && syncLabels[tx.pfm_sync.state]" class="tx-category">
+                  {{ syncLabels[tx.pfm_sync.state] }}
+                </span>
                 <span v-if="tx.source_metadata?.labels.length" class="tx-tags" :title="tx.source_metadata.labels.join(' · ')">
                   <span v-for="label in tx.source_metadata.labels.slice(0, 3)" :key="label">{{ label }}</span>
                   <span v-if="tx.source_metadata.labels.length > 3">+{{ tx.source_metadata.labels.length - 3 }}</span>
@@ -131,6 +141,8 @@ onBeforeUnmount(cancelPress)
             </span>
             <span class="tx-amount" :class="amountClass(tx)">{{ amountText(tx) }}</span>
           </button>
+          <button v-if="canWrite && tx.pfm_sync?.state === 'bill_required'" type="button" class="btn-quiet"
+            @click="emit('chooseBill', tx)">选账单</button>
           <button v-if="canWrite" type="button" class="tx-more" :aria-label="`更多操作：${subtitle(tx) || title(tx)}`"
             @click.stop="emit('remove', tx)">
             <Ellipsis :size="18" aria-hidden="true" />

@@ -193,7 +193,10 @@ func (a *API) saveTransfer(r *http.Request, tx *sql.Tx, p Principal, in transfer
 	if err := insertTransactionRow(r.Context(), tx, p.HouseholdID, values, txID, entryID, in.Key, p.Username); err != nil {
 		return err
 	}
-	return audit(r.Context(), tx, p, "create_transfer", "transaction", txID, "")
+	if err := audit(r.Context(), tx, p, "create_transfer", "transaction", txID, ""); err != nil {
+		return err
+	}
+	return enqueuePFMLedgerEvent(r.Context(), tx, p.HouseholdID, "create", txID, "")
 }
 
 // --- POST /transactions -----------------------------------------------------
@@ -279,7 +282,10 @@ func (a *API) handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
 		if err := insertTransactionRow(r.Context(), tx, p.HouseholdID, values, txID, entryID, key, p.Username); err != nil {
 			return err
 		}
-		return audit(r.Context(), tx, p, "create_transaction", "transaction", txID, "")
+		if err := audit(r.Context(), tx, p, "create_transaction", "transaction", txID, ""); err != nil {
+			return err
+		}
+		return enqueuePFMLedgerEvent(r.Context(), tx, p.HouseholdID, "create", txID, "")
 	})
 	if err != nil && key != "" && replayID == "" {
 		if committed, lookupErr := a.lookupReplay(r, p.HouseholdID, key); lookupErr == nil && committed != "" {
@@ -476,9 +482,17 @@ func (a *API) handleListTransactions(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, err)
 		return
 	}
+	syncStates, err := a.listPFMSyncStates(r.Context(), p.HouseholdID, ids)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
 	for i, id := range ids {
 		if details := metadata[id]; details != nil {
 			items[i]["source_metadata"] = details
+		}
+		if state := syncStates[id]; state != "" {
+			items[i]["pfm_sync"] = pfmSyncStatus{State: state}
 		}
 	}
 	writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nextCursor})
@@ -526,6 +540,14 @@ func (a *API) handleGetTransaction(w http.ResponseWriter, r *http.Request) {
 		out["source_metadata"] = details
 	}
 	out["journal_lines"] = lines
+	status, err := a.loadPFMSyncStatus(r.Context(), p.HouseholdID, row.ID)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	if status != nil {
+		out["pfm_sync"] = status
+	}
 	writeJSON(w, 200, out)
 }
 
@@ -636,12 +658,22 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		MemberID    *string `json:"member_id"`
 		BudgetID    *string `json:"budget_id"`
 		Note        *string `json:"note"`
+		PFMBillID   *string `json:"pfm_bill_id"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "invalid_request", "请求格式不正确")
 		return
 	}
 	oldID := r.PathValue("id")
+	if in.PFMBillID != nil {
+		if in.Type != nil || in.AmountMinor != nil || in.OccurredOn != nil || in.CategoryID != nil ||
+			in.AccountID != nil || in.ToAccountID != nil || in.MemberID != nil || in.BudgetID != nil || in.Note != nil {
+			writeErr(w, 400, "invalid_request", "请选择账单后单独提交")
+			return
+		}
+		a.choosePFMSyncBill(w, r, p, oldID, *in.PFMBillID)
+		return
+	}
 	newIDValue, newEntryID := newID("tx"), newID("je")
 	var response map[string]any
 	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
@@ -756,6 +788,9 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		if err := audit(r.Context(), tx, p, "correct_transaction", "transaction", newIDValue, oldID); err != nil {
 			return err
 		}
+		if err := enqueuePFMLedgerEvent(r.Context(), tx, p.HouseholdID, "correct", newIDValue, oldID); err != nil {
+			return err
+		}
 		response = map[string]any{"id": newIDValue, "replaces": oldID, "entry_id": newEntryID, "status": "posted"}
 		return nil
 	})
@@ -803,6 +838,9 @@ func (a *API) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := audit(r.Context(), tx, p, "delete_transaction", "transaction", id, ""); err != nil {
+			return err
+		}
+		if err := enqueuePFMLedgerEvent(r.Context(), tx, p.HouseholdID, "reverse", id, id); err != nil {
 			return err
 		}
 		response = map[string]any{"id": id, "status": "reversed"}

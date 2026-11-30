@@ -1,0 +1,15 @@
+[Unit]
+Description=TinyNest and PFM ledger sync
+After=mysql.service tinynest-api.service
+
+[Service]
+Type=oneshot
+DynamicUser=true
+EnvironmentFile=/etc/tinynest/pfm-sync.env
+LoadCredential=mysql-password:/etc/tinynest/pfm-sync-mysql-password
+ExecStart=/projects/tinynest/api/current/pfm-sync
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

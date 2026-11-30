@@ -765,6 +765,45 @@ test.describe('E 资产', () => {
     await expect(trend.locator('.day-picker')).toContainText('记账余额')
   })
 
+  test('待同步还款在选定 PFM 账单前无法提交', async ({ page }) => {
+    const csrf = await signIn(page)
+    const cash = await ensureAccount(page.request, csrf, 'cash')
+    const card = await ensureAccount(page.request, csrf, 'credit')
+    const posted = await page.request.post('/api/v1/accounts/transfers', {
+      headers: writeHeaders(csrf),
+      data: { from_account_id: cash.id, to_account_id: card.id, amount_minor: 1000, occurred_on: shanghaiDate() },
+    })
+    expect(posted.ok()).toBeTruthy()
+    const { id } = await posted.json()
+    await page.route('**/api/v1/transactions?*', async route => {
+      const response = await route.fetch()
+      const body = await response.json()
+      body.items = body.items.map((tx: { id: string }) => tx.id === id
+        ? { ...tx, pfm_sync: { state: 'bill_required' } } : tx)
+      await route.fulfill({ response, json: body })
+    })
+    await page.route(`**/api/v1/transactions/${id}`, async route => {
+      if (route.request().method() === 'PATCH') {
+        expect(route.request().postDataJSON()).toEqual({ pfm_bill_id: '32' })
+        await route.fulfill({ json: { id, state: 'pending' } })
+        return
+      }
+      const response = await route.fetch()
+      const tx = await response.json()
+      await route.fulfill({ response, json: { ...tx, pfm_sync: { state: 'bill_required', bill_candidates: [
+        { id: '31', due_on: '2026-12-06', remaining_minor: 3000 },
+        { id: '32', due_on: '2026-12-18', remaining_minor: 3500 },
+      ] } } })
+    })
+    await page.goto('/bills')
+    await page.getByRole('button', { name: '选账单' }).click()
+    const dialog = page.getByRole('dialog', { name: '选择 PFM 账单' })
+    await expect(dialog.getByRole('button', { name: '确认同步' })).toBeDisabled()
+    await dialog.getByRole('combobox').selectOption('32')
+    await dialog.getByRole('button', { name: '确认同步' }).click()
+    await expect(dialog).not.toBeVisible()
+  })
+
   test('E02 新增账户后出现在分组列表', async ({ page }) => {
     await signIn(page)
     await page.goto('/assets')

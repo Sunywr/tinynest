@@ -403,6 +403,7 @@ export type AccountsOverview = {
 export type AccountsWithInvestments = { items: Account[]; investments: InvestmentOverview }
 export type TransactionType = 'expense' | 'income' | 'transfer'
 export type Transaction = {
+  pfm_sync?: { state: string; bill_candidates?: { id: string; due_on: string; remaining_minor: number }[] }
   source_metadata?: { labels: string[]; remarks: string[]; descriptions: string[] }
   budget_id?: string | null
   budget_name?: string | null
@@ -558,6 +559,8 @@ export const api = {
 
   transactions: (params: TransactionQuery = {}) => get<TransactionList>(`/transactions${query(params)}`),
   transaction: (id: string) => get<Transaction>(`/transactions/${encodeURIComponent(id)}`),
+  choosePFMBill: (id: string, billId: string) =>
+    patch<{ id: string; state: string }>(`/transactions/${encodeURIComponent(id)}`, { pfm_bill_id: billId }),
   createTransaction: (body: TransactionInput, key: string) => post<Transaction>('/transactions', body, { 'Idempotency-Key': key }),
   correctTransaction: (id: string, body: Partial<TransactionInput>, key: string) =>
     patch<Transaction>(`/transactions/${encodeURIComponent(id)}`, body, { 'Idempotency-Key': key }),

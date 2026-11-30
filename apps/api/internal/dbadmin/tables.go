@@ -33,7 +33,7 @@ var PurgeGroups = []Group{
 	{
 		Name:   "记账数据",
 		Note:   "流水、拆分、退款与月度预算",
-		Tables: []string{"transactions", "transaction_splits", "refunds", "budgets", "project_budgets", "transaction_budget_links", "transaction_source_metadata"},
+		Tables: []string{"transactions", "transaction_splits", "refunds", "budgets", "project_budgets", "transaction_budget_links", "transaction_source_metadata", "pfm_sync_outbox", "pfm_sync_inbox", "pfm_sync_bindings", "pfm_sync_links", "pfm_sync_repayments", "pfm_sync_bill_choices", "pfm_sync_households"},
 	},
 	{
 		Name:   "信用账单",
@@ -184,6 +184,13 @@ var deleteOrder = []string{
 	"debt_contracts",
 	"credit_statements",
 	"credit_instruments",
+	"pfm_sync_outbox",
+	"pfm_sync_inbox",
+	"pfm_sync_bindings",
+	"pfm_sync_links",
+	"pfm_sync_repayments",
+	"pfm_sync_bill_choices",
+	"pfm_sync_households",
 	"transactions",
 	// Parents.
 	"investment_assets",
