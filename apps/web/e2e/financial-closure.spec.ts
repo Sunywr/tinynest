@@ -1508,7 +1508,7 @@ test.describe('G 成员 / 分类 / 管理', () => {
     let bound = false
     let subjectKeyword = '电子账单'
     await page.route('**/api/v1/credit-statement-mailbox/cards', route => route.fulfill({
-      json: { items: [{ id: 'fixture-card', name: '测试信用卡', status: 'active', bound, taken: false, subject_keyword: subjectKeyword, billing_periods: [{ start: '2026-10-05', end: '2026-11-04' }] }] },
+      json: { items: [{ id: 'fixture-card', name: '测试信用卡', status: 'active', bound, taken: false, subject_keyword: subjectKeyword, billing_periods: [{ start: '2026-10-05', end: '2026-11-04' }] }, { id: 'taken-card', name: '其他邮箱信用卡', status: 'active', bound: false, taken: true }] },
     }))
     await page.route('**/api/v1/accounts/fixture-card/credit-statement-binding?*', async route => {
       const req = route.request()
@@ -1551,6 +1551,7 @@ test.describe('G 成员 / 分类 / 管理', () => {
     const linked = card.getByRole('list', { name: '已绑定信用卡', exact: true })
     const bindButton = available.getByRole('button', { name: '绑定', exact: true })
     await expect(available.getByText('测试信用卡')).toBeVisible()
+    await expect(available.getByText('其他邮箱信用卡')).toHaveCount(0)
     await expect(bindButton).toHaveClass('btn-primary')
     await bindButton.click()
     const unbindButton = linked.getByRole('button', { name: '解绑' })

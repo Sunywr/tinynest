@@ -44,7 +44,7 @@ const preview = ref<{ cardName: string; since: string; items: MailPreview[] } | 
 const sync = ref<SyncResult | null>(null)
 const cardGroups = computed(() => [
   { label: '已绑定信用卡', items: cards.value?.filter(card => card.bound) ?? [] },
-  { label: '未绑定信用卡', items: cards.value?.filter(card => !card.bound) ?? [] },
+  { label: '未绑定信用卡', items: cards.value?.filter(card => !card.bound && !card.taken) ?? [] },
 ])
 
 const email = ref('')
@@ -308,8 +308,7 @@ onMounted(refresh)
                   class="card-period-dropdown" model-value="" v-model:selected-values="selections[card.id]"
                   :options="card.billing_periods.map(period => ({ id: periodValue(period), name: period.start + ' 至 ' + period.end }))"
                   show-selected-labels placeholder="搜索并选择账期" :disabled="busy" />
-                <small v-if="card.taken">已绑定其他邮箱</small>
-                <div v-else class="mailbox-actions card-actions">
+                <div class="mailbox-actions card-actions">
                   <button v-if="card.bound && card.status === 'active'" class="btn-quiet" type="button"
                     :disabled="busy || !rangesReady(card)" @click="syncStatements(card)">同步账单</button>
                   <button v-if="card.bound && card.status === 'active'" class="btn-quiet" type="button"
