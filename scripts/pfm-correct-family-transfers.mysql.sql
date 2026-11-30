@@ -68,8 +68,8 @@ LEFT JOIN pfm_family_pairs p ON p.expense_matches=1 AND p.income_matches=1
 WHERE c.source_description=c.spouse_description OR p.expense_id IS NOT NULL
    -- 31048/31062 are the two legs of the rent funding transfer. The landlord
    -- payment is separately recorded in PFM row 31063 under housing.
-   -- The user confirmed 35863 as an internal transfer.
-   OR (c.source_category='family' AND c.source_id IN (31048,31062,35863));
+   -- The user confirmed 35863 and 36071 as internal transfers.
+   OR (c.source_category='family' AND c.source_id IN (31048,31062,35863,36071));
 
 -- One disabled clearing account per household preserves each known cash leg.
 -- Missing opposite source legs are never fabricated in real member accounts.
