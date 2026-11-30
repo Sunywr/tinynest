@@ -9,13 +9,14 @@ import CashFlowTrend from '../components/CashFlowTrend.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
+import DividendYieldDialog from '../components/DividendYieldDialog.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
 import { api, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
-import { formatBasisPoints, formatMinor, dateLabel } from '../services/format'
+import { formatBasisPoints, formatDividendYield, formatMinor, dateLabel } from '../services/format'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
 
@@ -35,6 +36,7 @@ const formAccount = ref<Account | null>(null)
 const transferOpen = ref(false)
 const placeholderFor = ref<CardStatement | null>(null)
 const placeholderBusy = ref(false)
+const yieldDialog = ref<InstanceType<typeof DividendYieldDialog>>()
 const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
 const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
@@ -317,18 +319,24 @@ onMounted(() => void load())
           </nav>
         </div>
         <div v-if="investmentHoldings.length" class="asset-detail-items">
-          <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
+          <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item holding-row">
             <span><strong>{{ holding.name }}</strong><small>{{ holding.symbol }}</small></span>
             <span><small>市值 / 净值</small><strong>{{ formatMinor(holding.market_value_minor) }}</strong></span>
             <span><small>收益 · <b :class="returnTone(holding.total_return_minor)">{{ formatBasisPoints(holding.total_return_bp) }}</b></small>
               <strong :class="returnTone(holding.total_return_minor)">{{ formatMinor(holding.total_return_minor) }}</strong>
               <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small></span>
+            <button type="button" class="holding-yield" aria-haspopup="dialog" :aria-label="`查看 ${holding.name} 股息率`"
+              @click="yieldDialog?.open(holding)">
+              <small>实收股息率</small><strong>{{ holding.cost_minor > 0 ? formatDividendYield(holding.dividend_yield_bp) : '—' }}</strong>
+              <small v-if="holding.manual_dividend_yield_bp != null">手动 {{ formatDividendYield(holding.manual_dividend_yield_bp) }}</small>
+            </button>
             <button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
               :aria-label="`编辑 ${holding.name} ${holding.symbol} · ${account.name}`"
               @click="investmentEditor?.edit(account, holding)">编辑</button>
           </div>
         </div>
       </section>
+      <DividendYieldDialog ref="yieldDialog" :can-write="canWrite" @saved="load()" />
       <InvestmentEditor ref="investmentEditor" :accounts="investmentAccounts" :cash-accounts="cashAccounts" @saved="load" />
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
         <header class="investment-dialog-head">
@@ -529,8 +537,22 @@ onMounted(() => void load())
   border: 0;
   text-align: start;
 }
-.asset-detail-item:has(.holding-edit) {
-  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) auto;
+.asset-detail-item.holding-row { grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)) auto; }
+.holding-yield {
+  min-width: 0;
+  min-height: var(--touch-min);
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  background: var(--primary-pale);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px 6px;
+}
+@media (max-width: 480px) {
+  .asset-detail-item.holding-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .holding-yield { grid-column: 2; }
 }
 .investment-open { justify-self: start; }
 .holding-edit { min-height: var(--touch-min); padding-inline: 6px; white-space: nowrap; }

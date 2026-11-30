@@ -52,3 +52,22 @@ func TestPropertyPaymentPrincipalConservation(t *testing.T) {
 		}
 	}
 }
+
+func TestImportedPropertyPlanPreservesInstallmentsBeforePrepayment(t *testing.T) {
+	loan := propertyLoan{Principal: 60000, Rate: 300, Months: 3, FirstDue: "2026-11-30", Method: "equal_payment",
+		ImportedPlan: []propertyInstallment{
+			{On: "2026-11-30", Principal: 20000, Interest: 151, Remaining: 40000},
+			{On: "2026-12-31", Principal: 20000, Interest: 101, Remaining: 20000},
+			{On: "2027-01-31", Principal: 20000, Interest: 51, Remaining: 0},
+		}}
+	rows, interest, ok := propertyLoanPlan(loan, 1)
+	if !ok || len(rows) != 3 || rows[1].On != "2026-12-31" || rows[1].Loan != 1 || interest != 303 {
+		t.Fatalf("unexpected imported plan: %+v, %d, %t", rows, interest, ok)
+	}
+	loan.Prepayments = []propertyPrepayment{{On: "2026-12-10", Amount: 10000, Strategy: "reduce_payment"}}
+	updated, interest, ok := propertyLoanPlan(loan, 1)
+	if !ok || len(updated) != 3 || updated[0] != rows[0] || updated[1].On != "2026-12-31" ||
+		updated[1].Principal+updated[2].Principal != 30000 || interest >= 303 {
+		t.Fatalf("unexpected adjusted plan: %+v, %d, %t", updated, interest, ok)
+	}
+}

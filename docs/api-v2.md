@@ -353,3 +353,9 @@
 `investments.dividend_reminders` 返回 pfm 已通过登记日资格检查的未确认事件。确认复用投资操作接口，传事件 ID 作为操作 ID 和 `dividend_reminder=true`，实际金额与发生日期由用户核实。提醒处理与分红操作在同一事务完成。
 
 迁移 020 加入投资投影。独立的 `tinynest-pfm-investments.timer` 定期运行 `pfm-sync investments`，使用已有同步账户。该账户另需读取 pfm 的 `account_invest`、`account_stockaccount`、`account_accountsnapshot` 和 `stock_dividend_alert`，读取 TinyNest 的投资账户/持仓，并读写迁移 020 的三张投影表。
+
+## 持仓股息率及 pfm 房产导入
+
+持仓的 `dividend_yield_bp` 使用累计记录股息除以持仓成本，`manual_dividend_yield_bp` 独立展示。家庭写入成员可调用 `PUT /investment-holdings/{id}/dividend-yield` 保存基点值或以 `null` 清除。手填值只作查看，不改变股息金额或盈亏。
+
+迁移 021 扩充 MySQL 房产 JSON 容量。维护脚本 `scripts/pfm-import-properties.mysql.sql` 按已绑定的 pfm 家庭成员导入启用的房产、冲还账户及未来计划；默认回滚，指定 `@pfm_apply=1` 才提交。来源 ID 固定，重跑不覆盖已经导入的房产。未来贷款计划保留 pfm 的逐期金额，TinyNest 新记提前还款后按当前利率和重算策略更新受影响期数。

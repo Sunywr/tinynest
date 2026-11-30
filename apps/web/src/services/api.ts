@@ -289,6 +289,7 @@ export type StatementDetailInput = {
   statement_id?: string
 }
 export type InvestmentHolding = {
+  manual_dividend_yield_bp?: number | null
   annual_returns?: { on: string; bp: number }[]
   id: string
   symbol: string
@@ -383,7 +384,7 @@ export type PropertyLoan = {
   name: string; principal_minor: number; rate_bp: number; months: number; first_due: string
   method: 'equal_payment' | 'equal_principal'; prepayments?: PropertyPrepayment[] | null
 }
-export type PropertyInput = { name: string; fund_as_of: string; funds: PropertyFund[]; loans: PropertyLoan[] }
+export type PropertyInput = { address?: string; name: string; fund_as_of: string; funds: PropertyFund[]; loans: PropertyLoan[] }
 export type PropertyRecord = PropertyInput & { id: string; revision: number }
 export type PropertyInstallment = {
   on: string; loan: number; principal_minor: number; interest_minor: number
@@ -548,6 +549,8 @@ export const api = {
   deleteCategory: (id: string) => del(`/categories/${encodeURIComponent(id)}`),
 
   accounts: () => get<{ items: Account[] }>('/accounts'),
+  setManualDividendYield: (id: string, yieldBP: number | null) =>
+    put<{ yield_bp: number | null }>('/investment-holdings/' + encodeURIComponent(id) + '/dividend-yield', { yield_bp: yieldBP }),
   properties: () => get<{ items: PropertyRecord[]; today: string }>('/properties'),
   property: (id: string) => get<PropertyPlan>('/properties/' + encodeURIComponent(id)),
   createProperty: (body: PropertyInput) => post<PropertyRecord>('/properties', body),

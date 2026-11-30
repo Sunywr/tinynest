@@ -273,3 +273,30 @@ func TestInvestmentDividendReminderPersistsUntilConfirmation(t *testing.T) {
 		t.Fatalf("unexpected projection: %v", inv)
 	}
 }
+
+func TestManualDividendYieldDoesNotReplaceRecordedYield(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	for _, query := range []string{
+		`INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'yield-a',id,'security','证券' FROM households`,
+		`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,cost_minor,dividends_minor)
+		  SELECT 'yield-h',household_id,id,'600900','长江电力',10000,321 FROM investment_accounts`,
+	} {
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/v1/investment-holdings/yield-h/dividend-yield"
+	for _, manual := range []any{325, 0, nil} {
+		c.mustOK("PUT", path, map[string]any{"yield_bp": manual})
+		projected := c.mustOK("GET", "/api/v1/accounts?include=investments&investment_page=1", nil)["investments"].(map[string]any)
+		holding := projected["page_items"].([]any)[0].(map[string]any)["holding"].(map[string]any)
+		if number(holding["dividend_yield_bp"]) != 321 || (manual == nil) != (holding["manual_dividend_yield_bp"] == nil) {
+			t.Fatalf("unexpected rates: %+v", holding)
+		}
+		if expected, ok := manual.(int); ok && number(holding["manual_dividend_yield_bp"]) != int64(expected) {
+			t.Fatalf("manual yield mismatch: %+v", holding)
+		}
+	}
+}

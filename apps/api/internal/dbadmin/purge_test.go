@@ -56,6 +56,7 @@ func seedAll(t *testing.T, admin *Admin) fixture {
 	mustExec(t, admin, `INSERT INTO households (id, name) VALUES (?, ?)`, f.household, "我的小家")
 	mustExec(t, admin, `INSERT INTO investment_accounts(id,household_id,kind,name) VALUES ('inv-a',?,'security','证券')`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_holdings(id,household_id,account_id,symbol,name) VALUES ('inv-h',?,'inv-a','601939','建设银行')`, f.household)
+	mustExec(t, admin, `INSERT INTO investment_manual_yields(household_id,holding_id,yield_bp) VALUES (?,'inv-h',123)`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_dividend_reminders(household_id,id,account_id,holding_id,record_on,payable_on,expected_minor)
 		VALUES (?,'reminder','inv-a','inv-h','2026-11-01','2026-11-02',50)`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note)

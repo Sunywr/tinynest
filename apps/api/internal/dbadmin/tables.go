@@ -72,7 +72,7 @@ var PurgeGroups = []Group{
 	{
 		Name:   "投资估值快照",
 		Note:   "迁移 005 从 pfm 导入的只读市值，不写分录",
-		Tables: []string{"investment_history", "investment_month_end", "investment_dividend_reminders", "investment_operations", "investment_annual_returns", "investment_holdings", "investment_accounts"},
+		Tables: []string{"investment_manual_yields", "investment_history", "investment_month_end", "investment_dividend_reminders", "investment_operations", "investment_annual_returns", "investment_holdings", "investment_accounts"},
 	},
 	{
 		Name:   "信用卡账单邮件",
@@ -170,6 +170,7 @@ var deleteOrder = []string{
 	"statement_mailbox_card_links",
 	"credit_statement_bindings",
 	"properties",
+	"investment_manual_yields",
 	"investment_history",
 	"investment_month_end",
 	"investment_dividend_reminders",

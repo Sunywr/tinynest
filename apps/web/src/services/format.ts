@@ -87,6 +87,10 @@ export function formatBasisPoints(bp: number | null | undefined): string {
   return `${(bp / 100).toFixed(bp % 100 === 0 ? 0 : 1)}%`
 }
 
+export function formatDividendYield(bp: number | null | undefined): string {
+  return bp == null ? '—' : `${(bp / 100).toFixed(2)}%`
+}
+
 export function percentOf(part: number, total: number): number {
   if (!total) return 0
   return Math.round((part / total) * 100)

@@ -11,13 +11,14 @@ import (
 )
 
 type propertyLoan struct {
-	Name        string               `json:"name"`
-	Principal   int64                `json:"principal_minor"`
-	Rate        int64                `json:"rate_bp"`
-	Months      int                  `json:"months"`
-	FirstDue    string               `json:"first_due"`
-	Method      string               `json:"method"`
-	Prepayments []propertyPrepayment `json:"prepayments"`
+	ImportedPlan []propertyInstallment `json:"imported_plan,omitempty"`
+	Name         string                `json:"name"`
+	Principal    int64                 `json:"principal_minor"`
+	Rate         int64                 `json:"rate_bp"`
+	Months       int                   `json:"months"`
+	FirstDue     string                `json:"first_due"`
+	Method       string                `json:"method"`
+	Prepayments  []propertyPrepayment  `json:"prepayments"`
 }
 
 type propertyPrepayment struct {
@@ -34,6 +35,7 @@ type propertyFund struct {
 }
 
 type propertyInput struct {
+	Address  string         `json:"address,omitempty"`
 	Name     string         `json:"name"`
 	FundAsOf string         `json:"fund_as_of"`
 	Funds    []propertyFund `json:"funds"`
@@ -108,6 +110,22 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 	horizon := loan.Months
 	for month := 0; month < horizon && balance > 0; month++ {
 		due := propertyMonthDay(anchor, month, anchor.Day()).Format(time.DateOnly)
+		if month < len(loan.ImportedPlan) {
+			baseline := loan.ImportedPlan[month]
+			due = baseline.On
+			if event == 0 {
+				if len(loan.Prepayments) == 0 || loan.Prepayments[0].On > due {
+					baseline.Loan = index
+					rows = append(rows, baseline)
+					balance = baseline.Remaining
+					totalInterest += baseline.Interest
+					continue
+				}
+				// Preserve the scheduled payment on the first affected date.
+				payment = baseline.Principal + baseline.Interest
+				perPrincipal = baseline.Principal
+			}
+		}
 		for event < len(loan.Prepayments) && loan.Prepayments[event].On <= due {
 			prepay := loan.Prepayments[event]
 			if prepay.Amount > balance {
@@ -121,10 +139,13 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 			} else if balance > 0 {
 				projected := balance
 				horizon = month
-				for projected > 0 {
+				for projected > 0 && horizon < 480 {
 					principal := payment - propertyInterest(projected, loan.Rate)
 					if loan.Method == "equal_principal" {
 						principal = perPrincipal
+					}
+					if principal <= 0 {
+						return nil, 0, false
 					}
 					projected -= principal
 					horizon++
@@ -230,7 +251,7 @@ func (a *API) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, loan := range in.Loans {
 		if !validAccountName(loan.Name) || loan.Principal < 1 || loan.Principal > propertyAmountLimit || loan.Rate < 0 || loan.Rate > 3000 ||
-			loan.Months < 1 || loan.Months > 480 || !validDate(loan.FirstDue) || loan.FirstDue > "2100-01-01" || loan.FirstDue < in.FundAsOf || len(loan.Prepayments) != 0 ||
+			loan.Months < 1 || loan.Months > 480 || !validDate(loan.FirstDue) || loan.FirstDue > "2100-01-01" || loan.FirstDue < in.FundAsOf || (len(loan.Prepayments) != 0 || len(loan.ImportedPlan) != 0) ||
 			(loan.Method != "equal_payment" && loan.Method != "equal_principal") {
 			writeErr(w, 400, "invalid_request", "请检查贷款本金、利率、期数和首期日期")
 			return

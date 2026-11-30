@@ -122,7 +122,7 @@ function commit() {
   </section>
   <dialog ref="dialog" class="asset-detail-dialog property-dialog" aria-label="房产管理">
     <header class="property-header">
-      <h2>房产管理</h2>
+      <h2 class="section-title">房产管理</h2>
       <form method="dialog"><button class="icon-btn" aria-label="关闭房产管理"><X :size="20" /></button></form>
     </header>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -168,7 +168,8 @@ function commit() {
     </form>
 
     <div v-else-if="selected" class="property-stack">
-      <h3>{{ selected.property.name }}</h3>
+      <h3 class="section-title">{{ selected.property.name }}</h3>
+      <p v-if="selected.property.address" class="property-address">{{ selected.property.address }}</p>
       <div class="property-actions">
         <strong>公积金</strong>
         <button v-if="canWrite" class="btn-quiet" type="button" :disabled="busy" @click="edit('funds')">编辑账户</button>
@@ -227,12 +228,29 @@ function commit() {
 .property-trigger, .property-header { justify-content: space-between; }
 .property-trigger { width: 100%; color: inherit; text-align: left; background: none; border: 0; padding: 0; min-height: var(--touch-min); }
 .property-actions { flex-wrap: wrap; }
-.property-dialog { width: min(760px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; padding: 16px; }
+.property-dialog { color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow); width: min(760px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; padding: 16px; }
+.property-dialog::backdrop { background: rgb(45 32 24 / 45%); }
 .property-stack { display: grid; gap: 12px; margin-top: 16px; }
-.property-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px, 100%),1fr)); gap: 10px; min-width: 0; }
+.property-fields { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px, 100%),1fr)); gap: 10px; min-width: 0; }
 .property-dialog label { display: grid; gap: 5px; }
-.property-dialog input, .property-dialog select { min-width: 0; width: 100%; }
+.property-dialog input, .property-dialog select {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--touch-min);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.property-dialog :focus-visible { outline: 2px solid var(--primary-deep); outline-offset: 2px; }
+.property-actions [aria-pressed="true"] { background: var(--primary-pale); color: var(--text); border-color: var(--primary); }
+.property-header h2, .property-stack h3, .property-address { margin: 0; }
+.property-address { color: var(--muted); }
+.property-fields legend { color: var(--primary-deep); font-weight: 650; padding-inline: 4px; }
 .property-scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
-th, td { padding: 7px; white-space: nowrap; text-align: left; }
+th { background: var(--primary-pale); }
+th, td { border-bottom: 1px solid var(--border); padding: 9px; white-space: nowrap; text-align: left; }
 </style>

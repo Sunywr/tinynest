@@ -17,27 +17,28 @@ type annualReturnPoint struct {
 }
 
 type investmentHoldingDTO struct {
-	AnnualReturns      []annualReturnPoint `json:"annual_returns,omitempty"`
-	ID                 string              `json:"id"`
-	Symbol             string              `json:"symbol"`
-	Name               string              `json:"name"`
-	AssetClass         string              `json:"asset_class"`
-	AssetLabel         string              `json:"asset_label"`
-	QuantityMicros     int64               `json:"quantity_micros"`
-	PriceMicros        int64               `json:"price_micros"`
-	CostMinor          int64               `json:"cost_minor"`
-	NetCostMinor       int64               `json:"net_cost_minor"`
-	MarketValueMinor   int64               `json:"market_value_minor"`
-	UnrealizedPNLMinor int64               `json:"unrealized_pnl_minor"`
-	ReturnBP           int64               `json:"return_bp"`
-	DividendsMinor     int64               `json:"dividends_minor"`
-	TotalReturnMinor   int64               `json:"total_return_minor"`
-	TotalReturnBP      int64               `json:"total_return_bp"`
-	DividendYieldBP    int64               `json:"dividend_yield_bp"`
-	LastTradeOn        *string             `json:"last_trade_on"`
-	LastTradePNLMinor  int64               `json:"last_trade_pnl_minor"`
-	LastTradeReturnBP  int64               `json:"last_trade_return_bp"`
-	WeightBP           int64               `json:"weight_bp"`
+	ManualDividendYieldBP *int64              `json:"manual_dividend_yield_bp"`
+	AnnualReturns         []annualReturnPoint `json:"annual_returns,omitempty"`
+	ID                    string              `json:"id"`
+	Symbol                string              `json:"symbol"`
+	Name                  string              `json:"name"`
+	AssetClass            string              `json:"asset_class"`
+	AssetLabel            string              `json:"asset_label"`
+	QuantityMicros        int64               `json:"quantity_micros"`
+	PriceMicros           int64               `json:"price_micros"`
+	CostMinor             int64               `json:"cost_minor"`
+	NetCostMinor          int64               `json:"net_cost_minor"`
+	MarketValueMinor      int64               `json:"market_value_minor"`
+	UnrealizedPNLMinor    int64               `json:"unrealized_pnl_minor"`
+	ReturnBP              int64               `json:"return_bp"`
+	DividendsMinor        int64               `json:"dividends_minor"`
+	TotalReturnMinor      int64               `json:"total_return_minor"`
+	TotalReturnBP         int64               `json:"total_return_bp"`
+	DividendYieldBP       int64               `json:"dividend_yield_bp"`
+	LastTradeOn           *string             `json:"last_trade_on"`
+	LastTradePNLMinor     int64               `json:"last_trade_pnl_minor"`
+	LastTradeReturnBP     int64               `json:"last_trade_return_bp"`
+	WeightBP              int64               `json:"weight_bp"`
 }
 
 type investmentAccountDTO struct {
@@ -221,9 +222,10 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		       h.last_trade_on, h.last_trade_pnl_minor, h.last_trade_return_bp,
 		       COALESCE((SELECT o.net_cost_minor FROM investment_operations o
 		         WHERE o.household_id=h.household_id AND o.holding_id=h.id ORDER BY o.sequence_no DESC LIMIT 1),
-		         h.cost_minor-h.dividends_minor)
+		         h.cost_minor-h.dividends_minor), y.yield_bp
 		FROM investment_holdings h
-		JOIN investment_accounts ia ON ia.id=h.account_id
+		JOIN investment_accounts ia ON ia.id=h.account_id AND ia.household_id=h.household_id
+		LEFT JOIN investment_manual_yields y ON y.household_id=h.household_id AND y.holding_id=h.id
 		WHERE h.household_id=? AND h.status='active' AND ia.status<>'deleted'
 		ORDER BY h.market_value_minor DESC, h.symbol, h.id`,
 		householdID)
@@ -237,7 +239,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		if err := hrows.Scan(&v.ID, &accountID, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
 			&v.QuantityMicros, &v.PriceMicros, &v.CostMinor, &v.MarketValueMinor,
 			&v.UnrealizedPNLMinor, &v.ReturnBP, &v.DividendsMinor, &v.DividendYieldBP,
-			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor); err != nil {
+			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP); err != nil {
 			_ = hrows.Close()
 			return nil, err
 		}
