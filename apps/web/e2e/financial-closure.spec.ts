@@ -978,6 +978,50 @@ test.describe('E 资产', () => {
 
   const statementDueOn = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
+  test('手动扫描移除初筛失败的观察仓，保留持仓及缺行情的观察仓', async ({ page }) => {
+    await signIn(page)
+    await page.clock.setFixedTime(new Date('2026-11-30T09:00:00+08:00'))
+    await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
+      route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: sampleInvestmentOverview() } }))
+    await page.route('**/api/v1/stock-market?*', route => {
+      const source = new URL(route.request().url()).searchParams.get('source') ?? ''
+      const body = ['600900', '600036'].filter(code => source.includes('sh' + code)).map(code => {
+        const fields = Array(51).fill('')
+        Object.assign(fields, { 1: code, 3: '26.72', 30: '20261130090000', 39: '30', 45: '1000', 46: '2' })
+        return `v_sh${code}="${fields.join('~')}";`
+      }).join('\n')
+      return body ? route.fulfill({ body }) : route.fulfill({ status: 502 })
+    })
+    await page.goto('/assets')
+    await page.getByRole('button', { name: '查看投资详情' }).click()
+    await page.getByRole('button', { name: '股票', exact: true }).click()
+    const stocks = page.getByRole('region', { name: '股票', exact: true })
+    await stocks.getByRole('button', { name: '添加', exact: true }).click()
+    await stocks.getByLabel('代码', { exact: true }).fill('600036')
+    await stocks.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(stocks).toContainText('600036 · 观察')
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find(key => key.startsWith('tinynest:stocks:') && key.endsWith(':positions'))!
+      const rows = JSON.parse(localStorage.getItem(key)!)
+      rows.push({ code: '600001', qty: 0, name: '缺行情观察仓' })
+      localStorage.setItem(key, JSON.stringify(rows))
+    })
+    await page.reload()
+    await page.getByRole('button', { name: '查看投资详情' }).click()
+    await page.getByRole('button', { name: '股票', exact: true }).click()
+    await stocks.getByText('研究机会', { exact: true }).click()
+    await stocks.getByRole('button', { name: '扫描机会' }).click()
+    await expect(stocks.getByText('已移出观察池 1 只', { exact: false })).toBeVisible()
+    await expect(stocks).not.toContainText('600036 · 观察')
+    await expect(stocks).toContainText('缺行情观察仓')
+    await expect(stocks).toContainText('600900 · 长线')
+    await page.reload()
+    await page.getByRole('button', { name: '查看投资详情' }).click()
+    await page.getByRole('button', { name: '股票', exact: true }).click()
+    await expect(stocks).not.toContainText('600036 · 观察')
+    await expect(stocks).toContainText('缺行情观察仓')
+  })
+
   test('E08b 股票页保留资产快照，观察仓持久化且旧行情不触发提醒', async ({ page }) => {
     await signIn(page)
     await page.clock.setFixedTime(new Date('2026-11-27T08:00:00+08:00'))

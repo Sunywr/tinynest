@@ -127,7 +127,8 @@ const research = computed(() => allResearch.value.filter(row => researchKind.val
   .sort((a, b) => Number(b.eligible) - Number(a.eligible)))
 const shownResearch = computed(() => expandedResearch.value ? research.value : research.value.slice(0, 12))
 const tracked = computed(() => new Set(allPositions.value.map(row => row.code)))
-const available = computed(() => research.value.filter(row => !tracked.value.has(row.code)))
+const available = computed(() => research.value.filter(row => !tracked.value.has(row.code)
+  && (row.eligible || !row.checked || !isCurrent(row.type))))
 const qualified = computed(() => available.value.filter(row => row.eligible && isCurrent(row.type)))
 const unread = computed(() => Object.values(study.value.changes).filter(change => change.unread).length)
 
@@ -329,7 +330,7 @@ function exportPositions(csv = false) {
           <option v-for="tab in researchTabs" :key="tab.value" :value="tab.value">{{ tab.label }}</option>
         </select>
         <button class="btn-quiet" type="button" :disabled="scanBusy" @click="scanOpportunities(true)">扫描机会</button>
-        <button class="btn-quiet" type="button" :disabled="!available.length" @click="addWatch(available)">加入全部（{{ available.length }}）</button>
+        <button class="btn-quiet" type="button" :disabled="!available.length || scanBusy" @click="addWatch(available)">加入全部（{{ available.length }}）</button>
         <button class="btn-quiet" type="button" :disabled="!qualified.length || scanBusy" @click="addWatch(qualified)">加入通过项（{{ qualified.length }}）</button>
       </div>
       <p v-if="scanProgress || scanNotice" class="stock-note" role="status">{{ scanProgress || scanNotice }}</p>
@@ -337,7 +338,7 @@ function exportPositions(csv = false) {
       <p v-if="study.etf" class="stock-note">ETF 固定候选池 16 只 · {{ marketTime(study.etf.fetchedAt) }}</p>
       <p v-if="!shownResearch.length && !scanBusy" class="stock-note">暂无可显示的扫描结果。</p>
       <details v-for="row in shownResearch" :key="row.type + row.code" class="stock-opportunity">
-        <summary><span>{{ row.name }} <small>{{ row.code }}</small></span><small>{{ row.eligible && isCurrent(row.type) && !scanBusy ? '筛选通过' : '待复核' }}</small></summary>
+        <summary><span>{{ row.name }} <small>{{ row.code }}</small></span><small>{{ isCurrent(row.type) && !scanBusy ? (row.eligible ? '筛选通过' : row.checked ? '筛选未通过' : '待复核') : '待复核' }}</small></summary>
         <p v-if="row.valuation" class="stock-note"><a :href="row.valuation.url" target="_blank" rel="noopener noreferrer">滚动 PE 分位 {{ percent(row.valuation.percentile) }}</a> · {{ row.valuation.samples }} 日样本</p>
         <ul v-if="row.reasons.length" class="stock-reasons"><li v-for="reason in row.reasons" :key="reason">{{ reason }}</li></ul>
         <ul v-if="row.evidence?.length" class="stock-reasons">
@@ -345,7 +346,7 @@ function exportPositions(csv = false) {
             <a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title }}</a> · {{ item.date }} · {{ item.direction }} · {{ item.horizon }}
           </li>
         </ul>
-        <button type="button" class="btn-quiet" :disabled="tracked.has(row.code)" @click="addWatch([row])">{{ tracked.has(row.code) ? '已在盯盘' : '加入观察仓' }}</button>
+        <button v-if="row.eligible || !row.checked || !isCurrent(row.type)" type="button" class="btn-quiet" :disabled="scanBusy || tracked.has(row.code)" @click="addWatch([row])">{{ tracked.has(row.code) ? '已在盯盘' : '加入观察仓' }}</button>
       </details>
       <button v-if="shownResearch.length < research.length" type="button" class="btn-quiet" @click="expandedResearch = true">展开其余 {{ research.length - shownResearch.length }} 项</button>
       <details v-if="study.etf?.sources.length" class="stock-opportunity">

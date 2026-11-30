@@ -41,7 +41,7 @@ type ResearchType = ResearchRow['type']
 type Change = { text: string; unread: boolean }
 type Study = {
   stocks: ResearchRow[]
-  etf: ETFResult | null
+  etf: (Omit<ETFResult, 'results'> & { results: ResearchRow[] }) | null
   stockAt: string
   coverage: string
   lastSlot: string
@@ -294,6 +294,7 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     if (mounted) {
       study.value.stockAt = raw.fetchedAt
       recordChanges('stocks', results)
+      return results
     }
   }
 
@@ -305,24 +306,51 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     scanBusy.value = true
     scanNotice.value = ''
     scanProgress.value = '正在核验红利股与 ETF…'
+    const watchedAtStart = new Set(positions.value.filter(row => !row.qty))
+    const settings = prefs.value
     try {
       const outcomes = await Promise.allSettled([
-        scanStocks({ ...prefs.value }),
+        scanStocks({ ...settings }),
         etfResearch(force).then(result => {
           if (!mounted) return
-          study.value.etf = result
+          const rows = result.results.map(row => ({
+            ...row,
+            checked: !rules.value.quoteUsable(row.q ?? {}, 15 * 60000) &&
+              row.reasons.some(reason => /低于|高于/.test(reason)),
+          }))
           for (const type of ['broad', 'sector'] as const) {
-            recordChanges(type, result.results.filter(row => row.type === type).map(row => ({
-              ...row, checked: !rules.value.quoteUsable(row.q ?? {}, 15 * 60000) &&
-                row.reasons.length > 0 && row.reasons.every(reason => /低于|高于/.test(reason)),
-            })))
+            recordChanges(type, rows.filter(row => row.type === type))
           }
+          study.value.etf = { ...result, results: rows }
+          return rows
         }),
       ])
       if (!mounted) return
       const labels = ['红利股', 'ETF'].filter((_, index) => outcomes[index]?.status === 'rejected')
-      scanNotice.value = labels.length ? `${labels.join('、')}扫描暂不可用，保留上次有效结果。` : ''
       persist(studyKey, study.value)
+      const notices = labels.length ? [`${labels.join('、')}扫描暂不可用，保留上次有效结果。`] : []
+      if (force) {
+        const reviewed = new Map(outcomes.flatMap(outcome => outcome.status === 'fulfilled' ? outcome.value ?? [] : [])
+          .map(row => [row.code, row]))
+        const held = new Set(snapshot().map(row => row.code))
+        const watched = positions.value.filter(row => watchedAtStart.has(row) && !held.has(row.code))
+        const removed = watched.filter(row => {
+          const result = reviewed.get(row.code)
+          return result?.checked && !result.eligible && (result.type !== 'stocks' || settings === prefs.value)
+        })
+        const pending = watched.filter(row => {
+          const result = reviewed.get(row.code)
+          return !result || (result.type === 'stocks' && settings !== prefs.value) || (!result.eligible && !result.checked)
+        }).length
+        const removedCodes = new Set(removed.map(row => row.code))
+        if (removed.length && !savePositions(positions.value.filter(row => !removedCodes.has(row.code)))) {
+          notices.push('观察池移出未保存。')
+        } else {
+          notices.push(`已移出观察池 ${removed.length} 只${removed.length ? '（' + removed.map(row => row.code).join('、') + '）' : ''}。`)
+        }
+        if (pending) notices.push(`${pending} 只待核验，已保留。`)
+      }
+      scanNotice.value = notices.join(' ')
     } finally {
       scanBusy.value = false
       scanProgress.value = ''

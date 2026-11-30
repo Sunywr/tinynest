@@ -831,7 +831,7 @@ async function scan(params) {
     ...new Set([
       ...SEED_CODES,
       ...rows.map((x) => String(x.SECURITY_CODE)),
-      ...(params.get('extra') || '').split(',').filter(valid).slice(0, 100),
+      ...(params.get('extra') || '').split(',').filter(valid),
     ]),
   ].filter((c) => valid(c) && !etf(c))
   const all = (await Promise.allSettled(chunks(list, 45).map(quotes))).flatMap(
