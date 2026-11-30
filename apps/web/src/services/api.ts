@@ -407,7 +407,7 @@ export type DividendReminder = {
   record_on: string; payable_on: string; expected_minor: number
 }
 export type InvestmentOverview = {
-  history?: { id: number; account: string; on: string; kind: 'transfer' | 'security' | 'wealth'; amount_minor: number; note: string }[]
+  history?: { id: number; account: string; on: string; kind: 'transfer' | 'security' | 'wealth' | 'dividend'; amount_minor: number; note: string }[]
   history_page?: number
   history_pages?: number
   monthly?: { month: string; as_of: string; profit_minor: number; covered_accounts: number; accounts: number }[]

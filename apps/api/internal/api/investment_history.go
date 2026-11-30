@@ -66,7 +66,8 @@ func (a *API) investmentHistory(ctx context.Context, householdID string, page in
 		return err
 	}
 	page = min(page, max(1, (count+size-1)/size))
-	rows, err := a.DB.QueryContext(ctx, `SELECT h.source_id,a.name,h.occurred_on,h.kind,h.amount_minor,h.note
+	rows, err := a.DB.QueryContext(ctx, `SELECT h.source_id,a.name,h.occurred_on,
+		CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE h.kind END,h.amount_minor,h.note
 		FROM investment_history h JOIN investment_accounts a ON a.id=h.account_id AND a.household_id=h.household_id
 		WHERE h.household_id=? ORDER BY h.occurred_on DESC,h.source_id DESC LIMIT ? OFFSET ?`, householdID, size, (page-1)*size)
 	if err != nil {

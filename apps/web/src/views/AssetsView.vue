@@ -45,7 +45,7 @@ const investmentOpen = ref(false)
 const investmentDetails = ref<InvestmentOverview | null>(null)
 const investmentHistoryBusy = ref(false)
 const investmentHistoryError = ref('')
-const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易' }
+const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易', dividend: '股息' }
 const investmentPage = ref(1)
 const investmentOrder = ref<'asc' | 'desc' | 'dividend_desc'>('desc')
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))

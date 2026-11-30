@@ -7,10 +7,9 @@ JOIN pfm_sync_bindings binding ON binding.household_id=history.household_id
  AND binding.kind='member' AND binding.pfm_id=source.owner_id_id
 JOIN investment_accounts account ON account.household_id=history.household_id
  AND account.id=history.account_id AND account.owner_member_id=binding.local_id
-JOIN investment_holdings holding ON holding.household_id=history.household_id
- AND holding.account_id=history.account_id
- AND holding.id=CONVERT(CONCAT('pfm-holding-',investment.id) USING utf8mb4) COLLATE utf8mb4_0900_bin
-SET history.dividend_holding_id=holding.id
+-- Preserve the PFM position identity even when no local holding was imported.
+SET history.dividend_holding_id=CONCAT('pfm-holding-',investment.id),
+    history.note=CONCAT_WS(' · ',NULLIF(investment.code,''),NULLIF(history.note,''))
 WHERE history.kind='security' AND history.amount_minor>0
   AND source.historical_parent_id IS NULL
   AND (

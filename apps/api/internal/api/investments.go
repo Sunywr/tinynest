@@ -220,8 +220,9 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 
 	holdings := []investmentHoldingDTO{}
 	holder := []string{}
+	statuses := []string{}
 	hrows, err := a.DB.QueryContext(ctx, `
-		SELECT h.id, h.account_id, h.symbol, h.name, h.asset_class, h.asset_label,
+		SELECT h.id, h.account_id, h.status, h.symbol, h.name, h.asset_class, h.asset_label,
 		       h.quantity_micros, h.price_micros, h.cost_minor, h.market_value_minor,
 		       h.unrealized_pnl_minor, h.return_bp, h.dividends_minor, h.dividend_yield_bp,
 		       h.last_trade_on, h.last_trade_pnl_minor, h.last_trade_return_bp,
@@ -231,7 +232,10 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		FROM investment_holdings h
 		JOIN investment_accounts ia ON ia.id=h.account_id AND ia.household_id=h.household_id
 		LEFT JOIN investment_manual_yields y ON y.household_id=h.household_id AND y.holding_id=h.id
-		WHERE h.household_id=? AND h.status='active' AND ia.status<>'deleted'
+		WHERE h.household_id=? AND ia.status<>'deleted' AND (h.status='active' OR EXISTS (
+			SELECT 1 FROM investment_history d WHERE d.household_id=h.household_id
+			  AND d.account_id=h.account_id AND d.dividend_holding_id=h.id
+		))
 		ORDER BY h.market_value_minor DESC, h.symbol, h.id`,
 		householdID)
 	if err != nil {
@@ -239,9 +243,9 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	}
 	for hrows.Next() {
 		var v investmentHoldingDTO
-		var accountID string
+		var accountID, status string
 		var lastTrade sql.NullString
-		if err := hrows.Scan(&v.ID, &accountID, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
+		if err := hrows.Scan(&v.ID, &accountID, &status, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
 			&v.QuantityMicros, &v.PriceMicros, &v.CostMinor, &v.MarketValueMinor,
 			&v.UnrealizedPNLMinor, &v.ReturnBP, &v.DividendsMinor, &v.DividendYieldBP,
 			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP); err != nil {
@@ -264,6 +268,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		}
 		holdings = append(holdings, v)
 		holder = append(holder, accountID)
+		statuses = append(statuses, status)
 	}
 	if err := hrows.Close(); err != nil {
 		return nil, err
@@ -317,9 +322,14 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		}
 		acc := &accounts[idx]
 		h := holdings[i]
-		summarizeHoldingDividends(&h, operations[h.ID], importedDividends[h.ID], today)
+		position := dividendPosition{accountID: acc.ID, holdingID: h.ID}
+		summarizeHoldingDividends(&h, operations[h.ID], importedDividends[position], today)
+		delete(importedDividends, position)
 		// The account total already includes its snapshot dividends.
 		acc.DividendsMinor += h.ObservedDividendsMinor - h.DividendsMinor
+		if statuses[i] != "active" {
+			continue
+		}
 		h.DividendsMinor = h.ObservedDividendsMinor
 		h.DividendYieldBP = invBasisPoints(h.DividendsMinor, h.CostMinor)
 		h.TotalReturnMinor = h.UnrealizedPNLMinor + h.DividendsMinor
@@ -333,6 +343,14 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		acc.HoldingsValueMinor += h.MarketValueMinor
 		acc.CostMinor += h.CostMinor
 		acc.UnrealizedPNLMinor += h.UnrealizedPNLMinor
+	}
+	// Positions without a snapshot have no dividends in the account baseline.
+	for position, dividends := range importedDividends {
+		if idx, ok := accountIndex[position.accountID]; ok {
+			for _, dividend := range dividends {
+				accounts[idx].DividendsMinor += dividend.Cash - dividend.importedTax
+			}
+		}
 	}
 	for i := range accounts {
 		acc := &accounts[i]
