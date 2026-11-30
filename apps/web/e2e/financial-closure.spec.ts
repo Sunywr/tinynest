@@ -763,6 +763,11 @@ test.describe('E 资产', () => {
     await expect(trend).toContainText('最低预计余额')
     await day.press('Home')
     await expect(trend.locator('.day-picker')).toContainText('记账余额')
+    await page.reload()
+    await expect(trend.getByRole('combobox')).toHaveValue(cash.id)
+    await trend.getByRole('combobox').selectOption('')
+    await page.reload()
+    await expect(trend.getByRole('combobox')).toHaveValue('')
   })
 
   test('待同步还款在选定 PFM 账单前无法提交', async ({ page }) => {

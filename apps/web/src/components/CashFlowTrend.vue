@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { Account, CreditDebtPlan } from '../services/api'
 import { formatMinor } from '../services/format'
 
@@ -9,15 +9,36 @@ const props = defineProps<{
   accounts: Account[]
   unconfigured: number
   memberId?: string
+  preferenceScope: string
 }>()
 
-const accountId = ref('')
+const preferredAccountId = ref('')
 const selectedDay = ref('')
 const allMembers = ref(true)
 const includeUnbilled = ref(true)
 const visibleAccounts = computed(() => props.accounts.filter(item =>
   allMembers.value || item.owner_member_id === props.memberId))
-const account = computed(() => visibleAccounts.value.find(item => item.id === accountId.value))
+const storageKey = computed(() => props.preferenceScope && `tinynest:cash-flow-account:${props.preferenceScope}`)
+watch(storageKey, key => {
+  try {
+    preferredAccountId.value = key ? localStorage.getItem(key) ?? '' : ''
+  } catch {
+    preferredAccountId.value = ''
+  }
+}, { immediate: true })
+const account = computed(() => visibleAccounts.value.find(item => item.id === preferredAccountId.value))
+const accountId = computed({
+  get: () => account.value?.id ?? '',
+  set(id: string) {
+    preferredAccountId.value = id
+    selectedDay.value = ''
+    try {
+      if (storageKey.value) localStorage.setItem(storageKey.value, id)
+    } catch {
+      // The selection still works for the current page without storage.
+    }
+  },
+})
 const visibleAccountIds = computed(() => new Set(visibleAccounts.value.map(item => item.id)))
 const dues = computed(() => props.trend.dues.filter(due =>
   (allMembers.value || due.owner_member_id === props.memberId) &&
@@ -71,13 +92,13 @@ function selectPoint(event: PointerEvent) {
   <section class="card cash-trend" aria-label="现金流趋势">
     <header>
       <h2>现金流趋势</h2>
-      <select v-model="accountId" aria-label="现金账户" @change="selectedDay = ''">
+      <select v-model="accountId" aria-label="现金账户">
         <option value="">全部现金账户</option>
         <option v-for="item in visibleAccounts" :key="item.id" :value="item.id">{{ item.name }}</option>
       </select>
     </header>
     <div class="trend-filters">
-      <label v-if="memberId"><input v-model="allMembers" type="checkbox" @change="accountId = ''"> 所有人</label>
+      <label v-if="memberId"><input v-model="allMembers" type="checkbox" @change="selectedDay = ''"> 所有人</label>
       <label><input v-model="includeUnbilled" type="checkbox"> 计入最新未出账单</label>
     </div>
     <p class="trend-note">近 30 天至 {{ trend.end_on }} · 工资按已入账流水计入，信用卡按到期日扣除</p>

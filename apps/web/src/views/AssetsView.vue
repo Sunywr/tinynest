@@ -40,6 +40,7 @@ const StockMonitor = defineAsyncComponent(() => import('../components/StockMonit
 const investmentTab = ref<'overview' | 'stocks'>('overview')
 const investmentOpen = ref(false)
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
+const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
 const detailCard = ref<{ id: string; name: string } | null>(null)
 const journalFor = ref<Account | null>(null)
@@ -242,7 +243,7 @@ onMounted(() => void load())
       <p class="networth-note">投资是导入的估值快照，不是复式账余额。</p>
     </section>
 
-    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow"
+    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
       :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
 
     <template v-if="investments && !error">
