@@ -95,6 +95,23 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 			overview.paginate(page, order == "asc")
 		}
+		if raw := r.URL.Query().Get("investment_history_page"); raw != "" {
+			page, err := strconv.Atoi(raw)
+			if err != nil || page < 1 {
+				writeErr(w, 400, "invalid_request", "投资流水页码无效")
+				return
+			}
+			if err = a.investmentHistory(r.Context(), p.HouseholdID, page, overview); err != nil {
+				internalErr(w, err)
+				return
+			}
+			overview.Monthly, err = a.investmentMonthly(r.Context(), p.HouseholdID)
+			if err != nil {
+				internalErr(w, err)
+				return
+			}
+		}
+
 		body["investments"] = overview
 	}
 	writeJSON(w, 200, body)

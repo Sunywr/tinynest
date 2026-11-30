@@ -345,3 +345,11 @@
 - `POST /properties/{id}/prepayment` 按版本、贷款、日期、本金和重算方式试算；`commit=true` 记录实际提前还款并更新计划。金额均为整数分。实际还款仅更新房产管理记录，账本流水单独记账。
 - 贷款按固定利率和整月计息，试算支持等额本息、等额本金、缩短期限和降低月供。公积金按配置顺序、余额日期和缴存日推演，银行实扣以账单为准。
 - `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回每页五条 `page_items`、实际页码及全量汇总。排序方向支持 `asc` 和 `desc`。
+
+## 投资流水和月度盈亏
+
+`GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（每页 20 项）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。`monthly` 用相邻月份最新证券账户权益的变化扣除净入金，显示估值日期及账户覆盖数。
+
+`investments.dividend_reminders` 返回 pfm 已通过登记日资格检查的未确认事件。确认复用投资操作接口，传事件 ID 作为操作 ID 和 `dividend_reminder=true`，实际金额与发生日期由用户核实。提醒处理与分红操作在同一事务完成。
+
+迁移 020 加入投资投影。独立的 `tinynest-pfm-investments.timer` 定期运行 `pfm-sync investments`，使用已有同步账户。该账户另需读取 pfm 的 `account_invest`、`account_stockaccount`、`account_accountsnapshot` 和 `stock_dividend_alert`，读取 TinyNest 的投资账户/持仓，并读写迁移 020 的三张投影表。

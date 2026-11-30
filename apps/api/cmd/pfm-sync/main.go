@@ -30,7 +30,16 @@ func main() {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	count, err := api.New(database).RunPFMSyncBatch(ctx, 100)
+	service := api.New(database)
+	if len(os.Args) == 2 && os.Args[1] == "investments" {
+		if err := service.RefreshPFMInvestments(ctx); err != nil {
+			slog.Error("PFM investment refresh failed")
+			os.Exit(1)
+		}
+		slog.Info("PFM investment refresh finished")
+		return
+	}
+	count, err := service.RunPFMSyncBatch(ctx, 100)
 	if err != nil {
 		// Database errors can contain sensitive recorded values.
 		slog.Error("PFM sync batch failed", "processed", count)

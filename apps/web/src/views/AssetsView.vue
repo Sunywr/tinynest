@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SurfaceTransition from "../components/SurfaceTransition.vue"
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
-import { ArrowLeftRight, ChevronRight, Plus, X } from 'lucide-vue-next'
+import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Plus, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
@@ -41,6 +41,9 @@ const StockMonitor = defineAsyncComponent(() => import('../components/StockMonit
 const investmentTab = ref<'overview' | 'stocks'>('overview')
 const investmentOpen = ref(false)
 const investmentDetails = ref<InvestmentOverview | null>(null)
+const investmentHistoryBusy = ref(false)
+const investmentHistoryError = ref('')
+const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易' }
 const investmentPage = ref(1)
 const investmentOrder = ref<'asc' | 'desc'>('desc')
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
@@ -121,11 +124,16 @@ function openCreate() {
   formOpen.value = true
 }
 
-async function loadInvestmentDetails() {
+async function loadInvestmentDetails(page = investmentDetails.value?.history_page ?? 1) {
+  if (investmentHistoryBusy.value) return
+  investmentHistoryBusy.value = true
+  investmentHistoryError.value = ''
   try {
-    investmentDetails.value = (await api.investments()).investments
+    investmentDetails.value = (await api.investments(page)).investments
   } catch (e) {
-    toastError(e instanceof Error ? e.message : '投资详情加载失败')
+    investmentHistoryError.value = e instanceof Error ? e.message : '投资详情加载失败'
+  } finally {
+    investmentHistoryBusy.value = false
   }
 }
 
@@ -281,16 +289,32 @@ onMounted(() => void load())
         </button>
         <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
-        <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)" class="segmented">
-          <button type="button" class="btn-quiet" :disabled="loading"
+        <div v-if="investments.dividend_reminders?.length" class="dividend-reminders">
+          <strong>待确认分红</strong>
+          <div v-for="reminder in investments.dividend_reminders" :key="reminder.id" class="dividend-reminder">
+            <span>{{ reminder.name }} · {{ reminder.symbol }}
+              <small>登记日 {{ reminder.record_on }} · 预计税前 {{ formatMinor(reminder.expected_minor) }}</small>
+            </span>
+            <button v-if="canWrite" type="button" class="btn-quiet"
+              @click="investmentEditor?.recordDividend(reminder)">记录分红</button>
+          </div>
+        </div>
+        <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)"
+          class="investment-list-controls">
+          <button type="button" class="btn-quiet investment-sort" :disabled="loading"
             @click="load(1, investmentOrder === 'desc' ? 'asc' : 'desc')">
+            <component :is="investmentOrder === 'desc' ? ArrowDownWideNarrow : ArrowUpNarrowWide" :size="17" aria-hidden="true" />
             {{ investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}
           </button>
-          <button type="button" class="btn-quiet" :disabled="loading || investmentPage === 1"
-            @click="load(investmentPage - 1)">上一页</button>
-          <span aria-live="polite">{{ investmentPage }} / {{ investmentPages }}</span>
-          <button type="button" class="btn-quiet" :disabled="loading || investmentPage >= investmentPages"
-            @click="load(investmentPage + 1)">下一页</button>
+          <nav v-if="investmentPages > 1" class="investment-pagination" aria-label="投资资产分页">
+            <button type="button" class="icon-btn" aria-label="上一页" :disabled="loading || investmentPage === 1"
+              @click="load(investmentPage - 1)"><ChevronLeft :size="20" aria-hidden="true" /></button>
+            <span class="investment-page-count" role="status">
+              <strong>{{ investmentPage }}</strong><span aria-hidden="true">/</span>{{ investmentPages }}
+            </span>
+            <button type="button" class="icon-btn" aria-label="下一页" :disabled="loading || investmentPage >= investmentPages"
+              @click="load(investmentPage + 1)"><ChevronRight :size="20" aria-hidden="true" /></button>
+          </nav>
         </div>
         <div v-if="investmentHoldings.length" class="asset-detail-items">
           <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
@@ -320,6 +344,27 @@ onMounted(() => void load())
           </form>
         </header>
         <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
+        <section v-if="investmentTab === 'overview' && investments.page_items" class="investment-history" aria-label="投资流水">
+          <h3 class="section-title">投资流水</h3>
+          <p v-if="investmentHistoryError" role="alert">{{ investmentHistoryError }}
+            <button type="button" class="btn-quiet" @click="loadInvestmentDetails()">重试</button>
+          </p>
+          <p v-else-if="investmentHistoryBusy" role="status">正在加载投资流水…</p>
+          <p v-else-if="!investmentDetails?.history?.length">暂无从 pfm 导入的投资流水。</p>
+          <div v-for="item in investmentDetails?.history" :key="item.id" class="investment-history-row">
+            <span><strong>{{ item.note || investmentHistoryLabel[item.kind] }}</strong>
+              <small>{{ item.on }} · {{ item.account }} · {{ investmentHistoryLabel[item.kind] }}</small>
+            </span>
+            <strong>{{ item.amount_minor > 0 ? '+' : '' }}{{ formatMinor(item.amount_minor) }}</strong>
+          </div>
+          <nav v-if="(investmentDetails?.history_pages ?? 0) > 1" class="investment-pagination" aria-label="投资流水分页">
+            <button type="button" class="icon-btn" aria-label="上一页" :disabled="investmentHistoryBusy || investmentDetails?.history_page === 1"
+              @click="loadInvestmentDetails((investmentDetails?.history_page ?? 1) - 1)"><ChevronLeft :size="20" /></button>
+            <span class="investment-page-count" role="status">{{ investmentDetails?.history_page }} / {{ investmentDetails?.history_pages }}</span>
+            <button type="button" class="icon-btn" aria-label="下一页" :disabled="investmentHistoryBusy || investmentDetails?.history_page === investmentDetails?.history_pages"
+              @click="loadInvestmentDetails((investmentDetails?.history_page ?? 1) + 1)"><ChevronRight :size="20" /></button>
+          </nav>
+        </section>
         <StockMonitor v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
           :active="investmentOpen && investmentTab === 'stocks'" />
       </dialog>
@@ -489,6 +534,59 @@ onMounted(() => void load())
 }
 .investment-open { justify-self: start; }
 .holding-edit { min-height: var(--touch-min); padding-inline: 6px; white-space: nowrap; }
+.investment-history { padding: 12px; }
+.investment-history-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.investment-history-row small { display: block; }
+.dividend-reminders {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+.dividend-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dividend-reminder small { display: block; }
+.investment-list-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block: 10px;
+}
+.investment-sort, .investment-pagination, .investment-page-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.investment-pagination {
+  gap: 2px;
+  margin-inline-start: auto;
+  padding-inline: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.investment-pagination .icon-btn {
+  min-width: var(--touch-min);
+  min-height: var(--touch-min);
+  border: 0;
+  border-radius: 50%;
+}
+.investment-pagination .icon-btn:disabled { opacity: .38; }
+.investment-page-count {
+  justify-content: center;
+  min-width: 3.5em;
+  font-variant-numeric: tabular-nums;
+}
 .asset-detail-items { display: grid; }
 .asset-detail-item {
   display: grid;

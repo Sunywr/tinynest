@@ -392,7 +392,16 @@ export type PropertyInstallment = {
 }
 export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number }
 
+export type DividendReminder = {
+  id: string; account_id: string; holding_id: string; name: string; symbol: string
+  record_on: string; payable_on: string; expected_minor: number
+}
 export type InvestmentOverview = {
+  history?: { id: number; account: string; on: string; kind: 'transfer' | 'security' | 'wealth'; amount_minor: number; note: string }[]
+  history_page?: number
+  history_pages?: number
+  monthly?: { month: string; as_of: string; profit_minor: number; covered_accounts: number; accounts: number }[]
+  dividend_reminders?: DividendReminder[]
   page?: number
   stock_positions?: Pick<InvestmentHolding, 'symbol' | 'name' | 'quantity_micros' | 'cost_minor'>[]
   page_items?: { account_id: string; holding: InvestmentHolding }[]
@@ -556,7 +565,8 @@ export const api = {
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-preview`, body),
   importStatementDetails: (accountId: string, body: StatementDetailInput) =>
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-import`, body),
-  investments: () => get<AccountsWithInvestments>('/accounts?include=investments'),
+  investments: (historyPage?: number) => get<AccountsWithInvestments>('/accounts?include=investments' +
+    (historyPage ? '&investment_history_page=' + historyPage : '')),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {
     kind: 'cash' | 'credit'

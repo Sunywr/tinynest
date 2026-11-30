@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh TinyNest investment history and dividend reminders from PFM
+After=mysql.service tinynest-api.service
+
+[Service]
+Type=oneshot
+DynamicUser=true
+EnvironmentFile=/etc/tinynest/pfm-sync.env
+LoadCredential=mysql-password:/etc/tinynest/pfm-sync-mysql-password
+ExecStart=/projects/tinynest/api/current/pfm-sync investments
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

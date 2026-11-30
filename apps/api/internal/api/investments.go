@@ -123,7 +123,23 @@ type investmentStockPosition struct {
 	CostMinor      int64  `json:"cost_minor"`
 }
 
+type dividendReminder struct {
+	ID            string `json:"id"`
+	AccountID     string `json:"account_id"`
+	HoldingID     string `json:"holding_id"`
+	Name          string `json:"name"`
+	Symbol        string `json:"symbol"`
+	RecordOn      string `json:"record_on"`
+	PayableOn     string `json:"payable_on"`
+	ExpectedMinor int64  `json:"expected_minor"`
+}
+
 type investmentOverviewDTO struct {
+	History                 *[]investmentHistoryItem  `json:"history,omitempty"`
+	HistoryPage             int                       `json:"history_page,omitempty"`
+	HistoryPages            int                       `json:"history_pages,omitempty"`
+	Monthly                 []investmentMonth         `json:"monthly,omitempty"`
+	DividendReminders       []dividendReminder        `json:"dividend_reminders,omitempty"`
 	StockPositions          []investmentStockPosition `json:"stock_positions,omitempty"`
 	PageItems               *[]investmentPageItem     `json:"page_items,omitempty"`
 	Page                    int                       `json:"page,omitempty"`
@@ -271,6 +287,9 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	if err := annualRows.Err(); err != nil {
 		return nil, err
 	}
+	if err := annualRows.Close(); err != nil {
+		return nil, err
+	}
 
 	// Attach holdings and compute account-level aggregates.
 	for i := range holdings {
@@ -415,6 +434,28 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	})
 	if len(overview.TopHoldings) > 8 {
 		overview.TopHoldings = overview.TopHoldings[:8]
+	}
+
+	reminders, err := a.DB.QueryContext(ctx, `SELECT d.id,d.account_id,d.holding_id,h.name,h.symbol,
+		d.record_on,d.payable_on,d.expected_minor FROM investment_dividend_reminders d
+		JOIN investment_holdings h ON h.household_id=d.household_id AND h.id=d.holding_id AND h.account_id=d.account_id
+		JOIN investment_accounts a ON a.household_id=d.household_id AND a.id=d.account_id
+		WHERE d.household_id=? AND d.record_on<=? AND d.resolution IS NULL AND a.status='active'
+		ORDER BY d.payable_on,d.id`, householdID, a.businessDate())
+	if err != nil {
+		return nil, err
+	}
+	defer reminders.Close()
+	for reminders.Next() {
+		var reminder dividendReminder
+		if err := reminders.Scan(&reminder.ID, &reminder.AccountID, &reminder.HoldingID, &reminder.Name,
+			&reminder.Symbol, &reminder.RecordOn, &reminder.PayableOn, &reminder.ExpectedMinor); err != nil {
+			return nil, err
+		}
+		overview.DividendReminders = append(overview.DividendReminders, reminder)
+	}
+	if err := reminders.Err(); err != nil {
+		return nil, err
 	}
 
 	return overview, nil

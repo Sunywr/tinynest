@@ -34,7 +34,7 @@ const total = computed(() => {
 const kindLabel = computed(() => (kind.value === 'expense' ? '支出' : '收入'))
 const centreLabel = computed(() => (period.value === 'month' ? `本月${kindLabel.value}` : `本年${kindLabel.value}`))
 const empty = computed(() => !!summary.value && ranking.value.length === 0)
-const pageSub = computed(() => investmentView.value ? '当前持仓的累计收益、股息与结构' : '看清钱花在了哪里')
+const pageSub = computed(() => investmentView.value ? '股票月度盈亏、持仓和股息' : '看清钱花在了哪里')
 const investmentEmpty = computed(() => !!investments.value && investments.value.account_count === 0)
 const investmentTotalMinor = computed(() => investments.value?.total_market_value_minor ?? 0)
 const investmentDonut = computed<CategoryStat[]>(() => {
@@ -111,7 +111,7 @@ async function loadInvestments() {
   investmentLoading.value = true
   investmentError.value = ''
   try {
-    const body = await api.investments()
+    const body = await api.investments(1)
     if (token !== investmentRequestId) return
     investments.value = body.investments
   } catch (e) {
@@ -220,6 +220,17 @@ onMounted(() => void load())
         hint="在资产页导入证券/理财账户和持仓后，这里会显示收益统计。" />
 
       <template v-if="investments && !investmentEmpty">
+        <section class="card inv-monthly flow-in" aria-label="股票月度盈亏">
+          <header class="inv-section-head"><h2 class="section-title">股票月度盈亏</h2></header>
+          <p v-if="!investments.monthly?.length">暂缺连续估值，无法计算月度盈亏。</p>
+          <ul v-else class="inv-month-list">
+            <li v-for="month in investments.monthly" :key="month.month">
+              <span>{{ month.month }}<small>估值截至 {{ month.as_of }}<template v-if="month.covered_accounts < month.accounts"> · 部分覆盖 {{ month.covered_accounts }}/{{ month.accounts }} 个账户</template></small></span>
+              <strong :class="tone(month.profit_minor)">{{ signedMinor(month.profit_minor) }}</strong>
+            </li>
+          </ul>
+          <p class="inv-footnote">按证券账户权益变化扣除银证划转，包含清仓与仍持有标的。仅计入有连续估值的账户。</p>
+        </section>
         <section class="card inv-summary flow-in" aria-label="投资收益总览">
           <header class="inv-summary-head">
             <div>
@@ -340,4 +351,8 @@ onMounted(() => void load())
   .inv-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inv-chart-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.inv-monthly { padding: 16px; }
+.inv-month-list { list-style: none; padding: 0; margin: 0; }
+.inv-month-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.inv-month-list small { display: block; }
 </style>

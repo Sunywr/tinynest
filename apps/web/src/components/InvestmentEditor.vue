@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId } from 'vue'
-import { idempotencyKey, request, type Account, type InvestmentHolding, type InvestmentOverview } from '../services/api'
+import { idempotencyKey, request, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 
 const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -12,11 +12,13 @@ const form = reactive({ account: '', holding: '', kind: '', action: 'open', id: 
 const actions = { break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
 const needsQuantity = computed(() => ['open', 'buy', 'sell'].includes(form.action))
 const chooseAccount = ref(false)
+const dividendReminder = ref(false)
 const kind = computed(() => chooseAccount.value ? props.accounts?.find(account => account.id === form.account)?.kind : form.kind)
 const needsAmount = computed(() => form.action !== 'break_even')
 
 function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
   chooseAccount.value = !account
+  dividendReminder.value = false
   Object.assign(form, {
     account: account?.id ?? '', holding: holding?.id ?? '', kind: account?.kind ?? '',
     action: holding ? 'break_even' : 'open', id: idempotencyKey(), symbol: '', name: holding?.name ?? '',
@@ -24,6 +26,18 @@ function edit(account?: InvestmentOverview['accounts'][number], holding?: Invest
     date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
     breakEven: holding?.quantity_micros
       ? ((holding.net_cost_minor ?? holding.cost_minor) * 10000 / holding.quantity_micros).toFixed(6) : '',
+  })
+  issue.value = ''
+  editor.value?.showModal()
+}
+
+function recordDividend(reminder: DividendReminder) {
+  chooseAccount.value = false
+  dividendReminder.value = true
+  Object.assign(form, {
+    id: reminder.id, action: 'dividend', account: reminder.account_id, holding: reminder.holding_id,
+    name: reminder.name, kind: 'security', symbol: '', amount: (reminder.expected_minor / 100).toFixed(2),
+    quantity: '', breakEven: '', cash: '', date: reminder.payable_on,
   })
   issue.value = ''
   editor.value?.showModal()
@@ -56,7 +70,7 @@ async function save() {
   busy.value = true
   try {
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
-      id: form.id, account_id: form.account, holding_id: form.holding,
+      id: form.id, dividend_reminder: dividendReminder.value, account_id: form.account, holding_id: form.holding,
       action: form.action, symbol: form.symbol, name: form.name, occurred_on: form.date,
       amount_minor: needsAmount.value ? scaled(form.amount, 2) : 0,
       quantity_micros: needsQuantity.value ? scaled(form.quantity, 6) : 0,
@@ -72,7 +86,7 @@ async function save() {
   }
 }
 
-defineExpose({ edit })
+defineExpose({ edit, recordDividend })
 </script>
 
 <template>
@@ -88,7 +102,7 @@ defineExpose({ edit })
         <label class="field-label">代码<input v-model="form.symbol" maxlength="64" required></label>
         <label class="field-label">名称<input v-model="form.name" maxlength="191" required></label>
       </template>
-      <label class="field-label" v-else>操作<select v-model="form.action" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
+      <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
         <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
       </select></label>
       <label class="field-label">日期<input v-model="form.date" type="date" required></label>

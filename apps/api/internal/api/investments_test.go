@@ -239,3 +239,37 @@ func TestInvestmentOverviewPaginate(t *testing.T) {
 		}
 	}
 }
+
+func TestInvestmentDividendReminderPersistsUntilConfirmation(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	ctx := context.Background()
+	for _, query := range []string{
+		`INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'div-a',id,'security','证券' FROM households`,
+		`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,status)
+		 SELECT 'div-h',household_id,id,'601939','建设银行','closed' FROM investment_accounts`,
+		`INSERT INTO investment_dividend_reminders(household_id,id,account_id,holding_id,record_on,payable_on,expected_minor)
+		 SELECT household_id,'pfm-dividend-123',account_id,id,'2026-11-01','2026-11-02',500 FROM investment_holdings`,
+	} {
+		if _, err := database.ExecContext(ctx, query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/v1/accounts?include=investments&investment_page=1"
+	for i := 0; i < 2; i++ {
+		inv := c.mustOK("GET", path, nil)["investments"].(map[string]any)
+		if len(inv["dividend_reminders"].([]any)) != 1 {
+			t.Fatalf("missing reminder: %v", inv)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		c.mustOK("POST", "/api/v1/investment-operations", investmentOperationInput{
+			ID: "pfm-dividend-123", AccountID: "div-a", HoldingID: "div-h", Action: "dividend", On: "2026-11-02", Amount: 450, DividendReminder: true,
+		})
+	}
+	inv := c.mustOK("GET", path, nil)["investments"].(map[string]any)
+	if inv["dividend_reminders"] != nil || number(inv["total_dividends_minor"]) != 450 {
+		t.Fatalf("unexpected projection: %v", inv)
+	}
+}

@@ -15,17 +15,18 @@ import (
 )
 
 type investmentOperationInput struct {
-	ID            string `json:"id"`
-	AccountID     string `json:"account_id"`
-	HoldingID     string `json:"holding_id"`
-	CashAccountID string `json:"cash_account_id"`
-	Symbol        string `json:"symbol"`
-	Name          string `json:"name"`
-	Action        string `json:"action"`
-	On            string `json:"occurred_on"`
-	Quantity      int64  `json:"quantity_micros"`
-	Amount        int64  `json:"amount_minor"`
-	BreakEven     int64  `json:"break_even_micros"`
+	DividendReminder bool   `json:"dividend_reminder"`
+	ID               string `json:"id"`
+	AccountID        string `json:"account_id"`
+	HoldingID        string `json:"holding_id"`
+	CashAccountID    string `json:"cash_account_id"`
+	Symbol           string `json:"symbol"`
+	Name             string `json:"name"`
+	Action           string `json:"action"`
+	On               string `json:"occurred_on"`
+	Quantity         int64  `json:"quantity_micros"`
+	Amount           int64  `json:"amount_minor"`
+	BreakEven        int64  `json:"break_even_micros"`
 }
 
 var errInvestmentOperation = errors.New("持仓操作无效，请检查份额、金额、账户和投资代码")
@@ -61,6 +62,26 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if in.DividendReminder {
+			if in.Action != "dividend" {
+				return errInvestmentOperation
+			}
+			result, err := tx.ExecContext(ctx, `UPDATE investment_dividend_reminders SET resolution='confirmed'
+				WHERE household_id=? AND id=? AND account_id=? AND holding_id=?
+				AND resolution IS NULL AND record_on<=? AND payable_on<=?`,
+				p.HouseholdID, in.ID, in.AccountID, in.HoldingID, in.On, in.On)
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if count != 1 {
+				return errInvestmentConflict
+			}
+		}
+
 		var position investmentPosition
 		var price, dividends, importedCost int64
 		var savedStatus string
@@ -83,7 +104,7 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				}
 			}
 		} else {
-			err = tx.QueryRowContext(ctx, "SELECT quantity_micros,price_micros,cost_minor,dividends_minor FROM investment_holdings WHERE household_id=? AND account_id=? AND id=? AND status='active'", p.HouseholdID, in.AccountID, holdingID).Scan(&position.quantityMicros, &price, &importedCost, &dividends)
+			err = tx.QueryRowContext(ctx, "SELECT quantity_micros,price_micros,cost_minor,dividends_minor FROM investment_holdings WHERE household_id=? AND account_id=? AND id=? AND (status='active' OR (status='closed' AND ?))", p.HouseholdID, in.AccountID, holdingID, in.DividendReminder).Scan(&position.quantityMicros, &price, &importedCost, &dividends)
 			if err != nil {
 				return err
 			}
