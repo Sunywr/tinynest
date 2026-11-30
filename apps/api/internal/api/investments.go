@@ -26,6 +26,7 @@ type investmentHoldingDTO struct {
 	QuantityMicros     int64               `json:"quantity_micros"`
 	PriceMicros        int64               `json:"price_micros"`
 	CostMinor          int64               `json:"cost_minor"`
+	NetCostMinor       int64               `json:"net_cost_minor"`
 	MarketValueMinor   int64               `json:"market_value_minor"`
 	UnrealizedPNLMinor int64               `json:"unrealized_pnl_minor"`
 	ReturnBP           int64               `json:"return_bp"`
@@ -182,10 +183,13 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		SELECT h.id, h.account_id, h.symbol, h.name, h.asset_class, h.asset_label,
 		       h.quantity_micros, h.price_micros, h.cost_minor, h.market_value_minor,
 		       h.unrealized_pnl_minor, h.return_bp, h.dividends_minor, h.dividend_yield_bp,
-		       h.last_trade_on, h.last_trade_pnl_minor, h.last_trade_return_bp
+		       h.last_trade_on, h.last_trade_pnl_minor, h.last_trade_return_bp,
+		       COALESCE((SELECT o.net_cost_minor FROM investment_operations o
+		         WHERE o.household_id=h.household_id AND o.holding_id=h.id ORDER BY o.sequence_no DESC LIMIT 1),
+		         h.cost_minor-h.dividends_minor)
 		FROM investment_holdings h
 		JOIN investment_accounts ia ON ia.id=h.account_id
-		WHERE h.household_id=? AND h.status<>'deleted' AND ia.status<>'deleted'
+		WHERE h.household_id=? AND h.status='active' AND ia.status<>'deleted'
 		ORDER BY h.market_value_minor DESC, h.symbol, h.id`,
 		householdID)
 	if err != nil {
@@ -198,7 +202,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		if err := hrows.Scan(&v.ID, &accountID, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
 			&v.QuantityMicros, &v.PriceMicros, &v.CostMinor, &v.MarketValueMinor,
 			&v.UnrealizedPNLMinor, &v.ReturnBP, &v.DividendsMinor, &v.DividendYieldBP,
-			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP); err != nil {
+			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor); err != nil {
 			_ = hrows.Close()
 			return nil, err
 		}
@@ -228,7 +232,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		FROM investment_annual_returns r
 		JOIN investment_holdings h ON h.id=r.holding_id
 		JOIN investment_accounts ia ON ia.id=h.account_id AND ia.household_id=h.household_id
-		WHERE h.household_id=? AND h.status<>'deleted' AND ia.status<>'deleted' AND ia.kind='wealth'
+		WHERE h.household_id=? AND h.status='active' AND ia.status<>'deleted' AND ia.kind='wealth'
 		  AND r.observed_on>=?
 		ORDER BY r.holding_id, r.observed_on`, householdID,
 		a.businessToday().AddDate(0, 0, -89).Format("2006-01-02"))

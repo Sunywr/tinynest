@@ -291,6 +291,7 @@ export type InvestmentHolding = {
   asset_label: string
   quantity_micros: number
   price_micros: number
+  net_cost_minor: number
   cost_minor: number
   market_value_minor: number
   unrealized_pnl_minor: number

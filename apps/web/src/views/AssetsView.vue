@@ -272,7 +272,7 @@ onMounted(() => void load())
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
-        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investments" />
+        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investments" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
         <StockMonitor v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investments" :scope="stockScope"
           :active="investmentOpen && investmentTab === 'stocks'" />
       </dialog>

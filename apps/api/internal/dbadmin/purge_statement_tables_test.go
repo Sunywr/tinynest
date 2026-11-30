@@ -61,6 +61,9 @@ func seedStatementRows(t *testing.T, admin *Admin, f fixture) {
 		VALUES (?,?,?,?,?,?)`, "invh1", f.household, "inv1", "600900", "长江电力", 120000)
 	mustExec(t, admin, `INSERT INTO investment_annual_returns (holding_id, observed_on, annual_return_bp)
 		VALUES (?,?,?)`, "invh1", "2026-11-23", 150)
+	mustExec(t, admin, `INSERT INTO investment_operations
+		(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,sequence_no)
+		VALUES (?,'inv-op','inv1','invh1','open','2026-11-20',-1000,1000000,1000,1)`, f.household)
 }
 
 // A purge must be able to empty the credit-card statement chain. card_statements// and statement_mailbox_card_links both reference accounts, so if they are in

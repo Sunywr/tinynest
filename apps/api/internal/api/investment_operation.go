@@ -1,0 +1,180 @@
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"math/big"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"tinynest/api/internal/db"
+	"tinynest/api/internal/ledger"
+	"tinynest/api/internal/money"
+)
+
+type investmentOperationInput struct {
+	ID            string `json:"id"`
+	AccountID     string `json:"account_id"`
+	HoldingID     string `json:"holding_id"`
+	CashAccountID string `json:"cash_account_id"`
+	Symbol        string `json:"symbol"`
+	Name          string `json:"name"`
+	Action        string `json:"action"`
+	On            string `json:"occurred_on"`
+	Quantity      int64  `json:"quantity_micros"`
+	Amount        int64  `json:"amount_minor"`
+	BreakEven     int64  `json:"break_even_micros"`
+}
+
+var errInvestmentOperation = errors.New("持仓操作无效，请检查份额、金额、账户和投资代码")
+var errInvestmentConflict = errors.New("持仓已更新，请刷新后重试")
+
+func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	var in investmentOperationInput
+	if decode(r, &in) != nil || in.ID == "" || len(in.ID) > 80 || !validDate(in.On) || in.On > a.businessDate() {
+		writeErr(w, 400, "invalid_request", "请填写有效的操作日期")
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	in.Symbol = strings.ToUpper(strings.TrimSpace(in.Symbol))
+	ctx := r.Context()
+	err := a.DB.WithTx(ctx, func(tx *sql.Tx) error {
+		var kind string
+		// Serialize all operations against this account before reading its position.
+		if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET updated_at=updated_at WHERE household_id=? AND id=? AND status='active'", p.HouseholdID, in.AccountID); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT kind FROM investment_accounts WHERE household_id=? AND id=? AND status='active'", p.HouseholdID, in.AccountID).Scan(&kind); err != nil {
+			return err
+		}
+		var replay string
+		err := tx.QueryRowContext(ctx, "SELECT account_id FROM investment_operations WHERE household_id=? AND id=?", p.HouseholdID, in.ID).Scan(&replay)
+		if err == nil {
+			if replay != in.AccountID {
+				return errInvestmentConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var position investmentPosition
+		var price, dividends, importedCost int64
+		var savedStatus string
+		holdingID := in.HoldingID
+		if in.Action == "open" {
+			if in.Symbol == "" || in.Name == "" || utf8.RuneCountInString(in.Name) > 191 || utf8.RuneCountInString(in.Symbol) > 64 || holdingID != "" {
+				return errInvestmentOperation
+			}
+			err = tx.QueryRowContext(ctx, "SELECT id,status FROM investment_holdings WHERE household_id=? AND account_id=? AND symbol=?", p.HouseholdID, in.AccountID, in.Symbol).Scan(&holdingID, &savedStatus)
+			if err == nil && savedStatus != "closed" {
+				return errInvestmentConflict
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if holdingID == "" {
+				holdingID = newID("ih")
+				if _, err := tx.ExecContext(ctx, "INSERT INTO investment_holdings(id,household_id,account_id,symbol,name) VALUES(?,?,?,?,?)", holdingID, p.HouseholdID, in.AccountID, in.Symbol, in.Name); err != nil {
+					return err
+				}
+			}
+		} else {
+			err = tx.QueryRowContext(ctx, "SELECT quantity_micros,price_micros,cost_minor,dividends_minor FROM investment_holdings WHERE household_id=? AND account_id=? AND id=? AND status='active'", p.HouseholdID, in.AccountID, holdingID).Scan(&position.quantityMicros, &price, &importedCost, &dividends)
+			if err != nil {
+				return err
+			}
+			err = tx.QueryRowContext(ctx, "SELECT net_cost_minor FROM investment_operations WHERE household_id=? AND holding_id=? ORDER BY sequence_no DESC LIMIT 1", p.HouseholdID, holdingID).Scan(&position.netCostMinor)
+			if errors.Is(err, sql.ErrNoRows) {
+				position.netCostMinor = importedCost - dividends
+			} else if err != nil {
+				return err
+			}
+		}
+		next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
+		if err != nil {
+			return errInvestmentOperation
+		}
+		if in.Action == "open" {
+			computed := new(big.Int).Mul(big.NewInt(in.Amount), big.NewInt(10_000_000_000))
+			computed.Quo(computed, big.NewInt(in.Quantity))
+			if !computed.IsInt64() {
+				return errInvestmentOperation
+			}
+			price = computed.Int64()
+		}
+		market := new(big.Int).Mul(big.NewInt(next.quantityMicros), big.NewInt(price))
+		market.Quo(market, big.NewInt(10_000_000_000))
+		if in.Action == "dividend" || in.Action == "dividend_tax" {
+			netDividends := new(big.Int).Add(big.NewInt(dividends), big.NewInt(cash))
+			if !netDividends.IsInt64() {
+				return errInvestmentOperation
+			}
+			dividends = netDividends.Int64()
+			if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET dividends_minor=dividends_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
+				return err
+			}
+		}
+		pnl := new(big.Int).Sub(market, big.NewInt(next.netCostMinor))
+		pnl.Sub(pnl, big.NewInt(dividends))
+		if !market.IsInt64() || !pnl.IsInt64() {
+			return errInvestmentOperation
+		}
+		status := "active"
+		if in.Action == "close" {
+			status = "closed"
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET status=?,quantity_micros=?,price_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
+			status, next.quantityMicros, price, next.netCostMinor, market.Int64(), pnl.Int64(), dividends, in.On, p.HouseholdID, holdingID); err != nil {
+			return err
+		}
+		var entryID *string
+		if in.CashAccountID != "" {
+			if kind != "wealth" || cash == 0 {
+				return errInvestmentOperation
+			}
+			account, err := loadActiveAccount(ctx, tx, p.HouseholdID, in.CashAccountID)
+			if err != nil || account.Kind != "cash" {
+				return errInvestmentOperation
+			}
+			id := newID("je")
+			debit, credit := account.Code, ledger.Subj("1020", in.AccountID)
+			if cash < 0 {
+				debit, credit = credit, debit
+			}
+			entry, err := ledger.New(id, "investment_operation", in.ID, in.On,
+				ledger.Line{Account: debit, Debit: money.Minor(in.Amount)}, ledger.Line{Account: credit, Credit: money.Minor(in.Amount)})
+			if err != nil {
+				return err
+			}
+			if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
+				return err
+			}
+			entryID = &id
+		} else if kind == "security" && cash != 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET cash_minor=cash_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID, p.HouseholdID, holdingID); err != nil {
+			return err
+		}
+		return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeErr(w, 404, "not_found", "投资账户或持仓不存在")
+	case errors.Is(err, errInvestmentConflict):
+		writeErr(w, 409, "investment_conflict", err.Error())
+	case errors.Is(err, errInvestmentOperation):
+		writeErr(w, 400, "invalid_request", err.Error())
+	case err != nil:
+		internalErr(w, err)
+	default:
+		writeJSON(w, 200, map[string]bool{"saved": true})
+	}
+}
