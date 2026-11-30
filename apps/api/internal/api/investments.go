@@ -482,7 +482,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 
 const investmentPageSize = 5
 
-func (o *investmentOverviewDTO) paginate(page int, ascending bool) {
+func (o *investmentOverviewDTO) paginate(page int, order string) {
 	items := make([]investmentPageItem, 0, o.HoldingCount)
 	for i := range o.Accounts {
 		account := &o.Accounts[i]
@@ -498,8 +498,16 @@ func (o *investmentOverviewDTO) paginate(page int, ascending bool) {
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i].Holding, items[j].Holding
+		if order == "dividend_desc" {
+			if (a.RecordedDividendYieldBP == nil) != (b.RecordedDividendYieldBP == nil) {
+				return a.RecordedDividendYieldBP != nil
+			}
+			if a.RecordedDividendYieldBP != nil && *a.RecordedDividendYieldBP != *b.RecordedDividendYieldBP {
+				return *a.RecordedDividendYieldBP > *b.RecordedDividendYieldBP
+			}
+		}
 		if a.TotalReturnBP != b.TotalReturnBP {
-			if ascending {
+			if order == "asc" {
 				return a.TotalReturnBP < b.TotalReturnBP
 			}
 			return a.TotalReturnBP > b.TotalReturnBP

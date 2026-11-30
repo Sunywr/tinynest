@@ -47,7 +47,7 @@ const investmentHistoryBusy = ref(false)
 const investmentHistoryError = ref('')
 const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易' }
 const investmentPage = ref(1)
-const investmentOrder = ref<'asc' | 'desc'>('desc')
+const investmentOrder = ref<'asc' | 'desc' | 'dividend_desc'>('desc')
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
@@ -304,9 +304,9 @@ onMounted(() => void load())
         <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)"
           class="investment-list-controls">
           <button type="button" class="btn-quiet investment-sort" :disabled="loading"
-            @click="load(1, investmentOrder === 'desc' ? 'asc' : 'desc')">
-            <component :is="investmentOrder === 'desc' ? ArrowDownWideNarrow : ArrowUpNarrowWide" :size="17" aria-hidden="true" />
-            {{ investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}
+            @click="load(1, investmentOrder === 'desc' ? 'asc' : investmentOrder === 'asc' ? 'dividend_desc' : 'desc')">
+            <component :is="investmentOrder === 'asc' ? ArrowUpNarrowWide : ArrowDownWideNarrow" :size="17" aria-hidden="true" />
+            {{ investmentOrder === 'dividend_desc' ? '股息率从高到低' : investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}
           </button>
           <nav v-if="investmentPages > 1" class="investment-pagination" aria-label="投资资产分页">
             <button type="button" class="icon-btn" aria-label="上一页" :disabled="loading || investmentPage === 1"

@@ -217,7 +217,11 @@ func TestInvestmentOverviewPaginate(t *testing.T) {
 				account.Holdings = append(account.Holdings, investmentHoldingDTO{TotalReturnBP: rate})
 			}
 			overview.Accounts = []investmentAccountDTO{account}
-			overview.paginate(page, ascending)
+			order := "desc"
+			if ascending {
+				order = "asc"
+			}
+			overview.paginate(page, order)
 			items := *overview.PageItems
 			wantCount := 5
 			if page == 2 {
@@ -298,5 +302,19 @@ func TestManualDividendYieldDoesNotReplaceRecordedYield(t *testing.T) {
 		if expected, ok := manual.(int); ok && number(holding["manual_dividend_yield_bp"]) != int64(expected) {
 			t.Fatalf("manual yield mismatch: %+v", holding)
 		}
+	}
+}
+
+func TestInvestmentOverviewSortByDividendYield(t *testing.T) {
+	low, high := int64(150), int64(300)
+	overview := investmentOverviewDTO{HoldingCount: 3, Accounts: []investmentAccountDTO{{Holdings: []investmentHoldingDTO{
+		{ID: "missing", TotalReturnBP: 900},
+		{ID: "low", TotalReturnBP: 800, RecordedDividendYieldBP: &low},
+		{ID: "high", TotalReturnBP: 100, RecordedDividendYieldBP: &high},
+	}}}}
+	overview.paginate(1, "dividend_desc")
+	items := *overview.PageItems
+	if items[0].Holding.ID != "high" || items[1].Holding.ID != "low" || items[2].Holding.ID != "missing" {
+		t.Fatalf("unexpected dividend order: %+v", items)
 	}
 }

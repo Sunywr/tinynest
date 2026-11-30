@@ -3,18 +3,21 @@ package api
 import (
 	"context"
 	"database/sql"
+	"regexp"
 	"sort"
 	"strconv"
+	"tinynest/api/internal/money"
 )
 
 type holdingOperation struct {
-	ID       string `json:"id"`
-	Action   string `json:"action"`
-	On       string `json:"on"`
-	Cash     int64  `json:"cash_minor"`
-	Quantity int64  `json:"quantity_micros"`
-	NetCost  int64  `json:"net_cost_minor"`
-	opening  sql.NullInt64
+	ID          string `json:"id"`
+	Action      string `json:"action"`
+	On          string `json:"on"`
+	Cash        int64  `json:"cash_minor"`
+	Quantity    int64  `json:"quantity_micros"`
+	NetCost     int64  `json:"net_cost_minor"`
+	opening     sql.NullInt64
+	importedTax int64
 }
 
 type holdingDividendYear struct {
@@ -47,7 +50,7 @@ func (a *API) holdingOperations(ctx context.Context, householdID string) (map[st
 }
 
 func (a *API) importedHoldingDividends(ctx context.Context, householdID string) (map[string][]holdingOperation, error) {
-	rows, err := a.DB.QueryContext(ctx, `SELECT dividend_holding_id,source_id,occurred_on,amount_minor
+	rows, err := a.DB.QueryContext(ctx, `SELECT dividend_holding_id,source_id,occurred_on,amount_minor,note
 		FROM investment_history WHERE household_id=? AND dividend_holding_id IS NOT NULL
 		ORDER BY occurred_on,source_id`, householdID)
 	if err != nil {
@@ -58,14 +61,30 @@ func (a *API) importedHoldingDividends(ctx context.Context, householdID string) 
 	for rows.Next() {
 		var id string
 		var source int64
+		var note string
 		op := holdingOperation{Action: "dividend"}
-		if err := rows.Scan(&id, &source, &op.On, &op.Cash); err != nil {
+		if err := rows.Scan(&id, &source, &op.On, &op.Cash, &note); err != nil {
 			return nil, err
 		}
 		op.ID = "pfm-" + strconv.FormatInt(source, 10)
+		op.importedTax = pfmDividendTax(note)
 		result[id] = append(result[id], op)
 	}
 	return result, rows.Err()
+}
+
+var pfmDividendTaxPattern = regexp.MustCompile(`\[股息差别税:([^\]]+)\]`)
+
+func pfmDividendTax(note string) int64 {
+	match := pfmDividendTaxPattern.FindStringSubmatch(note)
+	if match == nil {
+		return 0
+	}
+	tax, err := money.ParseYuan(match[1])
+	if err != nil || tax <= 0 {
+		return 0
+	}
+	return int64(tax)
 }
 
 func dividendBasisPoints(amount, investment int64) *int64 {
@@ -96,14 +115,15 @@ func summarizeHoldingDividends(holding *investmentHoldingDTO, operations, import
 	years := map[string]bool{today[:4]: true}
 	holding.DividendInvestedMinor = opening
 	holding.ObservedDividendsMinor = holding.DividendsMinor
-	var importedTotal int64
+	var importedTotal, importedTax int64
 	for _, op := range imported {
 		if len(op.On) < 4 {
 			continue
 		}
 		year := op.On[:4]
 		years[year] = true
-		dividends[year] += op.Cash
+		dividends[year] += op.Cash - op.importedTax
+		importedTax += op.importedTax
 		importedTotal += op.Cash
 	}
 	// The imported snapshot may already include some source dividends. Add
@@ -125,7 +145,7 @@ func summarizeHoldingDividends(holding *investmentHoldingDTO, operations, import
 		}
 	}
 	if importedTotal > 0 {
-		holding.ObservedDividendsMinor = max(holding.DividendsMinor-localTotal, importedTotal) + localTotal
+		holding.ObservedDividendsMinor = max(holding.DividendsMinor-localTotal, importedTotal) + localTotal - importedTax
 	}
 	holding.RecordedDividendYieldBP = dividendBasisPoints(holding.ObservedDividendsMinor, holding.DividendInvestedMinor)
 	for year := range years {
@@ -140,7 +160,13 @@ func summarizeHoldingDividends(holding *investmentHoldingDTO, operations, import
 		})
 	}
 	sort.Slice(holding.DividendYears, func(i, j int) bool { return holding.DividendYears[i].Year > holding.DividendYears[j].Year })
-	history := append(append([]holdingOperation{}, operations...), imported...)
+	history := append([]holdingOperation{}, operations...)
+	for _, op := range imported {
+		if op.importedTax > 0 {
+			history = append(history, holdingOperation{ID: op.ID + "-tax", Action: "dividend_tax", On: op.On, Cash: -op.importedTax})
+		}
+		history = append(history, op)
+	}
 	sort.SliceStable(history, func(i, j int) bool { return history[i].On > history[j].On })
 	holding.RecentOperations = history[:min(len(history), 12)]
 }

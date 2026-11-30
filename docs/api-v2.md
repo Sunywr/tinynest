@@ -352,7 +352,7 @@
 
 `investments.dividend_reminders` 返回 pfm 已通过登记日资格检查的未确认事件。确认复用投资操作接口，传事件 ID 作为操作 ID 和 `dividend_reminder=true`，实际金额与发生日期由用户核实。提醒处理与分红操作在同一事务完成。
 
-迁移 020 加入投资投影。独立的 `tinynest-pfm-investments.timer` 定期运行 `pfm-sync investments`，使用已有同步账户。该账户另需读取 pfm 的 `account_invest`、`account_stockaccount`、`account_accountsnapshot` 和 `stock_dividend_alert`，读取 TinyNest 的投资账户/持仓，并读写迁移 020 的三张投影表。
+迁移 020 加入投资投影。独立的 `tinynest-pfm-investments.timer` 定期运行 `pfm-sync investments`，使用已有同步账户。该账户另需读取 pfm 的 `account_invest`、`account_stockaccount`、`account_accountsnapshot` 、`stock_dividend_alert`、`account_accountlabel` 和 `account_label`，读取 TinyNest 的投资账户/持仓，并读写迁移 020 的三张投影表。
 
 ## 持仓股息率及 pfm 房产导入
 

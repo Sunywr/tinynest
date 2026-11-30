@@ -568,7 +568,7 @@ export const api = {
   propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean }) =>
     post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
-  accountsOverview: (page?: number, order: 'asc' | 'desc' = 'desc') => get<AccountsOverview>(
+  accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc') => get<AccountsOverview>(
     '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '')),
   cardStatements: () => get<{ items: CardStatement[] }>('/credit-statements'),
   createStatementPlaceholder: (accountId: string, statementId: string) =>

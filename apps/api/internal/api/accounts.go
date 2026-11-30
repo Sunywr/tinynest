@@ -89,11 +89,11 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		if raw := r.URL.Query().Get("investment_page"); raw != "" {
 			page, err := strconv.Atoi(raw)
 			order := r.URL.Query().Get("investment_order")
-			if err != nil || page < 1 || (order != "" && order != "asc" && order != "desc") {
+			if err != nil || page < 1 || (order != "" && order != "asc" && order != "desc" && order != "dividend_desc") {
 				writeErr(w, 400, "invalid_request", "投资分页或排序参数无效")
 				return
 			}
-			overview.paginate(page, order == "asc")
+			overview.paginate(page, order)
 		}
 		if raw := r.URL.Query().Get("investment_history_page"); raw != "" {
 			page, err := strconv.Atoi(raw)

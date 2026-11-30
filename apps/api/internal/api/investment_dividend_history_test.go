@@ -22,3 +22,16 @@ func TestHoldingDividendYieldsUseHistoricalInvestment(t *testing.T) {
 		t.Fatalf("unexpected yield projection: %+v", h)
 	}
 }
+
+func TestPFMDividendTaxReducesSnapshotAndAnnualYield(t *testing.T) {
+	h := investmentHoldingDTO{CostMinor: 1560000, DividendsMinor: 48000}
+	imported := []holdingOperation{
+		{Action: "dividend", On: "2026-06-26", Cash: 38000, importedTax: pfmDividendTax("note · [股息差别税:38.00]")},
+		{Action: "dividend", On: "2026-11-27", Cash: 10000},
+	}
+	summarizeHoldingDividends(&h, nil, imported, "2026-11-30")
+	if h.ObservedDividendsMinor != 44200 || h.DividendYears[0].Dividends != 44200 ||
+		*h.RecordedDividendYieldBP != 283 || *h.DividendYears[0].Yield != 283 {
+		t.Fatalf("unexpected net dividend projection: %+v", h)
+	}
+}
