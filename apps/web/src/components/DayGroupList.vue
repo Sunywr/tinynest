@@ -16,9 +16,26 @@ const memberNames = computed(() => new Map(session.members.value.map(member => [
 
 const emit = defineEmits<{
   edit: [transaction: Transaction]
+  copy: [transaction: Transaction]
   remove: [transaction: Transaction]
   chooseBill: [transaction: Transaction]
 }>()
+
+const actions = ref<HTMLDialogElement>()
+const actionTarget = ref<Transaction | null>(null)
+
+function openActions(tx: Transaction) {
+  actionTarget.value = tx
+  actions.value?.showModal()
+}
+
+function selectAction(action: 'copy' | 'remove') {
+  const tx = actionTarget.value
+  actions.value?.close()
+  if (!tx) return
+  if (action === 'copy') emit('copy', tx)
+  else emit('remove', tx)
+}
 
 const syncLabels: Record<string, string> = {
   pending: '待同步至 PFM', bill_required: '等待选择 PFM 账单', unmapped: '等待账户或分类映射',
@@ -144,16 +161,28 @@ onBeforeUnmount(cancelPress)
           <button v-if="canWrite && tx.pfm_sync?.state === 'bill_required'" type="button" class="btn-quiet"
             @click="emit('chooseBill', tx)">选账单</button>
           <button v-if="canWrite" type="button" class="tx-more" :aria-label="`更多操作：${subtitle(tx) || title(tx)}`"
-            @click.stop="emit('remove', tx)">
+            aria-haspopup="dialog" @click.stop="openActions(tx)">
             <Ellipsis :size="18" aria-hidden="true" />
           </button>
         </li>
       </ul>
     </section>
+    <Teleport to="body">
+      <dialog ref="actions" class="tx-actions card" aria-labelledby="tx-actions-title">
+        <h2 id="tx-actions-title">流水操作</h2>
+        <button type="button" class="btn-quiet" @click="selectAction('copy')">复制流水</button>
+        <button type="button" class="btn-quiet" @click="selectAction('remove')">删除流水</button>
+        <button type="button" class="btn-quiet" autofocus @click="actions?.close()">取消</button>
+      </dialog>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
+.tx-actions { width: min(320px, calc(100% - 32px)); padding: 20px; }
+.tx-actions::backdrop { background: rgb(44 35 35 / 45%); }
+.tx-actions h2 { margin: 0 0 12px; font-size: 18px; }
+.tx-actions button { display: block; width: 100%; margin-top: 8px; }
 .day-groups { display: grid; gap: 14px; }
 .day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 0 2px 6px; }
 .day-title { margin: 0; font-size: 13px; font-weight: 750; color: var(--text); }

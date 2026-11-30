@@ -11,6 +11,7 @@ import { useToast } from './useToast'
 
 export type EntryFormOptions = {
   transaction: () => Transaction | null
+  copySource: () => Transaction | null | undefined
   presetType: () => string
   onSaved: (transaction: Transaction) => void
 }
@@ -112,6 +113,16 @@ export function useEntryForm(options: EntryFormOptions) {
     ensureDefaults()
   }
 
+  function initialiseCopy(tx: Transaction) {
+    initialiseFromTransaction(tx)
+    date.value = today()
+    if (!activeAccounts.value.some(account => account.id === accountId.value)) accountId.value = ''
+    if (!activeAccounts.value.some(account => account.id === toAccountId.value)) toAccountId.value = ''
+    if (!activeCategories.value.some(category => category.id === categoryId.value)) categoryId.value = ''
+    if (!memberOptions.value.some(member => member.id === memberId.value)) memberId.value = session.me.value?.member_id || ''
+    if (!projectBudgets.value.some(budget => budget.id === budgetId.value)) budgetId.value = ''
+  }
+
   async function load() {
     loading.value = true
     error.value = ''
@@ -121,7 +132,11 @@ export function useEntryForm(options: EntryFormOptions) {
       categories.value = categoryResult.items
       accounts.value = accountResult.items
       if (editing.value) initialiseFromTransaction(editing.value)
-      else initialiseNew()
+      else {
+        const source = options.copySource()
+        if (source) initialiseCopy(source)
+        else initialiseNew()
+      }
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败，请重试'
     } finally {

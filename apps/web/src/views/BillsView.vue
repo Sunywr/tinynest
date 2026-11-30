@@ -10,7 +10,7 @@ import DayGroupList from '../components/DayGroupList.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import MonthCalendar from '../components/MonthCalendar.vue'
-import { api, type AccountsOverview, type Budget, type DailyStat, type Summary, type Transaction } from '../services/api'
+import { api, type AccountsOverview, type Budget, type Category, type DailyStat, type Summary, type Transaction } from '../services/api'
 import { formatMinor, monthKey, monthLabel, monthRange, shiftMonth } from '../services/format'
 import { useEntrySheet } from '../composables/useEntrySheet'
 import { useSession } from '../composables/useSession'
@@ -45,6 +45,10 @@ const month = ref(monthKey())
 const selectedDay = ref('')
 const query = ref('')
 const appliedQuery = ref('')
+const categoryId = ref('')
+const appliedCategoryId = ref('')
+const categories = ref<Category[]>([])
+const categoryError = ref('')
 const searchOpen = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
 const calendarOpen = ref(false)
@@ -81,7 +85,7 @@ const balance = computed(() => summary.value?.balance_minor ?? income.value - ex
 const empty = computed(() => !loading.value && !error.value && items.value.length === 0)
 const canWrite = computed(() => session.canWrite.value)
 const emptyTitle = computed(() => {
-  if (query.value.trim()) return '没有匹配的流水'
+  if (query.value.trim() || categoryId.value) return '没有匹配的流水'
   if (selectedDay.value) return '这一天还没有流水'
   return '本月还没有流水'
 })
@@ -115,11 +119,12 @@ async function load(target = requested) {
   error.value = ''
   try {
     const keyword = query.value.trim()
+    const category = categoryId.value
     const [from, to] = keyword ? [undefined, undefined] : target.day ? [target.day, target.day] : monthRange(target.month)
     const [monthly, budgetValue, list] = await Promise.allSettled([
       api.summary(...monthRange(target.month)),
       api.budget(target.month),
-      api.transactions({ from, to, q: keyword || undefined, limit: 100 }),
+      api.transactions({ from, to, q: keyword || undefined, category_id: category || undefined, limit: 100 }),
     ])
     if (token !== requestId) return
     if (monthly.status === 'rejected') throw monthly.reason
@@ -128,6 +133,7 @@ async function load(target = requested) {
     month.value = target.month
     selectedDay.value = target.day
     appliedQuery.value = keyword
+    appliedCategoryId.value = category
     summary.value = monthly.value
     budget.value = budgetValue.value
     items.value = list.value.items
@@ -148,6 +154,7 @@ async function loadMore() {
       from: appliedQuery.value ? undefined : range.value[0],
       to: appliedQuery.value ? undefined : range.value[1],
       q: appliedQuery.value || undefined,
+      category_id: appliedCategoryId.value || undefined,
       limit: 100, cursor: nextCursor.value,
     })
     if (token !== requestId) return
@@ -216,6 +223,19 @@ function openEdit(transaction: Transaction) {
   entry.openEntry(transaction)
 }
 
+function openCopy(transaction: Transaction) {
+  if (canWrite.value) entry.copyEntry(transaction)
+}
+
+async function loadCategories() {
+  categoryError.value = ''
+  try {
+    categories.value = (await api.categories()).items
+  } catch {
+    categoryError.value = '分类加载失败'
+  }
+}
+
 async function openPFMBills(transaction: Transaction) {
   if (!canWrite.value || pfmBillBusy.value) return
   pfmBillBusy.value = true
@@ -280,11 +300,18 @@ watch(query, () => {
     void load({ ...requested, day: '' })
   }, 300)
 })
+watch(categoryId, () => {
+  window.clearTimeout(searchTimer)
+  void load()
+})
 watch(entry.savedTick, () => {
   if (entry.savedTick.value) void load()
 })
 
-onMounted(() => void load())
+onMounted(() => {
+  void load()
+  void loadCategories()
+})
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
   requestId += 1
@@ -337,6 +364,15 @@ onBeforeUnmount(() => {
       <span v-if="appliedQuery" class="toolbar-chip">全部日期 · 「{{ appliedQuery }}」
         <button type="button" aria-label="清除搜索" @click="closeSearch">×</button>
       </span>
+      <select v-model="categoryId" class="category-filter" aria-label="按分类筛选">
+        <option value="">全部分类</option>
+        <optgroup v-for="kind in (['expense', 'income'] as const)" :key="kind" :label="kind === 'expense' ? '支出' : '收入'">
+          <option v-for="category in categories.filter(item => item.kind === kind)" :key="category.id" :value="category.id">
+            {{ category.name }}
+          </option>
+        </optgroup>
+      </select>
+      <button v-if="categoryError" type="button" class="btn-quiet" @click="loadCategories">分类加载失败，重试</button>
       <button v-if="canWrite" type="button" class="btn-quiet" :disabled="openingInvestment" @click="openInvestment">建仓</button>
       <InvestmentEditor ref="investmentEditor" :accounts="investmentData?.investments.accounts"
         :cash-accounts="investmentData?.items.filter(account => account.kind === 'cash' && account.status === 'active') ?? []"
@@ -358,7 +394,7 @@ onBeforeUnmount(() => {
     <AppSkeleton v-if="loading && !items.length" :rows="4" />
 
     <DayGroupList v-if="items.length" :items="items" :can-write="canWrite"
-      @edit="openEdit" @remove="requestDelete" @choose-bill="openPFMBills" />
+      @edit="openEdit" @copy="openCopy" @remove="requestDelete" @choose-bill="openPFMBills" />
 
     <Teleport to="body">
       <dialog ref="pfmBillDialog" class="pfm-bill-dialog card" aria-labelledby="pfm-bill-title"
@@ -386,8 +422,8 @@ onBeforeUnmount(() => {
     </Teleport>
 
     <EmptyState v-if="empty" :title="emptyTitle"
-      :hint="query.trim() ? '换个关键词试试，或清除搜索查看全部流水。' : '记下今天的第一笔，让每一笔都有迹可循。'"
-      :action-label="canWrite && !query.trim() ? '记一笔' : ''" @action="openCreate" />
+      :hint="categoryId ? '选择其他分类，或切换到全部分类。' : query.trim() ? '换个关键词试试，或清除搜索查看全部流水。' : '记下今天的第一笔，让每一笔都有迹可循。'"
+      :action-label="canWrite && !query.trim() && !categoryId ? '记一笔' : ''" @action="openCreate" />
 
     <button v-if="nextCursor" type="button" class="load-more" :disabled="loading || loadingMore" @click="loadMore">
       {{ loadingMore ? '加载中…' : '加载更多' }}
@@ -406,6 +442,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.category-filter { min-height: var(--touch-min); max-width: 100%; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
 .pfm-bill-dialog { width: min(420px, calc(100% - 32px)); padding: 20px; }
 .pfm-bill-dialog::backdrop { background: rgb(44 35 35 / 45%); }
 .pfm-bill-dialog h2, .pfm-bill-dialog p { margin: 0 0 12px; }

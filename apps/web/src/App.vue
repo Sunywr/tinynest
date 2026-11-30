@@ -72,7 +72,7 @@ onBeforeUnmount(() => {
 
   <Teleport v-if="hasHousehold" to="body">
     <SurfaceTransition>
-      <EntrySheet v-if="entry.open.value" :transaction="entry.editing.value" :preset-type="entry.presetType.value"
+      <EntrySheet v-if="entry.open.value" :transaction="entry.editing.value" :copy-source="entry.copying.value" :preset-type="entry.presetType.value"
         @close="entry.closeEntry()" @saved="entry.closeEntry()" />
     </SurfaceTransition>
   </Teleport>

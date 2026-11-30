@@ -15,6 +15,7 @@ import { useEntrySheet } from '../composables/useEntrySheet'
 
 const props = withDefaults(defineProps<{
   transaction?: Transaction | null
+  copySource?: Transaction | null
   presetType?: string
 }>(), { transaction: null, presetType: '' })
 const emit = defineEmits<{ close: []; saved: [transaction: Transaction | null] }>()
@@ -22,6 +23,7 @@ const emit = defineEmits<{ close: []; saved: [transaction: Transaction | null] }
 const entrySheet = useEntrySheet()
 const form = useEntryForm({
   transaction: () => props.transaction,
+  copySource: () => props.copySource,
   presetType: () => props.presetType,
   onSaved: transaction => {
     entrySheet.notifySaved()
@@ -120,7 +122,7 @@ onBeforeUnmount(() => {
   <div class="sheet-backdrop entry-backdrop" @click.self="requestClose">
     <section ref="panel" class="sheet entry-sheet" role="dialog" aria-modal="true" aria-labelledby="entry-title">
       <header class="entry-head">
-        <h2 id="entry-title" class="sr-only">{{ isEdit ? '更正流水' : '记一笔' }}</h2>
+        <h2 id="entry-title" class="sr-only">{{ isEdit ? '更正流水' : props.copySource ? '复制流水' : '记一笔' }}</h2>
         <div class="segmented" role="tablist" aria-label="记账类型">
           <button v-for="option in TYPES" :key="option.key" type="button" role="tab" class="segmented-btn"
             :class="{ active: type === option.key }" :aria-selected="type === option.key" :disabled="saving"
