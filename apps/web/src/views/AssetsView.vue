@@ -243,7 +243,7 @@ onMounted(() => void load())
     </section>
 
     <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow"
-      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" />
+      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
 
     <template v-if="investments && !error">
       <section class="card asset-detail-trigger">

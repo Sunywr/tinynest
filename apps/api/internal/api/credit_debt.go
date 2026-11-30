@@ -56,31 +56,34 @@ type creditCycle struct {
 }
 
 type creditCardState struct {
-	id           string
-	name         string
-	status       string
-	statementDay int
-	dueDay       int
-	configured   bool
-	charges      []creditCharge
-	reductions   money.Minor
-	payments     []creditCharge
+	ownerMemberID string
+	id            string
+	name          string
+	status        string
+	statementDay  int
+	dueDay        int
+	configured    bool
+	charges       []creditCharge
+	reductions    money.Minor
+	payments      []creditCharge
 }
 
 type creditCharge struct {
-	placeholder bool
-	amount      money.Minor
-	occurredOn  time.Time
-	periodStart time.Time
-	periodEnd   time.Time
-	dueOn       time.Time
+	bankStatement bool
+	placeholder   bool
+	amount        money.Minor
+	occurredOn    time.Time
+	periodStart   time.Time
+	periodEnd     time.Time
+	dueOn         time.Time
 }
 
 type creditDueBucket struct {
-	dueOn       time.Time
-	periodStart time.Time
-	periodEnd   time.Time
-	amount      money.Minor
+	unbilledAmount money.Minor
+	dueOn          time.Time
+	periodStart    time.Time
+	periodEnd      time.Time
+	amount         money.Minor
 }
 
 // creditDebtPlan builds the household credit-card repayment plan for the
@@ -124,13 +127,12 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		return creditDebtPlanResponse{}, err
 	}
 
-	trend, err := a.cashFlowHistory(ctx, householdID, today)
+	horizon, err := a.cashFlowPaydayHorizon(ctx, householdID, today)
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
 
 	out := creditDebtPlanResponse{
-		CashFlow:           trend,
 		Today:              todayText,
 		CashAvailableMinor: cashAvailable,
 		Cards:              []creditDebtCard{},
@@ -146,6 +148,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		out.DaysUntilPayday = &days
 	}
 
+	var dues []cashDue
 	var totalNeeded int64
 	var configuredCount int
 	for _, id := range order {
@@ -158,11 +161,24 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		}
 
 		for _, bucket := range buckets {
-			due := bucket.dueOn.Format(time.DateOnly)
-			if due <= trend.EndOn {
-				out.CashFlow.Dues = append(out.CashFlow.Dues, cashDue{
-					Name: card.name, On: due, AmountMinor: int64(bucket.amount),
+			if bucket.dueOn.Before(today) {
+				continue
+			}
+			dueOn := bucket.dueOn.Format(time.DateOnly)
+			known := bucket.amount - bucket.unbilledAmount
+			if known > 0 {
+				dues = append(dues, cashDue{
+					Name: card.name, OwnerMemberID: card.ownerMemberID, On: dueOn, AmountMinor: int64(known),
 				})
+			}
+			if bucket.unbilledAmount > 0 {
+				dues = append(dues, cashDue{
+					Name: card.name, OwnerMemberID: card.ownerMemberID, On: dueOn,
+					AmountMinor: int64(bucket.unbilledAmount), Unbilled: true,
+				})
+				if bucket.dueOn.After(horizon) {
+					horizon = bucket.dueOn
+				}
 			}
 		}
 		row := creditDebtCard{
@@ -219,6 +235,15 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		}
 		out.CashGapMinor = &gap
 	}
+	out.CashFlow, err = a.cashFlowHistory(ctx, householdID, today, horizon)
+	if err != nil {
+		return creditDebtPlanResponse{}, err
+	}
+	for _, due := range dues {
+		if due.On <= out.CashFlow.EndOn {
+			out.CashFlow.Dues = append(out.CashFlow.Dues, due)
+		}
+	}
 	return out, nil
 }
 
@@ -227,7 +252,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 // the current cycle or discover missing configuration.
 func (a *API) loadCreditCards(ctx context.Context, householdID string) (map[string]*creditCardState, []string, error) {
 	rows, err := a.DB.QueryContext(ctx, `
-		SELECT id,name,status,statement_day,due_day
+		SELECT id,name,status,statement_day,due_day,COALESCE(owner_member_id, '')
 		FROM accounts
 		WHERE household_id=? AND kind='credit' AND status<>'deleted'
 		ORDER BY created_at,id`, householdID)
@@ -238,12 +263,12 @@ func (a *API) loadCreditCards(ctx context.Context, householdID string) (map[stri
 	cards := map[string]*creditCardState{}
 	order := []string{}
 	for rows.Next() {
-		var id, name, status string
+		var id, name, status, ownerMemberID string
 		var statementDay, dueDay sql.NullInt64
-		if err := rows.Scan(&id, &name, &status, &statementDay, &dueDay); err != nil {
+		if err := rows.Scan(&id, &name, &status, &statementDay, &dueDay, &ownerMemberID); err != nil {
 			return nil, nil, err
 		}
-		card := &creditCardState{id: id, name: name, status: status}
+		card := &creditCardState{id: id, name: name, status: status, ownerMemberID: ownerMemberID}
 		if statementDay.Valid && dueDay.Valid &&
 			statementDay.Int64 >= 1 && statementDay.Int64 <= 31 &&
 			dueDay.Int64 >= 1 && dueDay.Int64 <= 31 {
@@ -394,20 +419,26 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 		if charge.periodEnd.After(today) {
 			unbilled += outstanding
 		}
+		var estimated money.Minor
+		if charge.periodEnd.After(today) && !charge.placeholder && !charge.bankStatement {
+			estimated = outstanding
+		}
 		found := false
 		for i := range buckets {
 			if buckets[i].dueOn.Equal(charge.dueOn) {
 				buckets[i].amount += outstanding
+				buckets[i].unbilledAmount += estimated
 				found = true
 				break
 			}
 		}
 		if !found {
 			buckets = append(buckets, creditDueBucket{
-				dueOn:       charge.dueOn,
-				periodStart: charge.periodStart,
-				periodEnd:   charge.periodEnd,
-				amount:      outstanding,
+				dueOn:          charge.dueOn,
+				periodStart:    charge.periodStart,
+				periodEnd:      charge.periodEnd,
+				amount:         outstanding,
+				unbilledAmount: estimated,
 			})
 		}
 	}

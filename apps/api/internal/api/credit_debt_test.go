@@ -141,7 +141,7 @@ func TestCreditDebtPlanBeforePayday(t *testing.T) {
 		t.Fatalf("unexpected aggregates: %v", plan)
 	}
 	trend := plan["cash_flow"].(map[string]any)
-	if trend["start_on"] != "2026-10-23" || trend["end_on"] != "2027-01-21" {
+	if trend["start_on"] != "2026-10-23" || trend["end_on"] != "2026-12-25" {
 		t.Fatalf("unexpected trend window: %v", trend)
 	}
 	var cashBalance int64
@@ -161,7 +161,7 @@ func TestCreditDebtPlanBeforePayday(t *testing.T) {
 	}
 	first, second := dues[0].(map[string]any), dues[1].(map[string]any)
 	if first["on"] != "2026-11-23" || number(first["amount_minor"]) != 90000 ||
-		second["on"] != "2026-12-23" || number(second["amount_minor"]) != 50000 {
+		second["on"] != "2026-12-23" || second["unbilled"] != true || number(second["amount_minor"]) != 50000 {
 		t.Fatalf("unexpected trend repayment dates or amounts: %v", dues)
 	}
 
@@ -185,6 +185,48 @@ func TestCreditDebtPlanBeforePayday(t *testing.T) {
 	body := c.mustOK("GET", "/api/v1/accounts", nil)
 	if _, exists := body["credit_debt"]; exists {
 		t.Fatalf("credit_debt must only appear when requested: %v", body)
+	}
+}
+
+func TestCashFlowIncludesPostedFutureCashAndSameDayDue(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+
+	cash := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "cash", "name": "现金", "opening_minor": 50000,
+	})
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "信用卡", "statement_day": 5, "due_day": 22,
+	})
+	for _, on := range []string{"2026-10-03", "2026-11-03"} {
+		c.mustOK("POST", "/api/v1/transactions", map[string]any{
+			"type": "expense", "amount_minor": 10000, "occurred_on": on,
+			"category_id": c.firstCategory("expense"), "account_id": card["id"],
+		})
+	}
+	c.mustOK("POST", "/api/v1/transactions", map[string]any{
+		"type": "income", "amount_minor": 20000, "occurred_on": "2026-12-01",
+		"category_id": c.firstCategory("income"), "account_id": cash["id"],
+	})
+
+	trend := getCreditDebtPlan(t, c)["cash_flow"].(map[string]any)
+	if trend["end_on"] != "2027-01-10" {
+		t.Fatalf("expected PFM default payday horizon: %v", trend)
+	}
+	var futureIncome int64
+	for _, item := range trend["history"].([]any) {
+		point := item.(map[string]any)
+		if point["on"] == "2026-12-01" {
+			futureIncome += number(point["change_minor"])
+		}
+	}
+	if futureIncome != 20000 {
+		t.Fatalf("expected only the posted future income: %v", trend)
+	}
+	dues := trend["dues"].([]any)
+	if len(dues) != 1 || dues[0].(map[string]any)["on"] != "2026-11-22" {
+		t.Fatalf("expected today's due, without rescheduling the overdue amount: %v", dues)
 	}
 }
 

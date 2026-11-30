@@ -167,7 +167,7 @@ export type CreditDebtPlan = {
     start_on: string
     end_on: string
     history: { account_id: string; on: string; change_minor: number }[]
-    dues: { name: string; on: string; amount_minor: number }[]
+    dues: { name: string; on: string; amount_minor: number; owner_member_id: string; unbilled: boolean }[]
   }
   today: string
   payday: number | null

@@ -758,10 +758,11 @@ test.describe('E 资产', () => {
     await expect(trend).toContainText('最低预计余额')
     await day.press('End')
     await expect(day).toHaveAttribute('aria-valuetext', /^\d{4}-\d{2}-\d{2} /)
-    await expect(trend.locator('label')).toContainText('预计余额')
+    await expect(trend.locator('.day-picker')).toContainText('预计余额')
     await trend.getByRole('combobox').selectOption(cash.id)
-    await expect(trend.getByText('最低预计余额', { exact: false })).toHaveCount(0)
-    await expect(trend.locator('label')).toContainText('记账余额')
+    await expect(trend).toContainText('最低预计余额')
+    await day.press('Home')
+    await expect(trend.locator('.day-picker')).toContainText('记账余额')
   })
 
   test('E02 新增账户后出现在分组列表', async ({ page }) => {

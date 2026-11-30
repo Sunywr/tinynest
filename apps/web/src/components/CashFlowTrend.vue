@@ -8,27 +8,33 @@ const props = defineProps<{
   today: string
   accounts: Account[]
   unconfigured: number
+  memberId?: string
 }>()
 
 const accountId = ref('')
 const selectedDay = ref('')
-const account = computed(() => props.accounts.find(item => item.id === accountId.value))
-const dues = computed(() => account.value ? [] : [...props.trend.dues].sort((a, b) => a.on.localeCompare(b.on)))
-
+const allMembers = ref(true)
+const includeUnbilled = ref(true)
+const visibleAccounts = computed(() => props.accounts.filter(item =>
+  allMembers.value || item.owner_member_id === props.memberId))
+const account = computed(() => visibleAccounts.value.find(item => item.id === accountId.value))
+const visibleAccountIds = computed(() => new Set(visibleAccounts.value.map(item => item.id)))
+const dues = computed(() => props.trend.dues.filter(due =>
+  (allMembers.value || due.owner_member_id === props.memberId) &&
+  (includeUnbilled.value || !due.unbilled)).sort((a, b) => a.on.localeCompare(b.on)))
 const points = computed(() => {
   const changes = new Map<string, number>()
   for (const entry of props.trend.history) {
-    if (account.value && entry.account_id !== account.value.id) continue
+    if (!visibleAccountIds.value.has(entry.account_id) || (account.value && entry.account_id !== account.value.id)) continue
     changes.set(entry.on, (changes.get(entry.on) ?? 0) + entry.change_minor)
   }
-  const tomorrow = new Date(Date.parse(props.today) + 86_400_000).toISOString().slice(0, 10)
   for (const due of dues.value) {
-    const on = due.on < tomorrow ? tomorrow : due.on
+    const on = due.on
     changes.set(on, (changes.get(on) ?? 0) - due.amount_minor)
   }
 
   let balance = 0
-  const end = account.value ? props.today : props.trend.end_on
+  const end = props.trend.end_on
   const result: { on: string; balance: number }[] = []
   for (let day = Date.parse(props.trend.start_on); day <= Date.parse(end); day += 86_400_000) {
     const on = new Date(day).toISOString().slice(0, 10)
@@ -66,15 +72,18 @@ function selectPoint(event: PointerEvent) {
     <header>
       <h2>现金流趋势</h2>
       <select v-model="accountId" aria-label="现金账户" @change="selectedDay = ''">
-        <option value="">家庭现金账户</option>
-        <option v-for="item in accounts" :key="item.id" :value="item.id">{{ item.name }}</option>
+        <option value="">全部现金账户</option>
+        <option v-for="item in visibleAccounts" :key="item.id" :value="item.id">{{ item.name }}</option>
       </select>
     </header>
-    <p class="trend-note">
-      {{ account ? '单个账户显示近 30 天记账余额' : '近 30 天记账余额 · 未来 60 天仅扣除已知信用卡还款，不估算新增消费或工资' }}
-    </p>
-    <p v-if="!account && unconfigured" class="trend-note">有 {{ unconfigured }} 张卡缺少还款计划所需信息，预测可能低估支出。</p>
-    <p v-if="!account && lowest" class="minimum" :class="{ deficit: lowest.balance < 0 }">
+    <div class="trend-filters">
+      <label v-if="memberId"><input v-model="allMembers" type="checkbox" @change="accountId = ''"> 所有人</label>
+      <label><input v-model="includeUnbilled" type="checkbox"> 计入最新未出账单</label>
+    </div>
+    <p class="trend-note">近 30 天至 {{ trend.end_on }} · 工资按已入账流水计入，信用卡按到期日扣除</p>
+    <p v-if="account" class="trend-note">以所选账户的余额推算当前成员范围内的全部到期款。</p>
+    <p v-if="unconfigured" class="trend-note">家庭有 {{ unconfigured }} 张卡缺少还款计划所需信息，预测可能低估支出。</p>
+    <p v-if="lowest" class="minimum" :class="{ deficit: lowest.balance < 0 }">
       最低预计余额 <strong>{{ formatMinor(lowest.balance) }}</strong> · {{ lowest.on }}
       <span v-if="lowest.balance < 0"> · 资金缺口</span>
     </p>
@@ -84,7 +93,7 @@ function selectPoint(event: PointerEvent) {
       <line x1="4" x2="596" :y1="y(0)" :y2="y(0)" class="zero" />
       <line :x1="x(todayIndex)" :x2="x(todayIndex)" y1="4" y2="176" class="today-line" />
       <polyline :points="line(0, todayIndex + 1)" class="actual" />
-      <polyline v-if="!account" :points="line(todayIndex, points.length)" class="forecast" />
+      <polyline :points="line(todayIndex, points.length)" class="forecast" />
       <circle :cx="x(selectedIndex)" :cy="y(focus.balance)" r="4" />
     </svg>
     <div v-if="focus" class="timeline">
@@ -93,7 +102,7 @@ function selectPoint(event: PointerEvent) {
       <span v-if="!account">{{ trend.end_on.slice(5) }}</span>
     </div>
     <label v-if="focus" class="day-picker">
-      <span>{{ focus.on }} · {{ focus.on > today ? '预计余额' : '记账余额' }} <strong>{{ formatMinor(focus.balance) }}</strong></span>
+      <span>{{ focus.on }} · {{ focus.on >= today ? '预计余额' : '记账余额' }} <strong>{{ formatMinor(focus.balance) }}</strong></span>
       <input :value="selectedIndex" type="range" min="0" :max="points.length - 1" aria-label="查看每日余额"
         :aria-valuetext="`${focus.on} ${formatMinor(focus.balance)}`"
         @input="selectedDay = points[Number(($event.target as HTMLInputElement).value)].on">
@@ -103,7 +112,7 @@ function selectPoint(event: PointerEvent) {
       <summary>查看还款明细</summary>
       <ul>
         <li v-for="(due, index) in dues" :key="index">
-          <span>{{ due.on }} · {{ due.name }}<template v-if="due.on <= today"> · {{ due.on < today ? '已逾期' : '今日到期' }}，计入明日预测</template></span>
+          <span>{{ due.on }} · {{ due.name }}<template v-if="due.unbilled"> · 未出账预计</template></span>
           <strong>{{ formatMinor(due.amount_minor) }}</strong>
         </li>
       </ul>
@@ -131,7 +140,10 @@ circle { fill: currentColor; }
 .today-line { opacity: .55; }
 .zero { stroke: #a96258; }
 .day-picker { display: grid; gap: .25rem; font-size: .9rem; }
-input { width: 100%; min-height: 30px; accent-color: #50746a; }
+.trend-filters { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.trend-filters label { display: flex; align-items: center; min-height: 36px; font-size: .85rem; }
+input { accent-color: #50746a; }
+.day-picker input { width: 100%; min-height: 30px; }
 summary { cursor: pointer; padding-block: .4rem; }
 ul { list-style: none; padding: 0; margin: 0; font-size: .85rem; }
 li { padding-block: .35rem; align-items: baseline; }

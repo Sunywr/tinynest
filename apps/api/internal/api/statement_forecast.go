@@ -51,7 +51,7 @@ func (a *API) loadStatementForecasts(ctx context.Context, householdID, today str
 func forecastCreditCard(card *creditCardState, bill statementForecast) creditCardState {
 	projected := *card
 	projected.charges = []creditCharge{{
-		amount: bill.amount, occurredOn: bill.end, periodStart: bill.start, periodEnd: bill.end, dueOn: bill.due,
+		bankStatement: true, amount: bill.amount, occurredOn: bill.end, periodStart: bill.start, periodEnd: bill.end, dueOn: bill.due,
 	}}
 	for _, charge := range card.charges {
 		if charge.occurredOn.After(bill.end) && (!charge.placeholder || charge.periodEnd.After(bill.end)) {
