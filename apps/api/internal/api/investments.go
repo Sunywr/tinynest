@@ -116,7 +116,15 @@ type investmentPageItem struct {
 	Holding   investmentHoldingDTO `json:"holding"`
 }
 
+type investmentStockPosition struct {
+	Symbol         string `json:"symbol"`
+	Name           string `json:"name"`
+	QuantityMicros int64  `json:"quantity_micros"`
+	CostMinor      int64  `json:"cost_minor"`
+}
+
 type investmentOverviewDTO struct {
+	StockPositions          []investmentStockPosition `json:"stock_positions,omitempty"`
 	PageItems               *[]investmentPageItem     `json:"page_items,omitempty"`
 	Page                    int                       `json:"page,omitempty"`
 	TotalCostMinor          int64                     `json:"total_cost_minor"`
@@ -420,6 +428,11 @@ func (o *investmentOverviewDTO) paginate(page int, ascending bool) {
 		account := &o.Accounts[i]
 		for _, holding := range account.Holdings {
 			items = append(items, investmentPageItem{account.ID, holding})
+			if account.Kind == "security" && holding.QuantityMicros > 0 {
+				o.StockPositions = append(o.StockPositions, investmentStockPosition{
+					Symbol: holding.Symbol, Name: holding.Name, QuantityMicros: holding.QuantityMicros, CostMinor: holding.CostMinor,
+				})
+			}
 		}
 		account.Holdings = []investmentHoldingDTO{}
 	}

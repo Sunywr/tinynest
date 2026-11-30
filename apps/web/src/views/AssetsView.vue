@@ -63,10 +63,15 @@ const liabilitiesTotal = computed(() => creditAccounts.value.reduce((sum, a) => 
 const netWorth = computed(() => assetsTotal.value - liabilitiesTotal.value)
 const investmentAccounts = computed(() => investments.value?.accounts ?? [])
 const investmentPages = computed(() => Math.max(1, Math.ceil((investments.value?.holding_count ?? 0) / 5)))
-const investmentHoldings = computed(() => (investments.value?.page_items ?? []).flatMap(({ account_id, holding }) => {
-  const account = investmentAccounts.value.find(item => item.id === account_id)
-  return account ? [{ key: holding.id, holding, account, wealth: account.kind === 'wealth' }] : []
-}))
+const investmentHoldings = computed(() => {
+  const items = investments.value?.page_items
+  if (!items) return investmentAccounts.value.flatMap(account => account.holdings.map(holding =>
+    ({ key: holding.id, holding, account, wealth: account.kind === 'wealth' }))).slice(0, 5)
+  return items.flatMap(({ account_id, holding }) => {
+    const account = investmentAccounts.value.find(item => item.id === account_id)
+    return account ? [{ key: holding.id, holding, account, wealth: account.kind === 'wealth' }] : []
+  })
+})
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
   (a.next_due_on ?? '9999-12-31').localeCompare(b.next_due_on ?? '9999-12-31')))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
@@ -102,7 +107,7 @@ async function load(page = investmentPage.value, order = investmentOrder.value) 
     investments.value = body.investments
     investmentPage.value = body.investments.page ?? 1
     investmentOrder.value = order
-    if (investmentOpen.value) await loadInvestmentDetails()
+    if (investmentOpen.value && body.investments.page_items) await loadInvestmentDetails()
     await loadStatements(body.credit_debt.cards.length > 0)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '账户加载失败'
@@ -128,7 +133,7 @@ function openInvestments() {
   investmentTab.value = investmentAccounts.value.length ? 'overview' : 'stocks'
   investmentDialog.value?.showModal()
   investmentOpen.value = true
-  void loadInvestmentDetails()
+  if (investments.value?.page_items) void loadInvestmentDetails()
 }
 
 function openConfigure(accountId: string) {
@@ -276,7 +281,7 @@ onMounted(() => void load())
         </button>
         <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
-        <div v-if="investmentPages > 1 || investmentHoldings.length > 1" class="segmented">
+        <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)" class="segmented">
           <button type="button" class="btn-quiet" :disabled="loading"
             @click="load(1, investmentOrder === 'desc' ? 'asc' : 'desc')">
             {{ investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}

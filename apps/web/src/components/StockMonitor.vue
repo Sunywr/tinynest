@@ -20,15 +20,15 @@ function snapshotCode(symbol: string) {
 
 const snapshot = computed(() => {
   const grouped = new Map<string, { qty: number; totalCost: number; name: string }>()
-  for (const account of props.overview.accounts.filter(account => account.kind === 'security')) {
-    for (const holding of account.holdings) {
-      const code = snapshotCode(holding.symbol)
-      if (!code || holding.quantity_micros <= 0) continue
-      const value = grouped.get(code) ?? { qty: 0, totalCost: 0, name: holding.name }
-      value.qty += holding.quantity_micros / 1e6
-      value.totalCost += holding.cost_minor / 100
-      grouped.set(code, value)
-    }
+  const holdings = props.overview.stock_positions ?? props.overview.accounts
+    .filter(account => account.kind === 'security').flatMap(account => account.holdings)
+  for (const holding of holdings) {
+    const code = snapshotCode(holding.symbol)
+    if (!code || holding.quantity_micros <= 0) continue
+    const value = grouped.get(code) ?? { qty: 0, totalCost: 0, name: holding.name }
+    value.qty += holding.quantity_micros / 1e6
+    value.totalCost += holding.cost_minor / 100
+    grouped.set(code, value)
   }
   return [...grouped].map(([code, value]) => positionFrom({
     code, name: value.name, qty: value.qty, cost: value.totalCost / value.qty,

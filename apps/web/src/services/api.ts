@@ -394,6 +394,7 @@ export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment
 
 export type InvestmentOverview = {
   page?: number
+  stock_positions?: Pick<InvestmentHolding, 'symbol' | 'name' | 'quantity_micros' | 'cost_minor'>[]
   page_items?: { account_id: string; holding: InvestmentHolding }[]
   total_cost_minor: number
   total_holdings_value_minor: number
