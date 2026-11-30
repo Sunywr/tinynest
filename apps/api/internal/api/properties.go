@@ -209,6 +209,55 @@ func propertyPlan(record propertyRecord) []propertyInstallment {
 	return rows
 }
 
+type propertySummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Address     string `json:"address,omitempty"`
+	LoanCount   int    `json:"loan_count"`
+	Principal   int64  `json:"principal_minor"`
+	FundBalance int64  `json:"fund_balance_minor"`
+	NextDue     string `json:"next_due,omitempty"`
+	NextPayment int64  `json:"next_payment_minor"`
+}
+
+func summarizeProperty(item propertyRecord, today string) propertySummary {
+	summary := propertySummary{ID: item.ID, Name: item.Name, Address: item.Address, LoanCount: len(item.Loans)}
+	for _, fund := range item.Funds {
+		summary.FundBalance += fund.Balance
+	}
+	seen := make([]bool, len(item.Loans))
+	for _, row := range propertyPlan(item) {
+		if row.On < today {
+			continue
+		}
+		if !seen[row.Loan] {
+			summary.Principal += row.Principal + row.Remaining
+			seen[row.Loan] = true
+		}
+		if summary.NextDue == "" {
+			summary.NextDue = row.On
+		}
+		if row.On == summary.NextDue {
+			summary.NextPayment += row.Principal + row.Interest
+		}
+	}
+	return summary
+}
+
+func propertyView(item propertyRecord, interestSaved *int64) map[string]any {
+	plan := propertyPlan(item)
+	// The calculation uses the imported schedule, and the client needs only the resulting rows.
+	item.Loans = append([]propertyLoan{}, item.Loans...)
+	for i := range item.Loans {
+		item.Loans[i].ImportedPlan = nil
+	}
+	view := map[string]any{"property": item, "plan": plan}
+	if interestSaved != nil {
+		view["interest_saved_minor"] = *interestSaved
+	}
+	return view
+}
+
 func (a *API) handleProperties(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
 	rows, err := a.DB.QueryContext(r.Context(), `SELECT id, revision, payload FROM properties WHERE household_id=? ORDER BY id`, p.HouseholdID)
@@ -217,7 +266,8 @@ func (a *API) handleProperties(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
-	items := []propertyRecord{}
+	items := []propertySummary{}
+	today := a.businessDate()
 	for rows.Next() {
 		var item propertyRecord
 		var payload []byte
@@ -228,13 +278,13 @@ func (a *API) handleProperties(w http.ResponseWriter, r *http.Request) {
 			internalErr(w, err)
 			return
 		}
-		items = append(items, item)
+		items = append(items, summarizeProperty(item, today))
 	}
 	if err = rows.Err(); err != nil {
 		internalErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "today": a.businessDate()})
+	writeJSON(w, 200, map[string]any{"items": items, "today": today})
 }
 
 func (a *API) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
@@ -348,7 +398,7 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item)})
+		writeJSON(w, 200, propertyView(item, nil))
 		return
 	}
 	if r.Method == http.MethodPatch {
@@ -370,7 +420,7 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 			writePropertySaveError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item)})
+		writeJSON(w, 200, propertyView(item, nil))
 		return
 	}
 
@@ -408,5 +458,6 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item), "interest_saved_minor": before - after})
+	savedInterest := before - after
+	writeJSON(w, 200, propertyView(item, &savedInterest))
 }

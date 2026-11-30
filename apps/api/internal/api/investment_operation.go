@@ -197,9 +197,9 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,sequence_no)
-   SELECT ?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
-			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID, p.HouseholdID, holdingID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,opening_investment_minor,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID, importedCost, p.HouseholdID, holdingID); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")

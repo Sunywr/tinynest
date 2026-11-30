@@ -14,6 +14,9 @@ var pfmInvestmentHistorySQL string
 //go:embed pfm_investment_month_end.sql
 var pfmInvestmentMonthEndSQL string
 
+//go:embed pfm_investment_link_dividends.sql
+var pfmInvestmentLinkDividendsSQL string
+
 // RefreshPFMInvestments refreshes the imported investment history without
 // replaying trades into an already imported balance or the household ledger.
 func (a *API) RefreshPFMInvestments(ctx context.Context) error {
@@ -24,6 +27,7 @@ func (a *API) RefreshPFMInvestments(ctx context.Context) error {
 			`DELETE m FROM investment_month_end m JOIN pfm_sync_households s ON s.household_id=m.household_id AND s.enabled=1`,
 			pfmInvestmentMonthEndSQL,
 			pfmDividendRemindersSQL,
+			pfmInvestmentLinkDividendsSQL,
 		} {
 			if _, err := tx.ExecContext(ctx, statement); err != nil {
 				return err

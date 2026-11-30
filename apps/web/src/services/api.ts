@@ -289,6 +289,11 @@ export type StatementDetailInput = {
   statement_id?: string
 }
 export type InvestmentHolding = {
+  dividend_invested_minor?: number
+  observed_dividends_minor?: number
+  recorded_dividend_yield_bp?: number | null
+  dividend_years?: { year: string; dividends_minor: number; invested_minor: number; yield_bp: number | null }[]
+  recent_operations?: { id: string; action: string; on: string; cash_minor: number }[]
   manual_dividend_yield_bp?: number | null
   annual_returns?: { on: string; bp: number }[]
   id: string
@@ -390,6 +395,10 @@ export type PropertyInstallment = {
   on: string; loan: number; principal_minor: number; interest_minor: number
   remaining_minor: number; fund_minor: number; cash_minor: number
   fund_opening_minor: number; fund_deposits_minor: number; fund_closing_minor: number
+}
+export type PropertySummary = {
+  id: string; name: string; address?: string; loan_count: number; principal_minor: number
+  fund_balance_minor: number; next_due?: string; next_payment_minor: number
 }
 export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number }
 
@@ -551,7 +560,7 @@ export const api = {
   accounts: () => get<{ items: Account[] }>('/accounts'),
   setManualDividendYield: (id: string, yieldBP: number | null) =>
     put<{ yield_bp: number | null }>('/investment-holdings/' + encodeURIComponent(id) + '/dividend-yield', { yield_bp: yieldBP }),
-  properties: () => get<{ items: PropertyRecord[]; today: string }>('/properties'),
+  properties: () => get<{ items: PropertySummary[]; today: string }>('/properties'),
   property: (id: string) => get<PropertyPlan>('/properties/' + encodeURIComponent(id)),
   createProperty: (body: PropertyInput) => post<PropertyRecord>('/properties', body),
   updatePropertyFunds: (id: string, body: Pick<PropertyRecord, 'revision' | 'fund_as_of' | 'funds'>) =>

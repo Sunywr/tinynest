@@ -71,3 +71,20 @@ func TestImportedPropertyPlanPreservesInstallmentsBeforePrepayment(t *testing.T)
 		t.Fatalf("unexpected adjusted plan: %+v, %d, %t", updated, interest, ok)
 	}
 }
+
+func TestPropertySummaryAndDetailDoNotRepeatImportedPlan(t *testing.T) {
+	item := propertyRecord{ID: "home", propertyInput: propertyInput{
+		Name: "房产", FundAsOf: "2026-11-30", Funds: []propertyFund{{Balance: 100, DepositDay: 1}},
+		Loans: []propertyLoan{{Principal: 1000, Months: 1, FirstDue: "2026-12-01",
+			ImportedPlan: []propertyInstallment{{On: "2026-12-01", Principal: 1000, Interest: 30}}}},
+	}}
+	summary := summarizeProperty(item, "2026-11-30")
+	if summary.Principal != 1000 || summary.NextPayment != 1030 || summary.NextDue != "2026-12-01" || summary.FundBalance != 100 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+	view := propertyView(item, nil)
+	if len(view["property"].(propertyRecord).Loans[0].ImportedPlan) != 0 ||
+		len(view["plan"].([]propertyInstallment)) != 1 || len(item.Loans[0].ImportedPlan) != 1 {
+		t.Fatalf("plan duplicated or changed: %+v", view)
+	}
+}

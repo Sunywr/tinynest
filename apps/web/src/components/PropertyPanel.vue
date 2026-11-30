@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ChevronRight, X } from 'lucide-vue-next'
-import { api, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertyRecord } from '../services/api'
+import { api, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertySummary } from '../services/api'
 import { formatMinor } from '../services/format'
 
 defineProps<{ canWrite: boolean }>()
 const dialog = ref<HTMLDialogElement>()
-const properties = ref<PropertyRecord[]>([])
+const properties = ref<PropertySummary[]>([])
+const summaryLoading = ref(true)
+const summaryError = ref('')
+const details = new Map<string, PropertyPlan>()
+const detailRequests = new Map<string, Promise<PropertyPlan>>()
+const selectedId = ref('')
+const detailLoading = ref(false)
+let detailVersion = 0
 const selected = ref<PropertyPlan>()
 const preview = ref<PropertyPlan>()
 const confirmed = ref<(PropertyPrepayment & { loan: number; revision: number; commit: boolean })>()
@@ -46,17 +53,74 @@ function choose(data: PropertyPlan) {
   clearPreview()
 }
 
-function open() {
-  dialog.value?.showModal()
-  void run(async () => {
-    const result = await api.properties()
+let summaryRequest: Promise<void> | undefined
+
+function loadSummaries() {
+  if (summaryRequest) return summaryRequest
+  summaryLoading.value = true
+  summaryError.value = ''
+  summaryRequest = api.properties().then(result => {
     properties.value = result.items
     today.value = result.today
-    const id = selected.value?.property.id ?? properties.value[0]?.id
-    if (id) choose(await api.property(id))
+  }).catch(e => {
+    summaryError.value = e instanceof Error ? e.message : '房产摘要加载失败'
+  }).finally(() => {
+    summaryLoading.value = false
+    summaryRequest = undefined
   })
+  return summaryRequest
 }
 
+function warmDetails(id?: string) {
+  const target = id || selectedId.value || properties.value[0]?.id
+  if (target && !details.has(target)) void fetchDetails(target).catch(() => {})
+}
+
+function fetchDetails(id: string) {
+  const existing = detailRequests.get(id)
+  if (existing) return existing
+  const current = api.property(id).then(result => {
+    details.set(id, result)
+    return result
+  }).finally(() => detailRequests.delete(id))
+  detailRequests.set(id, current)
+  return current
+}
+
+async function showDetails(id: string) {
+  const version = ++detailVersion
+  selectedId.value = id
+  error.value = ''
+  const cached = details.get(id)
+  if (cached) choose(cached)
+  else selected.value = undefined
+  detailLoading.value = true
+  try {
+    const data = await fetchDetails(id)
+    if (version === detailVersion) choose(data)
+  } catch (e) {
+    if (version === detailVersion) error.value = e instanceof Error ? e.message : '房产详情加载失败'
+  } finally {
+    if (version === detailVersion) detailLoading.value = false
+  }
+}
+
+async function open(id?: string) {
+  dialog.value?.showModal()
+  if (summaryLoading.value || summaryError.value) await loadSummaries()
+  const target = id ?? selectedId.value ?? properties.value[0]?.id
+  const chosen = target || properties.value[0]?.id
+  if (chosen) void showDetails(chosen)
+}
+
+function remember(data: PropertyPlan) {
+  selectedId.value = data.property.id
+  details.set(data.property.id, data)
+  choose(data)
+  void loadSummaries()
+}
+
+onMounted(loadSummaries)
 function edit(next: 'create' | 'funds') {
   const item = next === 'funds' ? selected.value?.property : undefined
   Object.assign(draft, {
@@ -78,14 +142,13 @@ function save() {
   void run(async () => {
     const item = selected.value?.property
     if (mode.value === 'funds' && item) {
-      choose(await api.updatePropertyFunds(item.id, {
+      remember(await api.updatePropertyFunds(item.id, {
         revision: item.revision, fund_as_of: draft.fund_as_of, funds: draft.funds,
       }))
       return
     }
     const created = await api.createProperty(draft)
-    properties.value.push(created)
-    choose(await api.property(created.id))
+    remember(await api.property(created.id))
   })
 }
 
@@ -109,15 +172,23 @@ function commit() {
   const request = confirmed.value
   if (!id || !request) return
   void run(async () => {
-    choose(await api.propertyPrepayment(id, { ...request, commit: true }))
+    remember(await api.propertyPrepayment(id, { ...request, commit: true }))
   })
 }
 </script>
 
 <template>
   <section class="card asset-detail-card">
-    <button type="button" class="property-trigger" aria-haspopup="dialog" @click="open">
+    <button type="button" class="property-trigger" aria-haspopup="dialog" @click="open()" @pointerenter="warmDetails()" @focus="warmDetails()">
       <strong>房产</strong><ChevronRight :size="20" aria-hidden="true" />
+    </button>
+    <p v-if="summaryLoading && !properties.length" role="status">正在加载房产摘要…</p>
+    <p v-else-if="summaryError" role="alert">{{ summaryError }} <button type="button" class="btn-quiet" @click="loadSummaries">重试</button></p>
+    <button v-for="item in properties" :key="item.id" class="property-summary" type="button" @click="open(item.id)" @pointerenter="warmDetails(item.id)" @focus="warmDetails(item.id)">
+      <strong>{{ item.name }}</strong>
+      <span>预计剩余本金 <b>{{ formatMinor(item.principal_minor) }}</b></span>
+      <span>公积金账面余额 <b>{{ formatMinor(item.fund_balance_minor) }}</b></span>
+      <span v-if="item.next_due">下次月供 · {{ item.next_due }} <b>{{ formatMinor(item.next_payment_minor) }}</b></span>
     </button>
   </section>
   <dialog ref="dialog" class="asset-detail-dialog property-dialog" aria-label="房产管理">
@@ -125,12 +196,16 @@ function commit() {
       <h2 class="section-title">房产管理</h2>
       <form method="dialog"><button class="icon-btn" aria-label="关闭房产管理"><X :size="20" /></button></form>
     </header>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error" role="alert">{{ error }}
+      <button v-if="selectedId && !selected" class="btn-quiet" type="button" @click="showDetails(selectedId)">重试</button>
+    </p>
+    <p v-if="summaryLoading && !today" role="status">正在加载房产摘要…</p>
+    <p v-if="detailLoading" role="status">{{ selected ? '正在更新房产详情…' : '正在加载房产详情…' }}</p>
     <p v-if="busy" role="status">正在处理…</p>
     <div class="property-actions">
       <button v-for="item in properties" :key="item.id" class="btn-quiet" type="button" :disabled="busy"
-        :aria-pressed="selected?.property.id === item.id" @click="run(async () => choose(await api.property(item.id)))">{{ item.name }}</button>
-      <button v-if="canWrite" type="button" class="btn-quiet" :disabled="busy || !today" @click="edit('create')">＋ 添加房产</button>
+        :aria-pressed="selectedId === item.id" @click="showDetails(item.id)">{{ item.name }}</button>
+      <button v-if="canWrite" type="button" class="btn-quiet" :disabled="busy || detailLoading || !today" @click="edit('create')">＋ 添加房产</button>
     </div>
     <p v-if="!properties.length && !mode && !busy && !error">暂无房产</p>
 
@@ -172,7 +247,7 @@ function commit() {
       <p v-if="selected.property.address" class="property-address">{{ selected.property.address }}</p>
       <div class="property-actions">
         <strong>公积金</strong>
-        <button v-if="canWrite" class="btn-quiet" type="button" :disabled="busy" @click="edit('funds')">编辑账户</button>
+        <button v-if="canWrite" class="btn-quiet" type="button" :disabled="busy || detailLoading" @click="edit('funds')">编辑账户</button>
       </div>
       <div v-for="(fund, index) in selected.property.funds" :key="index">
         {{ fund.name }} · {{ formatMinor(fund.balance_minor) }} · 每月 {{ fund.deposit_day }} 日缴存 {{ formatMinor(fund.monthly_minor) }}
@@ -211,7 +286,7 @@ function commit() {
           <label>日期<input v-model="prepayment.on" type="date" required /></label>
           <label>提前还本金（分）<input v-model.number="prepayment.amount_minor" type="number" min="1" required /></label>
           <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option></select></label>
-          <button class="btn-quiet" :disabled="busy">试算</button>
+          <button class="btn-quiet" :disabled="busy || detailLoading">试算</button>
         </form>
         <div v-if="preview && confirmed" class="property-actions">
           <strong>预计节省利息 {{ formatMinor(preview.interest_saved_minor ?? 0) }}</strong>
@@ -224,6 +299,9 @@ function commit() {
 </template>
 
 <style scoped>
+.property-summary { display: grid; gap: 5px 12px; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); width: 100%; text-align: start; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text); padding: 10px 0; }
+.property-summary span { display: grid; color: var(--muted); }
+.property-summary b { color: var(--text); }
 .property-trigger, .property-header, .property-actions { display: flex; align-items: center; gap: 10px; }
 .property-trigger, .property-header { justify-content: space-between; }
 .property-trigger { width: 100%; color: inherit; text-align: left; background: none; border: 0; padding: 0; min-height: var(--touch-min); }

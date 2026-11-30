@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId } from 'vue'
+import { formatMinor } from '../services/format'
 import { idempotencyKey, request, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 
 const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
@@ -8,8 +9,15 @@ const titleId = useId()
 const editor = ref<HTMLDialogElement>()
 const busy = ref(false)
 const issue = ref('')
+const editingHolding = ref<InvestmentHolding>()
+function selectAction(action: string) {
+  form.action = action
+  form.cash = ''
+  form.amount = ''
+  form.quantity = ''
+}
 const form = reactive({ account: '', holding: '', kind: '', action: 'open', id: '', symbol: '', name: '', quantity: '', amount: '', breakEven: '', cash: '', date: '' })
-const actions = { break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
+const actions: Record<string, string> = { break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
 const needsQuantity = computed(() => ['open', 'buy', 'sell'].includes(form.action))
 const chooseAccount = ref(false)
 const dividendReminder = ref(false)
@@ -17,6 +25,7 @@ const kind = computed(() => chooseAccount.value ? props.accounts?.find(account =
 const needsAmount = computed(() => form.action !== 'break_even')
 
 function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
+  editingHolding.value = holding
   chooseAccount.value = !account
   dividendReminder.value = false
   Object.assign(form, {
@@ -32,6 +41,7 @@ function edit(account?: InvestmentOverview['accounts'][number], holding?: Invest
 }
 
 function recordDividend(reminder: DividendReminder) {
+  editingHolding.value = undefined
   chooseAccount.value = false
   dividendReminder.value = true
   Object.assign(form, {
@@ -94,6 +104,11 @@ defineExpose({ edit, recordDividend })
     <form @submit.prevent="save">
       <header class="sheet-header"><h2 :id="titleId" class="sheet-title">{{ form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
       <div class="investment-fields">
+      <div v-if="editingHolding && !dividendReminder" class="investment-shortcuts">
+        <button type="button" class="btn-quiet" @click="selectAction('break_even')">修改保本价</button>
+        <button type="button" class="btn-quiet" @click="selectAction('dividend')">添加分红</button>
+        <button type="button" class="btn-quiet" @click="selectAction('buy')">添加交易</button>
+      </div>
       <label class="field-label" v-if="chooseAccount">投资账户<select v-model="form.account" required @change="form.cash = ''">
         <option value="" disabled>请选择投资账户</option>
         <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
@@ -115,6 +130,15 @@ defineExpose({ edit, recordDividend })
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>
       <p v-if="needsAmount && kind === 'security'">以证券账户现金结算。</p>
+      <details v-if="editingHolding?.recent_operations?.length">
+        <summary>最近记录（最多 12 笔）</summary>
+        <ul class="operation-history">
+          <li v-for="item in editingHolding.recent_operations" :key="item.id">
+            <span>{{ item.on }} · {{ actions[item.action] || '建仓' }}</span>
+            <strong v-if="item.cash_minor">{{ formatMinor(item.cash_minor) }}</strong>
+          </li>
+        </ul>
+      </details>
       <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
       <div class="investment-actions">
       <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">取消</button>
@@ -129,6 +153,9 @@ defineExpose({ edit, recordDividend })
 .investment-editor { width: min(360px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 18px; background: var(--card); color: var(--ink); padding: 0; }
 .investment-fields { display: grid; gap: 12px; padding: 16px; }
 .investment-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.investment-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
+.operation-history { list-style: none; padding: 0; }
+.operation-history li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; }
 .investment-editor label { display: grid; gap: 6px; }
 .investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
 </style>

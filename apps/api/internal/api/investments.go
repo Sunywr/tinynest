@@ -17,28 +17,33 @@ type annualReturnPoint struct {
 }
 
 type investmentHoldingDTO struct {
-	ManualDividendYieldBP *int64              `json:"manual_dividend_yield_bp"`
-	AnnualReturns         []annualReturnPoint `json:"annual_returns,omitempty"`
-	ID                    string              `json:"id"`
-	Symbol                string              `json:"symbol"`
-	Name                  string              `json:"name"`
-	AssetClass            string              `json:"asset_class"`
-	AssetLabel            string              `json:"asset_label"`
-	QuantityMicros        int64               `json:"quantity_micros"`
-	PriceMicros           int64               `json:"price_micros"`
-	CostMinor             int64               `json:"cost_minor"`
-	NetCostMinor          int64               `json:"net_cost_minor"`
-	MarketValueMinor      int64               `json:"market_value_minor"`
-	UnrealizedPNLMinor    int64               `json:"unrealized_pnl_minor"`
-	ReturnBP              int64               `json:"return_bp"`
-	DividendsMinor        int64               `json:"dividends_minor"`
-	TotalReturnMinor      int64               `json:"total_return_minor"`
-	TotalReturnBP         int64               `json:"total_return_bp"`
-	DividendYieldBP       int64               `json:"dividend_yield_bp"`
-	LastTradeOn           *string             `json:"last_trade_on"`
-	LastTradePNLMinor     int64               `json:"last_trade_pnl_minor"`
-	LastTradeReturnBP     int64               `json:"last_trade_return_bp"`
-	WeightBP              int64               `json:"weight_bp"`
+	ObservedDividendsMinor  int64                 `json:"observed_dividends_minor"`
+	DividendInvestedMinor   int64                 `json:"dividend_invested_minor"`
+	RecordedDividendYieldBP *int64                `json:"recorded_dividend_yield_bp"`
+	DividendYears           []holdingDividendYear `json:"dividend_years,omitempty"`
+	RecentOperations        []holdingOperation    `json:"recent_operations,omitempty"`
+	ManualDividendYieldBP   *int64                `json:"manual_dividend_yield_bp"`
+	AnnualReturns           []annualReturnPoint   `json:"annual_returns,omitempty"`
+	ID                      string                `json:"id"`
+	Symbol                  string                `json:"symbol"`
+	Name                    string                `json:"name"`
+	AssetClass              string                `json:"asset_class"`
+	AssetLabel              string                `json:"asset_label"`
+	QuantityMicros          int64                 `json:"quantity_micros"`
+	PriceMicros             int64                 `json:"price_micros"`
+	CostMinor               int64                 `json:"cost_minor"`
+	NetCostMinor            int64                 `json:"net_cost_minor"`
+	MarketValueMinor        int64                 `json:"market_value_minor"`
+	UnrealizedPNLMinor      int64                 `json:"unrealized_pnl_minor"`
+	ReturnBP                int64                 `json:"return_bp"`
+	DividendsMinor          int64                 `json:"dividends_minor"`
+	TotalReturnMinor        int64                 `json:"total_return_minor"`
+	TotalReturnBP           int64                 `json:"total_return_bp"`
+	DividendYieldBP         int64                 `json:"dividend_yield_bp"`
+	LastTradeOn             *string               `json:"last_trade_on"`
+	LastTradePNLMinor       int64                 `json:"last_trade_pnl_minor"`
+	LastTradeReturnBP       int64                 `json:"last_trade_return_bp"`
+	WeightBP                int64                 `json:"weight_bp"`
 }
 
 type investmentAccountDTO struct {
@@ -293,6 +298,17 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		return nil, err
 	}
 
+	operations, err := a.holdingOperations(ctx, householdID)
+	if err != nil {
+		return nil, err
+	}
+	importedDividends, err := a.importedHoldingDividends(ctx, householdID)
+	if err != nil {
+		return nil, err
+	}
+
+	today := a.businessDate()
+
 	// Attach holdings and compute account-level aggregates.
 	for i := range holdings {
 		idx, ok := accountIndex[holder[i]]
@@ -301,6 +317,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 		}
 		acc := &accounts[idx]
 		h := holdings[i]
+		summarizeHoldingDividends(&h, operations[h.ID], importedDividends[h.ID], today)
 		h.AnnualReturns = annualByHolding[h.ID]
 		if h.MarketValueMinor > 0 {
 			// Weight is filled after the account total is known below.

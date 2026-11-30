@@ -52,11 +52,21 @@ defineExpose({ open })
     <template v-if="holding">
       <strong>{{ holding.name }} · {{ holding.symbol }}</strong>
       <dl>
-        <div><dt>累计实收股息</dt><dd>{{ formatMinor(holding.dividends_minor) }}</dd></div>
-        <div><dt>持仓投入</dt><dd>{{ formatMinor(holding.cost_minor) }}</dd></div>
-        <div><dt>实收股息率</dt><dd>{{ holding.cost_minor > 0 ? formatDividendYield(holding.dividend_yield_bp) : '—' }}</dd></div>
+        <div><dt>累计实收股息</dt><dd>{{ formatMinor(holding.observed_dividends_minor ?? holding.dividends_minor) }}</dd></div>
+        <div><dt>累计投入</dt><dd>{{ formatMinor(holding.dividend_invested_minor ?? holding.cost_minor) }}</dd></div>
+        <div><dt>总股息率</dt><dd>{{ formatDividendYield(holding.recorded_dividend_yield_bp) }}</dd></div>
         <div><dt>手动股息率</dt><dd>{{ holding.manual_dividend_yield_bp == null ? '未填报' : formatDividendYield(holding.manual_dividend_yield_bp) }}</dd></div>
       </dl>
+      <section v-if="holding.dividend_years?.length" aria-label="年度股息率">
+        <h3 class="section-title">年度股息率</h3>
+        <dl>
+          <div v-for="year in holding.dividend_years" :key="year.year">
+            <dt>{{ year.year }}年 · {{ formatMinor(year.dividends_minor) }}</dt>
+            <dd>{{ formatDividendYield(year.yield_bp) }}</dd>
+          </div>
+        </dl>
+        <p class="yield-note">当年净股息 ÷ 截至当年累计投入。无日期的历史股息只计入总额。</p>
+      </section>
       <form v-if="canWrite" class="yield-form" @submit.prevent="save()">
         <label>手动股息率（%）<input v-model="rate" inputmode="decimal" placeholder="例如 3.25" :disabled="busy" /></label>
         <p v-if="error" role="alert">{{ error }}</p>
@@ -70,7 +80,8 @@ defineExpose({ open })
 </template>
 
 <style scoped>
-.yield-dialog { width: min(420px, calc(100% - 24px)); padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+.yield-dialog { width: min(420px, calc(100% - 24px)); padding: 18px; max-height: 90dvh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+ .yield-note { color: var(--muted); font-size: .875rem; }
 .yield-dialog::backdrop { background: rgb(48 32 24 / .3); }
 .yield-header, .yield-actions, dl > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
