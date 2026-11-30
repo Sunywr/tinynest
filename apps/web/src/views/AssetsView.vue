@@ -334,8 +334,9 @@ onMounted(() => void load())
               <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small></span>
             <button type="button" class="holding-yield" aria-haspopup="dialog" :aria-label="`查看 ${holding.name} 股息率`"
               @click="yieldDialog?.open(holding)">
-              <small>总股息率</small><strong>{{ formatDividendYield(holding.recorded_dividend_yield_bp) }}</strong>
-              <small v-if="holding.dividend_years?.length">{{ holding.dividend_years[0].year }} 年 {{ formatDividendYield(holding.dividend_years[0].yield_bp) }}</small>
+              <small>累计分红 · 总股息率</small>
+              <strong>{{ formatMinor(holding.observed_dividends_minor ?? holding.dividends_minor) }} · {{ formatDividendYield(holding.recorded_dividend_yield_bp) }}</strong>
+              <small v-if="holding.dividend_years?.length">{{ holding.dividend_years[0].year }} 年 {{ formatMinor(holding.dividend_years[0].dividends_minor) }} · {{ formatDividendYield(holding.dividend_years[0].yield_bp) }}</small>
               <small v-if="holding.manual_dividend_yield_bp != null">手动 {{ formatDividendYield(holding.manual_dividend_yield_bp) }}</small>
             </button>
             <button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
