@@ -253,6 +253,8 @@ onMounted(() => void load())
           <span><span>股息</span><strong>{{ formatMinor(investments.total_dividends_minor) }}</strong></span>
         </span>
         </button>
+        <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
+          @click="investmentEditor?.edit()">＋ 建仓</button>
         <div v-if="investmentHoldings.length" class="asset-detail-items">
           <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
             <span><strong>{{ holding.name }}</strong><small>{{ holding.symbol }}</small></span>
@@ -260,13 +262,13 @@ onMounted(() => void load())
             <span><small>收益 · <b :class="returnTone(holding.total_return_minor)">{{ formatBasisPoints(holding.total_return_bp) }}</b></small>
               <strong :class="returnTone(holding.total_return_minor)">{{ formatMinor(holding.total_return_minor) }}</strong>
               <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small></span>
-            <button v-if="canWrite" type="button" class="holding-edit" aria-haspopup="dialog"
+            <button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
               :aria-label="`编辑 ${holding.name} ${holding.symbol} · ${account.name}`"
               @click="investmentEditor?.edit(account, holding)">编辑</button>
           </div>
         </div>
       </section>
-      <InvestmentEditor ref="investmentEditor" :cash-accounts="cashAccounts" @saved="load" />
+      <InvestmentEditor ref="investmentEditor" :accounts="investmentAccounts" :cash-accounts="cashAccounts" @saved="load" />
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
         <header class="investment-dialog-head">
           <h2 class="section-title">投资详情</h2>
@@ -446,6 +448,7 @@ onMounted(() => void load())
 .asset-detail-item:has(.holding-edit) {
   grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) auto;
 }
+.investment-open { justify-self: start; }
 .holding-edit { min-height: var(--touch-min); padding-inline: 6px; white-space: nowrap; }
 .asset-detail-items { display: grid; }
 .asset-detail-item {

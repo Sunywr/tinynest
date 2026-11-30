@@ -90,13 +90,13 @@ function tone(value: number): string {
           <div><dt>股息率</dt><dd>{{ formatBasisPoints(account.dividend_yield_bp) }}</dd></div>
         </dl>
 
-        <button v-if="canWrite" type="button" @click="editor?.edit(account)">新建投资</button>
+        <button v-if="canWrite" type="button" class="btn-quiet" @click="editor?.edit(account)">新建投资</button>
         <details v-if="account.holdings.length" class="investment-holdings">
           <summary>持仓 {{ account.holding_count }} 项 <span>展开明细</span></summary>
           <ul class="holding-list">
             <li v-for="holding in [...account.holdings].sort((a, b) => b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor)" :key="holding.id" class="holding-row">
               <div class="holding-main">
-                <button v-if="canWrite" type="button" class="holding-name" @click="editor?.edit(account, holding)">{{ holding.name }} · 修改</button>
+                <button v-if="canWrite" type="button" class="btn-quiet holding-name" @click="editor?.edit(account, holding)">{{ holding.name }} · 修改</button>
                 <span v-else class="holding-name">{{ holding.name }}</span>
                 <span class="holding-symbol">{{ holding.symbol }} · {{ holding.asset_label }}</span>
               </div>

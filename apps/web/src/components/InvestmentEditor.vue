@@ -2,7 +2,7 @@
 import { computed, reactive, ref, useId } from 'vue'
 import { idempotencyKey, request, type Account, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 
-defineProps<{ cashAccounts: Account[] }>()
+const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
 const emit = defineEmits<{ saved: [] }>()
 const titleId = useId()
 const editor = ref<HTMLDialogElement>()
@@ -11,11 +11,14 @@ const issue = ref('')
 const form = reactive({ account: '', holding: '', kind: '', action: 'open', id: '', symbol: '', name: '', quantity: '', amount: '', breakEven: '', cash: '', date: '' })
 const actions = { break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
 const needsQuantity = computed(() => ['open', 'buy', 'sell'].includes(form.action))
+const chooseAccount = ref(false)
+const kind = computed(() => chooseAccount.value ? props.accounts?.find(account => account.id === form.account)?.kind : form.kind)
 const needsAmount = computed(() => form.action !== 'break_even')
 
-function edit(account: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
+function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
+  chooseAccount.value = !account
   Object.assign(form, {
-    account: account.id, holding: holding?.id ?? '', kind: account.kind,
+    account: account?.id ?? '', holding: holding?.id ?? '', kind: account?.kind ?? '',
     action: holding ? 'break_even' : 'open', id: idempotencyKey(), symbol: '', name: holding?.name ?? '',
     quantity: '', amount: '', cash: '',
     date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date()),
@@ -63,32 +66,42 @@ defineExpose({ edit })
 <template>
   <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()">
     <form @submit.prevent="save">
-      <h3 :id="titleId">{{ form.holding ? `编辑 ${form.name}` : '新建投资' }}</h3>
+      <header class="sheet-header"><h2 :id="titleId" class="sheet-title">{{ form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
+      <div class="investment-fields">
+      <label class="field-label" v-if="chooseAccount">投资账户<select v-model="form.account" required @change="form.cash = ''">
+        <option value="" disabled>请选择投资账户</option>
+        <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
+      </select></label>
       <template v-if="!form.holding">
-        <label>代码<input v-model="form.symbol" maxlength="64" required></label>
-        <label>名称<input v-model="form.name" maxlength="191" required></label>
+        <label class="field-label">代码<input v-model="form.symbol" maxlength="64" required></label>
+        <label class="field-label">名称<input v-model="form.name" maxlength="191" required></label>
       </template>
-      <label v-else>操作<select v-model="form.action" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
+      <label class="field-label" v-else>操作<select v-model="form.action" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
         <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
       </select></label>
-      <label>日期<input v-model="form.date" type="date" required></label>
-      <label v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required></label>
-      <label v-if="needsAmount">实收或实付金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
-      <label v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
-      <label v-if="needsAmount && form.kind === 'wealth'">家庭账本<select v-model="form.cash">
+      <label class="field-label">日期<input v-model="form.date" type="date" required></label>
+      <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required></label>
+      <label class="field-label" v-if="needsAmount">实收或实付金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
+      <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
+      <label class="field-label" v-if="needsAmount && kind === 'wealth'">家庭账本<select v-model="form.cash">
         <option value="">不联动</option>
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>
-      <p v-if="needsAmount && form.kind === 'security'">以证券账户现金结算。</p>
-      <p v-if="issue" role="alert">{{ issue }}</p>
-      <button type="button" :disabled="busy" @click="editor?.close()">取消</button>
-      <button type="submit" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
+      <p v-if="needsAmount && kind === 'security'">以证券账户现金结算。</p>
+      <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
+      <div class="investment-actions">
+      <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">取消</button>
+      <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
+      </div>
+      </div>
     </form>
   </dialog>
 </template>
 
 <style scoped>
-.investment-editor { width: min(360px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 18px; background: var(--card, white); }
-.investment-editor form, .investment-editor label { display: grid; gap: 8px; }
+.investment-editor { width: min(360px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 18px; background: var(--card); color: var(--ink); padding: 0; }
+.investment-fields { display: grid; gap: 12px; padding: 16px; }
+.investment-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.investment-editor label { display: grid; gap: 6px; }
 .investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
 </style>

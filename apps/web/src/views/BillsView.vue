@@ -2,6 +2,7 @@
 import SurfaceTransition from "../components/SurfaceTransition.vue"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { CalendarDays, ChevronLeft, ChevronRight, Search, X } from 'lucide-vue-next'
+import InvestmentEditor from '../components/InvestmentEditor.vue'
 import BudgetBar from '../components/BudgetBar.vue'
 import BudgetEditor from '../components/BudgetEditor.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
@@ -9,7 +10,7 @@ import DayGroupList from '../components/DayGroupList.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
 import EmptyState from '../components/EmptyState.vue'
 import MonthCalendar from '../components/MonthCalendar.vue'
-import { api, type Budget, type DailyStat, type Summary, type Transaction } from '../services/api'
+import { api, type AccountsOverview, type Budget, type DailyStat, type Summary, type Transaction } from '../services/api'
 import { formatMinor, monthKey, monthLabel, monthRange, shiftMonth } from '../services/format'
 import { useEntrySheet } from '../composables/useEntrySheet'
 import { useSession } from '../composables/useSession'
@@ -18,6 +19,27 @@ import { useToast } from '../composables/useToast'
 const session = useSession()
 const entry = useEntrySheet()
 const { toast, error: toastError } = useToast()
+
+const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
+const investmentData = ref<AccountsOverview>()
+const openingInvestment = ref(false)
+
+async function openInvestment() {
+  if (openingInvestment.value) return
+  openingInvestment.value = true
+  try {
+    investmentData.value = await api.accountsOverview()
+    if (!investmentData.value.investments.accounts.length) {
+      toastError('请先在资产中准备投资账户')
+      return
+    }
+    investmentEditor.value?.edit()
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : '投资账户加载失败')
+  } finally {
+    openingInvestment.value = false
+  }
+}
 
 const month = ref(monthKey())
 const selectedDay = ref('')
@@ -273,6 +295,10 @@ onBeforeUnmount(() => {
       <span v-if="appliedQuery" class="toolbar-chip">全部日期 · 「{{ appliedQuery }}」
         <button type="button" aria-label="清除搜索" @click="closeSearch">×</button>
       </span>
+      <button v-if="canWrite" type="button" class="btn-quiet" :disabled="openingInvestment" @click="openInvestment">建仓</button>
+      <InvestmentEditor ref="investmentEditor" :accounts="investmentData?.investments.accounts"
+        :cash-accounts="investmentData?.items.filter(account => account.kind === 'cash' && account.status === 'active') ?? []"
+        @saved="toast('建仓已保存')" />
       <button v-if="canWrite" type="button" class="quick-add" @click="openCreate">＋ 记一笔</button>
     </div>
 
