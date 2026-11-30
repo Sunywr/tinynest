@@ -8,6 +8,7 @@ import AppSkeleton from '../components/AppSkeleton.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
+import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
@@ -32,6 +33,7 @@ const formAccount = ref<Account | null>(null)
 const transferOpen = ref(false)
 const placeholderFor = ref<CardStatement | null>(null)
 const placeholderBusy = ref(false)
+const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
 const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
 const investmentTab = ref<'overview' | 'stocks'>('overview')
@@ -57,7 +59,7 @@ const investmentAccounts = computed(() => investments.value?.accounts ?? [])
 const byReturn = (a: InvestmentHolding, b: InvestmentHolding) =>
   b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor
 const investmentHoldings = computed(() => investmentAccounts.value.flatMap(account =>
-  account.holdings.map(holding => ({ key: `${account.id}:${holding.id}`, holding, wealth: account.kind === 'wealth' })),
+  account.holdings.map(holding => ({ key: `${account.id}:${holding.id}`, holding, account, wealth: account.kind === 'wealth' })),
 ).sort((a, b) => byReturn(a.holding, b.holding)))
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
   (a.next_due_on ?? '9999-12-31').localeCompare(b.next_due_on ?? '9999-12-31')))
@@ -240,7 +242,8 @@ onMounted(() => void load())
     </section>
 
     <template v-if="investments && !error">
-      <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
+      <section class="card asset-detail-trigger">
+        <button type="button" class="investment-summary-trigger" aria-haspopup="dialog"
         aria-label="查看投资详情" data-repeat-click @click="openInvestments">
         <span class="asset-detail-heading">投资资产 <ChevronRight :size="18" aria-hidden="true" /></span>
         <span v-if="investments.account_count" class="asset-detail-metrics">
@@ -249,16 +252,21 @@ onMounted(() => void load())
             <strong :class="returnTone(investments.total_return_minor)">{{ formatMinor(investments.total_return_minor) }}</strong></span>
           <span><span>股息</span><strong>{{ formatMinor(investments.total_dividends_minor) }}</strong></span>
         </span>
-        <span v-if="investmentHoldings.length" class="asset-detail-items">
-          <span v-for="{ key, holding, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
+        </button>
+        <div v-if="investmentHoldings.length" class="asset-detail-items">
+          <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
             <span><strong>{{ holding.name }}</strong><small>{{ holding.symbol }}</small></span>
             <span><small>市值 / 净值</small><strong>{{ formatMinor(holding.market_value_minor) }}</strong></span>
             <span><small>收益 · <b :class="returnTone(holding.total_return_minor)">{{ formatBasisPoints(holding.total_return_bp) }}</b></small>
               <strong :class="returnTone(holding.total_return_minor)">{{ formatMinor(holding.total_return_minor) }}</strong>
               <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small></span>
-          </span>
-        </span>
-      </button>
+            <button v-if="canWrite" type="button" class="holding-edit" aria-haspopup="dialog"
+              :aria-label="`编辑 ${holding.name} ${holding.symbol} · ${account.name}`"
+              @click="investmentEditor?.edit(account, holding)">编辑</button>
+          </div>
+        </div>
+      </section>
+      <InvestmentEditor ref="investmentEditor" :cash-accounts="cashAccounts" @saved="load" />
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
         <header class="investment-dialog-head">
           <h2 class="section-title">投资详情</h2>
@@ -425,6 +433,20 @@ onMounted(() => void load())
 .asset-detail-metrics > span > span { color: var(--muted); font-size: 12px; }
 .asset-detail-metrics strong { font-size: 15px; font-variant-numeric: tabular-nums; }
 .asset-detail-metrics > span:first-child strong { font-size: 18px; }
+.investment-summary-trigger {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  text-align: start;
+}
+.asset-detail-item:has(.holding-edit) {
+  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) auto;
+}
+.holding-edit { min-height: var(--touch-min); padding-inline: 6px; white-space: nowrap; }
 .asset-detail-items { display: grid; }
 .asset-detail-item {
   display: grid;
