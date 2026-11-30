@@ -30,13 +30,20 @@ func TestInvestmentOperationCashAndReplay(t *testing.T) {
 		c.mustOK("POST", "/api/v1/investment-operations", body)
 	}
 	var cashMinor, count int
-	if err := database.QueryRowContext(ctx, "SELECT cash_minor FROM investment_accounts WHERE id='inv-security'").Scan(&cashMinor); err != nil || cashMinor != 100_000 {
+	if err := database.QueryRowContext(ctx, "SELECT cash_minor FROM investment_accounts WHERE id='inv-security'").Scan(&cashMinor); err != nil || cashMinor != 99_500 {
 		t.Fatalf("broker cash %d: %v", cashMinor, err)
 	}
 	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM investment_operations").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("operations %d: %v", count, err)
 	}
-	if actual := number(c.mustOK("GET", "/api/v1/accounts/"+cash, nil)["balance_minor"]); actual != 100_000 {
+	if actual := number(c.mustOK("GET", "/api/v1/accounts/"+cash, nil)["balance_minor"]); actual != 99_500 {
 		t.Fatalf("ledger cash %d", actual)
 	}
+	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM transactions WHERE type='expense' AND amount_minor=500").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("fee transactions %d: %v", count, err)
+	}
+	if actual := investmentTradeFee("sell", 2_000_000); actual != 600 {
+		t.Fatalf("sell fee %d, want 600", actual)
+	}
+
 }

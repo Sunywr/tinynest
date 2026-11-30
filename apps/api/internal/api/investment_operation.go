@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"math/big"
@@ -97,6 +98,16 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return errInvestmentOperation
 		}
+		grossCash := cash
+		fee := investmentTradeFee(in.Action, in.Amount)
+		if fee > 0 {
+			netCash := new(big.Int).Sub(big.NewInt(cash), big.NewInt(fee))
+			netCost := new(big.Int).Add(big.NewInt(next.netCostMinor), big.NewInt(fee))
+			if !netCash.IsInt64() || !netCost.IsInt64() {
+				return errInvestmentOperation
+			}
+			cash, next.netCostMinor = netCash.Int64(), netCost.Int64()
+		}
 		if in.Action == "open" {
 			computed := new(big.Int).Mul(big.NewInt(in.Amount), big.NewInt(10_000_000_000))
 			computed.Quo(computed, big.NewInt(in.Quantity))
@@ -130,9 +141,10 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 			status, next.quantityMicros, price, next.netCostMinor, market.Int64(), pnl.Int64(), dividends, in.On, p.HouseholdID, holdingID); err != nil {
 			return err
 		}
-		var entryID *string
+		var entryID, feeCashAccount *string
+		feeCredit := ledger.Subj("1020", in.AccountID)
 		if in.CashAccountID != "" {
-			if kind != "wealth" || cash == 0 {
+			if kind != "wealth" || grossCash == 0 {
 				return errInvestmentOperation
 			}
 			account, err := loadActiveAccount(ctx, tx, p.HouseholdID, in.CashAccountID)
@@ -141,7 +153,7 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 			}
 			id := newID("je")
 			debit, credit := account.Code, ledger.Subj("1020", in.AccountID)
-			if cash < 0 {
+			if grossCash < 0 {
 				debit, credit = credit, debit
 			}
 			entry, err := ledger.New(id, "investment_operation", in.ID, in.On,
@@ -153,8 +165,14 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 			entryID = &id
+			feeCashAccount, feeCredit = &account.ID, account.Code
 		} else if kind == "security" && cash != 0 {
 			if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET cash_minor=cash_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
+				return err
+			}
+		}
+		if fee > 0 && (kind == "security" || feeCashAccount != nil) {
+			if err := recordInvestmentFee(ctx, tx, p, in, fee, feeCredit, feeCashAccount); err != nil {
 				return err
 			}
 		}
@@ -177,4 +195,38 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 	default:
 		writeJSON(w, 200, map[string]bool{"saved": true})
 	}
+}
+
+func investmentTradeFee(action string, amount int64) int64 {
+	if amount <= 0 || (action != "open" && action != "buy" && action != "sell") {
+		return 0
+	}
+	// Round 0.03% to the nearest cent, then apply the five-yuan minimum.
+	return max(500, amount/10000*3+(amount%10000*3+5000)/10000)
+}
+
+const investmentFeeEntryType = "investment_fee"
+
+func recordInvestmentFee(ctx context.Context, tx *sql.Tx, p Principal, in investmentOperationInput, fee int64, creditCode string, accountID *string) error {
+	category, err := ensureExpenseCategory(ctx, tx, p.HouseholdID, "investment_fee", "投资交易手续费", "", "")
+	if err != nil {
+		return err
+	}
+	txID, entryID := newID("tx"), newID("je")
+	amount := money.Minor(fee)
+	entry, err := ledger.New(entryID, investmentFeeEntryType, txID, in.On,
+		ledger.Line{Account: ledger.ExpenseSubject(category), Debit: amount},
+		ledger.Line{Account: creditCode, Credit: amount})
+	if err != nil {
+		return err
+	}
+	if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
+		return err
+	}
+	note := "投资交易手续费"
+	values := transactionValues{Type: "expense", Amount: amount, OccurredOn: in.On, CategoryID: &category, AccountID: accountID, Note: &note}
+	if err := insertTransactionRow(ctx, tx, p.HouseholdID, values, txID, entryID, "", p.Username); err != nil {
+		return err
+	}
+	return audit(ctx, tx, p, "create_transaction", "transaction", txID, "{}")
 }

@@ -593,6 +593,9 @@ func (a *API) reversePosted(ctx context.Context, tx *sql.Tx, p Principal, row tr
 	if err != nil {
 		return errors.New("原分录不存在，无法冲正")
 	}
+	if original.BizType == investmentFeeEntryType {
+		return errInvestmentFeeManaged
+	}
 	reversal, err := original.Reverse(reversalEntryID, row.OccurredOn)
 	if err != nil {
 		return err
@@ -760,6 +763,10 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not_found", "流水不存在")
 		return
 	}
+	if errors.Is(err, errInvestmentFeeManaged) {
+		writeErr(w, 409, "conflict", err.Error())
+		return
+	}
 	if errors.Is(err, errTransactionNotPosted) {
 		writeErr(w, 409, "conflict", "该流水已冲正，不能修改")
 		return
@@ -805,6 +812,10 @@ func (a *API) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not_found", "流水不存在")
 		return
 	}
+	if errors.Is(err, errInvestmentFeeManaged) {
+		writeErr(w, 409, "conflict", err.Error())
+		return
+	}
 	if errors.Is(err, errTransactionNotPosted) {
 		writeErr(w, 409, "conflict", "该流水已冲正，不能重复删除")
 		return
@@ -815,5 +826,7 @@ func (a *API) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, response)
 }
+
+var errInvestmentFeeManaged = errors.New("投资交易手续费随持仓操作保存，不能单独修改或删除")
 
 var errTransactionNotPosted = errors.New("只有未冲正的流水可以修改或删除")

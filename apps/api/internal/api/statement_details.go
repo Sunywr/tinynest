@@ -934,7 +934,11 @@ func (a *API) recordStatementDetailSource(ctx context.Context, tx *sql.Tx, house
 // parameter — the household re-files a line afterwards with the normal
 // transaction PATCH, so an upload can never book into an arbitrary category.
 func (a *API) statementDetailCategory(ctx context.Context, tx *sql.Tx, householdID string) (string, error) {
-	id := "cat_" + householdID + "_" + detailCategoryCode
+	return ensureExpenseCategory(ctx, tx, householdID, detailCategoryCode, detailCategoryName, detailCategoryEmoji, detailCategoryColor)
+}
+
+func ensureExpenseCategory(ctx context.Context, tx *sql.Tx, householdID, code, name, emoji, color string) (string, error) {
+	id := "cat_" + householdID + "_" + code
 	var active int
 	err := tx.QueryRowContext(ctx, `SELECT active FROM categories WHERE household_id=? AND id=?`,
 		householdID, id).Scan(&active)
@@ -956,7 +960,6 @@ func (a *API) statementDetailCategory(ctx context.Context, tx *sql.Tx, household
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO categories(id,household_id,kind,name,sort,emoji,color)
-		VALUES(?,?,?,?,?,?,?)`, id, householdID, "expense", detailCategoryName,
-		sort, detailCategoryEmoji, detailCategoryColor)
+		VALUES(?,?,?,?,?,?,?)`, id, householdID, "expense", name, sort, emoji, color)
 	return id, err
 }

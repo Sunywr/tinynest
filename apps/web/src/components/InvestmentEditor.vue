@@ -38,6 +38,18 @@ function scaled(text: string, places: number): number {
   return amount
 }
 
+const chargesFee = computed(() => ['open', 'buy', 'sell'].includes(form.action))
+const tradeFee = computed(() => {
+  try {
+    const amount = scaled(form.amount, 2)
+    if (amount <= 0) return null
+    const cents = Math.max(500, Math.floor(amount / 10000) * 3 + Math.floor((amount % 10000 * 3 + 5000) / 10000))
+    return (cents / 100).toFixed(2)
+  } catch {
+    return null
+  }
+})
+
 async function save() {
   if (busy.value) return
   issue.value = ''
@@ -81,8 +93,9 @@ defineExpose({ edit })
       </select></label>
       <label class="field-label">日期<input v-model="form.date" type="date" required></label>
       <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required></label>
-      <label class="field-label" v-if="needsAmount">实收或实付金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
+      <label class="field-label" v-if="needsAmount">{{ chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
       <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
+      <p v-if="chargesFee" class="form-hint">交易手续费按万分之三计算，最低 ¥5.00。<span v-if="tradeFee">本笔 ¥{{ tradeFee }}</span></p>
       <label class="field-label" v-if="needsAmount && kind === 'wealth'">家庭账本<select v-model="form.cash">
         <option value="">不联动</option>
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
