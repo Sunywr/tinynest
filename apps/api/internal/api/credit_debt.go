@@ -14,6 +14,7 @@ import (
 // currently active business transactions; no statement rows are stored and no
 // ledger entry is written.
 type creditDebtPlanResponse struct {
+	CashFlow           cashFlowTrend    `json:"cash_flow"`
 	Today              string           `json:"today"`
 	Payday             *int64           `json:"payday"`
 	NextPayday         *string          `json:"next_payday"`
@@ -123,7 +124,13 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		return creditDebtPlanResponse{}, err
 	}
 
+	trend, err := a.cashFlowHistory(ctx, householdID, today)
+	if err != nil {
+		return creditDebtPlanResponse{}, err
+	}
+
 	out := creditDebtPlanResponse{
+		CashFlow:           trend,
 		Today:              todayText,
 		CashAvailableMinor: cashAvailable,
 		Cards:              []creditDebtCard{},
@@ -150,6 +157,14 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 			buckets, _, _, _, _ = allocateCreditDebt(&projected, today)
 		}
 
+		for _, bucket := range buckets {
+			due := bucket.dueOn.Format(time.DateOnly)
+			if due <= trend.EndOn {
+				out.CashFlow.Dues = append(out.CashFlow.Dues, cashDue{
+					Name: card.name, On: due, AmountMinor: int64(bucket.amount),
+				})
+			}
+		}
 		row := creditDebtCard{
 			AccountID:          card.id,
 			Name:               card.name,

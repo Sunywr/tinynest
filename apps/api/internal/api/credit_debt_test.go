@@ -140,6 +140,31 @@ func TestCreditDebtPlanBeforePayday(t *testing.T) {
 		number(plan["cash_available_minor"]) != 10000 || number(plan["cash_gap_minor"]) != 80000 || plan["complete"] != true {
 		t.Fatalf("unexpected aggregates: %v", plan)
 	}
+	trend := plan["cash_flow"].(map[string]any)
+	if trend["start_on"] != "2026-10-23" || trend["end_on"] != "2027-01-21" {
+		t.Fatalf("unexpected trend window: %v", trend)
+	}
+	var cashBalance int64
+	for _, item := range trend["history"].([]any) {
+		point := item.(map[string]any)
+		if point["account_id"] != cash["id"] {
+			t.Fatalf("non-cash account included in history: %v", point)
+		}
+		cashBalance += number(point["change_minor"])
+	}
+	if cashBalance != 10000 {
+		t.Fatalf("cash history balance = %d, want 10000", cashBalance)
+	}
+	dues := trend["dues"].([]any)
+	if len(dues) != 2 {
+		t.Fatalf("expected both remaining repayment cycles: %v", dues)
+	}
+	first, second := dues[0].(map[string]any), dues[1].(map[string]any)
+	if first["on"] != "2026-11-23" || number(first["amount_minor"]) != 90000 ||
+		second["on"] != "2026-12-23" || number(second["amount_minor"]) != 50000 {
+		t.Fatalf("unexpected trend repayment dates or amounts: %v", dues)
+	}
+
 	row := findCreditCard(t, plan, cardID)
 	if row["configured"] != true || number(row["total_debt_minor"]) != 140000 ||
 		number(row["unbilled_minor"]) != 50000 || number(row["overdue_minor"]) != 0 ||

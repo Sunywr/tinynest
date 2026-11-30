@@ -748,6 +748,22 @@ test.describe('E 资产', () => {
     await expect(page.locator('.networth-split')).toContainText('负债')
   })
 
+  test('现金流趋势可查看每日余额与切换现金账户', async ({ page }) => {
+    const csrf = await signIn(page)
+    const cash = await ensureAccount(page.request, csrf)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    const trend = page.getByRole('region', { name: '现金流趋势' })
+    const day = trend.getByRole('slider', { name: '查看每日余额' })
+    await expect(trend).toContainText('最低预计余额')
+    await day.press('End')
+    await expect(day).toHaveAttribute('aria-valuetext', /^\d{4}-\d{2}-\d{2} /)
+    await expect(trend.locator('label')).toContainText('预计余额')
+    await trend.getByRole('combobox').selectOption(cash.id)
+    await expect(trend.getByText('最低预计余额', { exact: false })).toHaveCount(0)
+    await expect(trend.locator('label')).toContainText('记账余额')
+  })
+
   test('E02 新增账户后出现在分组列表', async ({ page }) => {
     await signIn(page)
     await page.goto('/assets')

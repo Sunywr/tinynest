@@ -163,6 +163,12 @@ export type CreditDebtCard = {
   current_cycle: CreditDebtCycle | null
 }
 export type CreditDebtPlan = {
+  cash_flow?: {
+    start_on: string
+    end_on: string
+    history: { account_id: string; on: string; change_minor: number }[]
+    dues: { name: string; on: string; amount_minor: number }[]
+  }
   today: string
   payday: number | null
   next_payday: string | null

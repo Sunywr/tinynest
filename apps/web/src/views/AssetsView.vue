@@ -5,6 +5,7 @@ import { ArrowLeftRight, ChevronRight, Plus, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
+import CashFlowTrend from '../components/CashFlowTrend.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -240,6 +241,9 @@ onMounted(() => void load())
       </div>
       <p class="networth-note">投资是导入的估值快照，不是复式账余额。</p>
     </section>
+
+    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow"
+      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" />
 
     <template v-if="investments && !error">
       <section class="card asset-detail-trigger">
