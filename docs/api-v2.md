@@ -337,3 +337,11 @@
 - 跨家庭 ID 按不存在处理（404 或业务 400），不返回他人余额、流水或成员。
 - `viewer` 角色：允许 GET 与登出、改自己资料、改自己密码；其他写操作 403「只读账号不能修改家庭账本」。
 - CSRF 校验在会话内写请求上先于业务逻辑；缺失或错误返回 403 `forbidden`。公开端点与登出不经过该中间件（公开端点由各自的令牌/验证码/限流保护）。
+
+## 房产与房贷
+
+- `GET /properties` 列出当前家庭房产及上海业务日期。 `POST /properties` 创建房产、初始公积金快照及贷款配置。
+- `GET /properties/{id}` 返回房产和逐期计划。 `PATCH /properties/{id}/funds` 按版本更新缴存及余额快照。
+- `POST /properties/{id}/prepayment` 按版本、贷款、日期、本金和重算方式试算；`commit=true` 记录实际提前还款并更新计划。金额均为整数分。实际还款仅更新房产管理记录，账本流水单独记账。
+- 贷款按固定利率和整月计息，试算支持等额本息、等额本金、缩短期限和降低月供。公积金按配置顺序、余额日期和缴存日推演，银行实扣以账单为准。
+- `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回每页五条 `page_items`、实际页码及全量汇总。排序方向支持 `asc` 和 `desc`。

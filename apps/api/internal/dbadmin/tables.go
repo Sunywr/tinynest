@@ -66,6 +66,10 @@ var PurgeGroups = []Group{
 		Tables: []string{"investment_assets", "investment_fee_rules", "investment_trades", "investment_dividends", "investment_valuations", "investment_positions"},
 	},
 	{
+		Name:   "房产",
+		Tables: []string{"properties"},
+	},
+	{
 		Name:   "投资估值快照",
 		Note:   "迁移 005 从 pfm 导入的只读市值，不写分录",
 		Tables: []string{"investment_operations", "investment_annual_returns", "investment_holdings", "investment_accounts"},
@@ -165,6 +169,7 @@ var deleteOrder = []string{
 	"card_statements",
 	"statement_mailbox_card_links",
 	"credit_statement_bindings",
+	"properties",
 	"investment_annual_returns",
 	"investment_operations",
 	"investment_holdings",

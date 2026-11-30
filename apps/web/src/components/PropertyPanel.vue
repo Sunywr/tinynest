@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { computed, reactive, ref } from 'vue'
+import { ChevronRight, X } from 'lucide-vue-next'
+import { api, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertyRecord } from '../services/api'
+import { formatMinor } from '../services/format'
+
+defineProps<{ canWrite: boolean }>()
+const dialog = ref<HTMLDialogElement>()
+const properties = ref<PropertyRecord[]>([])
+const selected = ref<PropertyPlan>()
+const preview = ref<PropertyPlan>()
+const confirmed = ref<(PropertyPrepayment & { loan: number; revision: number; commit: boolean })>()
+const busy = ref(false)
+const error = ref('')
+const today = ref('')
+const mode = ref<'create' | 'funds' | ''>('')
+const page = ref(1)
+const draft = reactive<PropertyInput>({ name: '', fund_as_of: '', funds: [], loans: [] })
+const prepayment = reactive({ loan: 0, on: '', amount_minor: 0, strategy: 'reduce_term' as PropertyPrepayment['strategy'] })
+const plan = computed(() => preview.value?.plan ?? selected.value?.plan ?? [])
+const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / 12)))
+const pageRows = computed(() => plan.value.slice((page.value - 1) * 12, page.value * 12))
+const firstCash = computed(() => plan.value.find(row => row.on >= today.value && row.cash_minor > 0))
+
+async function run(task: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try { await task() }
+  catch (e) { error.value = e instanceof Error ? e.message : '操作失败' }
+  finally { busy.value = false }
+}
+
+function clearPreview() {
+  preview.value = undefined
+  confirmed.value = undefined
+  page.value = 1
+}
+
+function choose(data: PropertyPlan) {
+  selected.value = data
+  prepayment.loan = 0
+  prepayment.on = today.value
+  prepayment.amount_minor = 0
+  mode.value = ''
+  clearPreview()
+}
+
+function open() {
+  dialog.value?.showModal()
+  void run(async () => {
+    const result = await api.properties()
+    properties.value = result.items
+    today.value = result.today
+    const id = selected.value?.property.id ?? properties.value[0]?.id
+    if (id) choose(await api.property(id))
+  })
+}
+
+function edit(next: 'create' | 'funds') {
+  const item = next === 'funds' ? selected.value?.property : undefined
+  Object.assign(draft, {
+    name: item?.name ?? '', fund_as_of: item?.fund_as_of ?? today.value,
+    funds: (item?.funds ?? []).map(fund => ({ ...fund })), loans: [],
+  })
+  clearPreview()
+  mode.value = next
+}
+
+function addLoan() {
+  draft.loans.push({
+    name: '', principal_minor: 0, rate_bp: 300, months: 240,
+    first_due: today.value, method: 'equal_payment',
+  })
+}
+
+function save() {
+  void run(async () => {
+    const item = selected.value?.property
+    if (mode.value === 'funds' && item) {
+      choose(await api.updatePropertyFunds(item.id, {
+        revision: item.revision, fund_as_of: draft.fund_as_of, funds: draft.funds,
+      }))
+      return
+    }
+    const created = await api.createProperty(draft)
+    properties.value.push(created)
+    choose(await api.property(created.id))
+  })
+}
+
+function simulate() {
+  const item = selected.value?.property
+  if (!item) return
+  clearPreview()
+  void run(async () => {
+    const request = { ...prepayment, revision: item.revision, commit: false }
+    const result = await api.propertyPrepayment(item.id, request)
+    if (request.on === prepayment.on && request.loan === prepayment.loan &&
+        request.amount_minor === prepayment.amount_minor && request.strategy === prepayment.strategy) {
+      preview.value = result
+      confirmed.value = request
+    }
+  })
+}
+
+function commit() {
+  const id = selected.value?.property.id
+  const request = confirmed.value
+  if (!id || !request) return
+  void run(async () => {
+    choose(await api.propertyPrepayment(id, { ...request, commit: true }))
+  })
+}
+</script>
+
+<template>
+  <section class="card asset-detail-card">
+    <button type="button" class="property-trigger" aria-haspopup="dialog" @click="open">
+      <strong>房产</strong><ChevronRight :size="20" aria-hidden="true" />
+    </button>
+  </section>
+  <dialog ref="dialog" class="asset-detail-dialog property-dialog" aria-label="房产管理">
+    <header class="property-header">
+      <h2>房产管理</h2>
+      <form method="dialog"><button class="icon-btn" aria-label="关闭房产管理"><X :size="20" /></button></form>
+    </header>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="busy" role="status">正在处理…</p>
+    <div class="property-actions">
+      <button v-for="item in properties" :key="item.id" class="btn-quiet" type="button" :disabled="busy"
+        :aria-pressed="selected?.property.id === item.id" @click="run(async () => choose(await api.property(item.id)))">{{ item.name }}</button>
+      <button v-if="canWrite" type="button" class="btn-quiet" :disabled="busy || !today" @click="edit('create')">＋ 添加房产</button>
+    </div>
+    <p v-if="!properties.length && !mode && !busy && !error">暂无房产</p>
+
+    <form v-if="mode" class="property-stack" @submit.prevent="save">
+      <label v-if="mode === 'create'">房产名称<input v-model.trim="draft.name" required maxlength="100" /></label>
+      <label>公积金余额日期<input v-model="draft.fund_as_of" type="date" :max="today" required /></label>
+      <fieldset v-for="(fund, index) in draft.funds" :key="index" class="property-fields">
+        <legend>公积金账户 {{ index + 1 }}</legend>
+        <label>账户名称<input v-model.trim="fund.name" required placeholder="基本公积金 / 补充公积金" /></label>
+        <label>余额（分）<input v-model.number="fund.balance_minor" type="number" min="0" required /></label>
+        <label>月缴存（分）<input v-model.number="fund.monthly_minor" type="number" min="0" required /></label>
+        <label>每月到账日<input v-model.number="fund.deposit_day" type="number" min="1" max="31" required /></label>
+        <button class="btn-quiet" type="button" @click="draft.funds.splice(index, 1)">移除账户</button>
+      </fieldset>
+      <button v-if="draft.funds.length < 8" class="btn-quiet" type="button"
+        @click="draft.funds.push({ name: '', balance_minor: 0, monthly_minor: 0, deposit_day: 1 })">添加公积金账户</button>
+      <p v-if="draft.funds.length > 1">按添加顺序冲还，可先添加基本公积金，再添加补充公积金。</p>
+      <template v-if="mode === 'create'">
+        <fieldset v-for="(loan, index) in draft.loans" :key="index" class="property-fields">
+          <legend>贷款 {{ index + 1 }}</legend>
+          <label>贷款名称<input v-model.trim="loan.name" required placeholder="商贷 / 公积金贷" /></label>
+          <label>剩余本金（分）<input v-model.number="loan.principal_minor" type="number" min="1" required /></label>
+          <label>年利率（基点，300 = 3%）<input v-model.number="loan.rate_bp" type="number" min="0" max="3000" required /></label>
+          <label>剩余期数<input v-model.number="loan.months" type="number" min="1" max="480" required /></label>
+          <label>首期还款日<input v-model="loan.first_due" type="date" required /></label>
+          <label>还款方式<select v-model="loan.method"><option value="equal_payment">等额本息</option><option value="equal_principal">等额本金</option></select></label>
+          <button class="btn-quiet" type="button" @click="draft.loans.splice(index, 1)">移除贷款</button>
+        </fieldset>
+        <button v-if="draft.loans.length < 8" class="btn-quiet" type="button" @click="addLoan">添加贷款</button>
+      </template>
+      <div class="property-actions">
+        <button class="btn-primary" :disabled="busy">保存</button>
+        <button class="btn-quiet" type="button" :disabled="busy" @click="mode = ''">取消</button>
+      </div>
+    </form>
+
+    <div v-else-if="selected" class="property-stack">
+      <h3>{{ selected.property.name }}</h3>
+      <div class="property-actions">
+        <strong>公积金</strong>
+        <button v-if="canWrite" class="btn-quiet" type="button" :disabled="busy" @click="edit('funds')">编辑账户</button>
+      </div>
+      <div v-for="(fund, index) in selected.property.funds" :key="index">
+        {{ fund.name }} · {{ formatMinor(fund.balance_minor) }} · 每月 {{ fund.deposit_day }} 日缴存 {{ formatMinor(fund.monthly_minor) }}
+      </div>
+      <p v-if="selected.property.funds?.length">余额日期 {{ selected.property.fund_as_of }}</p>
+      <p v-if="firstCash">首次预计现金补款 {{ firstCash.on }} · {{ formatMinor(firstCash.cash_minor) }}</p>
+      <h3>{{ preview ? '试算还款计划' : '贷款计划与每月冲还' }}</h3>
+      <div v-if="plan.length" class="property-scroll">
+        <table>
+          <thead><tr><th>还款日</th><th>贷款</th><th>本金</th><th>利息</th><th>期初公积金</th><th>缴存</th><th>冲还</th><th>期末公积金</th><th>现金补款</th><th>剩余本金</th></tr></thead>
+          <tbody><tr v-for="row in pageRows" :key="row.on + ':' + row.loan">
+            <td>{{ row.on }}</td><td>{{ selected.property.loans[row.loan]?.name }}</td>
+            <td>{{ formatMinor(row.principal_minor) }}</td><td>{{ formatMinor(row.interest_minor) }}</td>
+            <td>{{ formatMinor(row.fund_opening_minor) }}</td><td>{{ formatMinor(row.fund_deposits_minor) }}</td>
+            <td>{{ formatMinor(row.fund_minor) }}</td><td>{{ formatMinor(row.fund_closing_minor) }}</td><td>{{ formatMinor(row.cash_minor) }}</td><td>{{ formatMinor(row.remaining_minor) }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else>暂无月供计划</p>
+      <div v-if="pageCount > 1" class="property-actions">
+        <button class="btn-quiet" :disabled="page === 1" @click="page--">上一页</button>
+        <span>{{ page }} / {{ pageCount }}</span>
+        <button class="btn-quiet" :disabled="page === pageCount" @click="page++">下一页</button>
+      </div>
+      <template v-if="selected.property.loans?.length">
+        <h3>提前还款</h3>
+        <div v-for="(loan, index) in selected.property.loans" :key="index">
+          <p v-for="event in loan.prepayments" :key="event.on">
+            {{ loan.name }} · {{ event.on }} · {{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}
+          </p>
+        </div>
+        <form class="property-fields" @input="clearPreview" @submit.prevent="simulate">
+          <label>贷款<select v-model.number="prepayment.loan">
+            <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
+          </select></label>
+          <label>日期<input v-model="prepayment.on" type="date" required /></label>
+          <label>提前还本金（分）<input v-model.number="prepayment.amount_minor" type="number" min="1" required /></label>
+          <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option></select></label>
+          <button class="btn-quiet" :disabled="busy">试算</button>
+        </form>
+        <div v-if="preview && confirmed" class="property-actions">
+          <strong>预计节省利息 {{ formatMinor(preview.interest_saved_minor ?? 0) }}</strong>
+          <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
+          <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
+        </div>
+      </template>
+    </div>
+  </dialog>
+</template>
+
+<style scoped>
+.property-trigger, .property-header, .property-actions { display: flex; align-items: center; gap: 10px; }
+.property-trigger, .property-header { justify-content: space-between; }
+.property-trigger { width: 100%; color: inherit; text-align: left; background: none; border: 0; padding: 0; min-height: var(--touch-min); }
+.property-actions { flex-wrap: wrap; }
+.property-dialog { width: min(760px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; padding: 16px; }
+.property-stack { display: grid; gap: 12px; margin-top: 16px; }
+.property-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px, 100%),1fr)); gap: 10px; min-width: 0; }
+.property-dialog label { display: grid; gap: 5px; }
+.property-dialog input, .property-dialog select { min-width: 0; width: 100%; }
+.property-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 7px; white-space: nowrap; text-align: left; }
+</style>

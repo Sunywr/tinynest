@@ -1,0 +1,391 @@
+package api
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+)
+
+type propertyLoan struct {
+	Name        string               `json:"name"`
+	Principal   int64                `json:"principal_minor"`
+	Rate        int64                `json:"rate_bp"`
+	Months      int                  `json:"months"`
+	FirstDue    string               `json:"first_due"`
+	Method      string               `json:"method"`
+	Prepayments []propertyPrepayment `json:"prepayments"`
+}
+
+type propertyPrepayment struct {
+	On       string `json:"on"`
+	Amount   int64  `json:"amount_minor"`
+	Strategy string `json:"strategy"`
+}
+
+type propertyFund struct {
+	Name       string `json:"name"`
+	Balance    int64  `json:"balance_minor"`
+	Monthly    int64  `json:"monthly_minor"`
+	DepositDay int    `json:"deposit_day"`
+}
+
+type propertyInput struct {
+	Name     string         `json:"name"`
+	FundAsOf string         `json:"fund_as_of"`
+	Funds    []propertyFund `json:"funds"`
+	Loans    []propertyLoan `json:"loans"`
+}
+
+type propertyRecord struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+	propertyInput
+}
+
+type propertyInstallment struct {
+	On           string `json:"on"`
+	Loan         int    `json:"loan"`
+	Principal    int64  `json:"principal_minor"`
+	Interest     int64  `json:"interest_minor"`
+	Remaining    int64  `json:"remaining_minor"`
+	Fund         int64  `json:"fund_minor"`
+	Cash         int64  `json:"cash_minor"`
+	FundOpening  int64  `json:"fund_opening_minor"`
+	FundDeposits int64  `json:"fund_deposits_minor"`
+	FundClosing  int64  `json:"fund_closing_minor"`
+}
+
+const propertyAmountLimit = 100_000_000_000
+
+func propertyDate(on string) time.Time {
+	date, _ := time.Parse(time.DateOnly, on)
+	return date
+}
+
+func propertyMonthDay(anchor time.Time, months, day int) time.Time {
+	first := time.Date(anchor.Year(), anchor.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, months, 0)
+	return first.AddDate(0, 0, min(day, first.AddDate(0, 1, -1).Day())-1)
+}
+
+func propertyPayment(principal, rate int64, months int) int64 {
+	// Find the smallest integer-cent monthly payment that retires the loan.
+	low, high := int64(1), principal+propertyInterest(principal, rate)
+	for low < high {
+		payment := (low + high) / 2
+		balance := principal
+		for i := 0; i < months && balance > 0; i++ {
+			interest := propertyInterest(balance, rate)
+			if payment <= interest {
+				break
+			}
+			balance += interest - payment
+		}
+		if balance > 0 {
+			low = payment + 1
+		} else {
+			high = payment
+		}
+	}
+	return low
+}
+
+func propertyInterest(principal, rate int64) int64 {
+	return (principal*rate + 60000) / 120000
+}
+
+func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int64, bool) {
+	rows := []propertyInstallment{}
+	balance := loan.Principal
+	anchor := propertyDate(loan.FirstDue)
+	payment := propertyPayment(balance, loan.Rate, loan.Months)
+	perPrincipal := (balance + int64(loan.Months) - 1) / int64(loan.Months)
+	var totalInterest int64
+	event := 0
+	horizon := loan.Months
+	for month := 0; month < horizon && balance > 0; month++ {
+		due := propertyMonthDay(anchor, month, anchor.Day()).Format(time.DateOnly)
+		for event < len(loan.Prepayments) && loan.Prepayments[event].On <= due {
+			prepay := loan.Prepayments[event]
+			if prepay.Amount > balance {
+				return nil, 0, false
+			}
+			balance -= prepay.Amount
+			if balance > 0 && prepay.Strategy == "reduce_payment" {
+				remaining := horizon - month
+				payment = propertyPayment(balance, loan.Rate, remaining)
+				perPrincipal = (balance + int64(remaining) - 1) / int64(remaining)
+			} else if balance > 0 {
+				projected := balance
+				horizon = month
+				for projected > 0 {
+					principal := payment - propertyInterest(projected, loan.Rate)
+					if loan.Method == "equal_principal" {
+						principal = perPrincipal
+					}
+					projected -= principal
+					horizon++
+				}
+			}
+			event++
+		}
+		if balance == 0 {
+			break
+		}
+		interest := propertyInterest(balance, loan.Rate)
+		principal := min(balance, payment-interest)
+		if loan.Method == "equal_principal" {
+			principal = min(balance, perPrincipal)
+		}
+		balance -= principal
+		totalInterest += interest
+		rows = append(rows, propertyInstallment{On: due, Loan: index, Principal: principal, Interest: interest, Remaining: balance})
+	}
+	return rows, totalInterest, event == len(loan.Prepayments) && balance == 0
+}
+
+func propertyPlan(record propertyRecord) []propertyInstallment {
+	rows := []propertyInstallment{}
+	for index, loan := range record.Loans {
+		plan, _, _ := propertyLoanPlan(loan, index)
+		rows = append(rows, plan...)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].On < rows[j].On })
+	funds := append([]propertyFund(nil), record.Funds...)
+	asOf := propertyDate(record.FundAsOf)
+	next := make([]time.Time, len(funds))
+	for i, fund := range funds {
+		next[i] = propertyMonthDay(asOf, 0, fund.DepositDay)
+		if !next[i].After(asOf) {
+			next[i] = propertyMonthDay(asOf, 1, fund.DepositDay)
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
+		row.Cash = row.Principal + row.Interest
+		due := propertyDate(row.On)
+		if due.Before(asOf) {
+			continue
+		}
+		for j := range funds {
+			fund := &funds[j]
+			row.FundOpening += fund.Balance
+			for !next[j].After(due) {
+				fund.Balance += fund.Monthly
+				row.FundDeposits += fund.Monthly
+				next[j] = propertyMonthDay(next[j], 1, fund.DepositDay)
+			}
+			offset := min(fund.Balance, row.Cash)
+			fund.Balance -= offset
+			row.FundClosing += fund.Balance
+			row.Fund += offset
+			row.Cash -= offset
+		}
+	}
+	return rows
+}
+
+func (a *API) handleProperties(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	rows, err := a.DB.QueryContext(r.Context(), `SELECT id, revision, payload FROM properties WHERE household_id=? ORDER BY id`, p.HouseholdID)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []propertyRecord{}
+	for rows.Next() {
+		var item propertyRecord
+		var payload []byte
+		if err = rows.Scan(&item.ID, &item.Revision, &payload); err == nil {
+			err = json.Unmarshal(payload, &item.propertyInput)
+		}
+		if err != nil {
+			internalErr(w, err)
+			return
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		internalErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "today": a.businessDate()})
+}
+
+func (a *API) handleCreateProperty(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	var in propertyInput
+	if decode(r, &in) != nil {
+		writeErr(w, 400, "invalid_request", "房产配置无效")
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if !validAccountName(in.Name) || in.FundAsOf < "1900-01-01" || len(in.Loans) > 8 || len(in.Funds) > 8 || !validDate(in.FundAsOf) || in.FundAsOf > a.businessDate() {
+		writeErr(w, 400, "invalid_request", "请检查房产名称、公积金余额日期和账户数量")
+		return
+	}
+	for _, loan := range in.Loans {
+		if !validAccountName(loan.Name) || loan.Principal < 1 || loan.Principal > propertyAmountLimit || loan.Rate < 0 || loan.Rate > 3000 ||
+			loan.Months < 1 || loan.Months > 480 || !validDate(loan.FirstDue) || loan.FirstDue > "2100-01-01" || loan.FirstDue < in.FundAsOf || len(loan.Prepayments) != 0 ||
+			(loan.Method != "equal_payment" && loan.Method != "equal_principal") {
+			writeErr(w, 400, "invalid_request", "请检查贷款本金、利率、期数和首期日期")
+			return
+		}
+	}
+	if !validPropertyFunds(in.Funds) {
+		writeErr(w, 400, "invalid_request", "请检查公积金余额、缴存额和到账日")
+		return
+	}
+	payload, err := json.Marshal(in)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	id := newID("property")
+	err = a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `INSERT INTO properties(household_id,id,payload) VALUES(?,?,?)`, p.HouseholdID, id, string(payload)); err != nil {
+			return err
+		}
+		return audit(r.Context(), tx, p, "create_property", "property", id, "{}")
+	})
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	writeJSON(w, 201, propertyRecord{ID: id, Revision: 1, propertyInput: in})
+}
+
+func validPropertyFunds(funds []propertyFund) bool {
+	if len(funds) > 8 {
+		return false
+	}
+	for _, fund := range funds {
+		if !validAccountName(fund.Name) || fund.Balance < 0 || fund.Balance > propertyAmountLimit ||
+			fund.Monthly < 0 || fund.Monthly > propertyAmountLimit || fund.DepositDay < 1 || fund.DepositDay > 31 {
+			return false
+		}
+	}
+	return true
+}
+
+var errPropertyConflict = errors.New("property revision conflict")
+
+func (a *API) saveProperty(r *http.Request, p Principal, item *propertyRecord, action string) error {
+	ctx := r.Context()
+	payload, err := json.Marshal(item.propertyInput)
+	if err != nil {
+		return err
+	}
+	err = a.DB.WithTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE properties SET payload=?, revision=revision+1
+			WHERE household_id=? AND id=? AND revision=?`, string(payload), p.HouseholdID, item.ID, item.Revision)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return errPropertyConflict
+		}
+		return audit(ctx, tx, p, action, "property", item.ID, "{}")
+	})
+	if err == nil {
+		item.Revision++
+	}
+	return err
+}
+
+func writePropertySaveError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errPropertyConflict) {
+		writeErr(w, 409, "conflict", "房产计划已更新，请刷新后重试")
+	} else {
+		internalErr(w, err)
+	}
+}
+
+func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	ctx := r.Context()
+	item := propertyRecord{ID: r.PathValue("id")}
+	var payload []byte
+	err := a.DB.QueryRowContext(ctx, `SELECT revision,payload FROM properties WHERE household_id=? AND id=?`, p.HouseholdID, item.ID).Scan(&item.Revision, &payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, 404, "not_found", "房产不存在")
+		return
+	}
+	if err == nil {
+		err = json.Unmarshal(payload, &item.propertyInput)
+	}
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	if r.Method == http.MethodGet {
+		writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item)})
+		return
+	}
+	if r.Method == http.MethodPatch {
+		var in struct {
+			Revision int64          `json:"revision"`
+			FundAsOf string         `json:"fund_as_of"`
+			Funds    []propertyFund `json:"funds"`
+		}
+		if decode(r, &in) != nil || !validDate(in.FundAsOf) || in.FundAsOf < "1900-01-01" || in.FundAsOf > a.businessDate() || !validPropertyFunds(in.Funds) {
+			writeErr(w, 400, "invalid_request", "请检查公积金账户及余额日期")
+			return
+		}
+		if in.Revision != item.Revision {
+			writePropertySaveError(w, errPropertyConflict)
+			return
+		}
+		item.FundAsOf, item.Funds = in.FundAsOf, in.Funds
+		if err := a.saveProperty(r, p, &item, "update_property_funds"); err != nil {
+			writePropertySaveError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item)})
+		return
+	}
+
+	var in struct {
+		propertyPrepayment
+		Loan     int   `json:"loan"`
+		Revision int64 `json:"revision"`
+		Commit   bool  `json:"commit"`
+	}
+	if decode(r, &in) != nil || in.Loan < 0 || in.Loan >= len(item.Loans) || !validDate(in.On) || in.Amount <= 0 ||
+		in.On < "1900-01-01" || (in.Commit && in.On > a.businessDate()) ||
+		(in.Strategy != "reduce_term" && in.Strategy != "reduce_payment") {
+		writeErr(w, 400, "invalid_request", "请检查贷款、日期、金额和重算方式；实际还款不能晚于今天")
+		return
+	}
+	if in.Revision != item.Revision {
+		writeErr(w, 409, "conflict", "房产计划已更新，请刷新后重试")
+		return
+	}
+	loan := &item.Loans[in.Loan]
+	if n := len(loan.Prepayments); n > 0 && in.On <= loan.Prepayments[n-1].On {
+		writeErr(w, 400, "invalid_request", "提前还款日期须晚于该贷款上一次已记录的提前还款")
+		return
+	}
+	_, before, _ := propertyLoanPlan(*loan, in.Loan)
+	loan.Prepayments = append(loan.Prepayments, in.propertyPrepayment)
+	_, after, ok := propertyLoanPlan(*loan, in.Loan)
+	if !ok {
+		writeErr(w, 400, "invalid_request", "提前还款金额超过剩余本金或日期晚于结清")
+		return
+	}
+	if in.Commit {
+		if err := a.saveProperty(r, p, &item, "record_property_prepayment"); err != nil {
+			writePropertySaveError(w, err)
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]any{"property": item, "plan": propertyPlan(item), "interest_saved_minor": before - after})
+}

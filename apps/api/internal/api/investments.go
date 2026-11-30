@@ -111,7 +111,14 @@ type investmentTopHoldingDTO struct {
 	DividendYieldBP  int64  `json:"dividend_yield_bp"`
 }
 
+type investmentPageItem struct {
+	AccountID string               `json:"account_id"`
+	Holding   investmentHoldingDTO `json:"holding"`
+}
+
 type investmentOverviewDTO struct {
+	PageItems               *[]investmentPageItem     `json:"page_items,omitempty"`
+	Page                    int                       `json:"page,omitempty"`
 	TotalCostMinor          int64                     `json:"total_cost_minor"`
 	TotalHoldingsValueMinor int64                     `json:"total_holdings_value_minor"`
 	TotalCashMinor          int64                     `json:"total_cash_minor"`
@@ -153,7 +160,9 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	rows, err := a.DB.QueryContext(ctx, `
 		SELECT ia.id, ia.kind, ia.name, COALESCE(ia.institution,''),
 		       COALESCE(ia.owner_member_id,''), COALESCE(hm.name,''),
-		       ia.cash_minor, ia.dividends_minor
+		       ia.cash_minor, ia.dividends_minor,
+		       COALESCE((SELECT SUM(h.dividends_minor) FROM investment_holdings h
+		         WHERE h.household_id=ia.household_id AND h.account_id=ia.id),0)
 		FROM investment_accounts ia
 		LEFT JOIN household_members hm ON hm.id=ia.owner_member_id
 		WHERE ia.household_id=? AND ia.status<>'deleted'
@@ -164,11 +173,13 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	}
 	for rows.Next() {
 		var v investmentAccountDTO
+		var holdingDividends int64
 		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Institution, &v.OwnerMemberID, &v.OwnerName,
-			&v.CashMinor, &v.DividendsMinor); err != nil {
+			&v.CashMinor, &v.DividendsMinor, &holdingDividends); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
+		v.DividendsMinor = max(v.DividendsMinor, holdingDividends)
 		v.Holdings = []investmentHoldingDTO{}
 		accountIndex[v.ID] = len(accounts)
 		accounts = append(accounts, v)
@@ -399,4 +410,34 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	}
 
 	return overview, nil
+}
+
+const investmentPageSize = 5
+
+func (o *investmentOverviewDTO) paginate(page int, ascending bool) {
+	items := make([]investmentPageItem, 0, o.HoldingCount)
+	for i := range o.Accounts {
+		account := &o.Accounts[i]
+		for _, holding := range account.Holdings {
+			items = append(items, investmentPageItem{account.ID, holding})
+		}
+		account.Holdings = []investmentHoldingDTO{}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i].Holding, items[j].Holding
+		if a.TotalReturnBP != b.TotalReturnBP {
+			if ascending {
+				return a.TotalReturnBP < b.TotalReturnBP
+			}
+			return a.TotalReturnBP > b.TotalReturnBP
+		}
+		if a.TotalReturnMinor != b.TotalReturnMinor {
+			return a.TotalReturnMinor > b.TotalReturnMinor
+		}
+		return a.ID < b.ID
+	})
+	page = min(page, max(1, (len(items)+investmentPageSize-1)/investmentPageSize))
+	start := (page - 1) * investmentPageSize
+	items = items[start:min(start+investmentPageSize, len(items))]
+	o.PageItems, o.Page = &items, page
 }

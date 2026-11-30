@@ -377,7 +377,24 @@ export type InvestmentTopHolding = {
   total_return_bp: number
   dividend_yield_bp: number
 }
+export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
+export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' }
+export type PropertyLoan = {
+  name: string; principal_minor: number; rate_bp: number; months: number; first_due: string
+  method: 'equal_payment' | 'equal_principal'; prepayments?: PropertyPrepayment[] | null
+}
+export type PropertyInput = { name: string; fund_as_of: string; funds: PropertyFund[]; loans: PropertyLoan[] }
+export type PropertyRecord = PropertyInput & { id: string; revision: number }
+export type PropertyInstallment = {
+  on: string; loan: number; principal_minor: number; interest_minor: number
+  remaining_minor: number; fund_minor: number; cash_minor: number
+  fund_opening_minor: number; fund_deposits_minor: number; fund_closing_minor: number
+}
+export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number }
+
 export type InvestmentOverview = {
+  page?: number
+  page_items?: { account_id: string; holding: InvestmentHolding }[]
   total_cost_minor: number
   total_holdings_value_minor: number
   total_cash_minor: number
@@ -521,8 +538,16 @@ export const api = {
   deleteCategory: (id: string) => del(`/categories/${encodeURIComponent(id)}`),
 
   accounts: () => get<{ items: Account[] }>('/accounts'),
+  properties: () => get<{ items: PropertyRecord[]; today: string }>('/properties'),
+  property: (id: string) => get<PropertyPlan>('/properties/' + encodeURIComponent(id)),
+  createProperty: (body: PropertyInput) => post<PropertyRecord>('/properties', body),
+  updatePropertyFunds: (id: string, body: Pick<PropertyRecord, 'revision' | 'fund_as_of' | 'funds'>) =>
+    patch<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/funds', body),
+  propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean }) =>
+    post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
-  accountsOverview: () => get<AccountsOverview>('/accounts?include=credit_debt,investments'),
+  accountsOverview: (page?: number, order: 'asc' | 'desc' = 'desc') => get<AccountsOverview>(
+    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '')),
   cardStatements: () => get<{ items: CardStatement[] }>('/credit-statements'),
   createStatementPlaceholder: (accountId: string, statementId: string) =>
     post<StatementPlaceholder>(`/accounts/${encodeURIComponent(accountId)}/credit-statement-placeholder`, { statement_id: statementId }),

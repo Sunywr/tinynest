@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -84,6 +85,15 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			internalErr(w, err)
 			return
+		}
+		if raw := r.URL.Query().Get("investment_page"); raw != "" {
+			page, err := strconv.Atoi(raw)
+			order := r.URL.Query().Get("investment_order")
+			if err != nil || page < 1 || (order != "" && order != "asc" && order != "desc") {
+				writeErr(w, 400, "invalid_request", "投资分页或排序参数无效")
+				return
+			}
+			overview.paginate(page, order == "asc")
 		}
 		body["investments"] = overview
 	}

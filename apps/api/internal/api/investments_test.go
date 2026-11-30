@@ -186,3 +186,56 @@ func TestInvestmentOverviewTotalsAndIsolation(t *testing.T) {
 		t.Fatalf("unknown include => %d %v, want 400", code, out)
 	}
 }
+
+func TestInvestmentOverviewUsesHoldingDividendsForMissingAccountTotal(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	ctx := context.Background()
+	if _, err := database.ExecContext(ctx, `INSERT INTO investment_accounts(id,household_id,kind,name)
+		SELECT 'div-account',id,'security','证券' FROM households`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO investment_holdings
+		(id,household_id,account_id,symbol,name,asset_class,dividends_minor)
+		SELECT 'div-holding',household_id,id,'600900','长江电力','stock',12345 FROM investment_accounts`); err != nil {
+		t.Fatal(err)
+	}
+	body := c.mustOK("GET", "/api/v1/accounts?include=investments", nil)
+	inv := body["investments"].(map[string]any)
+	if got := number(inv["total_dividends_minor"]); got != 12345 {
+		t.Fatalf("total_dividends_minor = %d, want 12345", got)
+	}
+}
+
+func TestInvestmentOverviewPaginate(t *testing.T) {
+	for _, ascending := range []bool{false, true} {
+		for page := 1; page <= 2; page++ {
+			overview := investmentOverviewDTO{HoldingCount: 7, TotalDividendsMinor: 123}
+			account := investmentAccountDTO{ID: "account"}
+			for rate := int64(-3); rate <= 3; rate++ {
+				account.Holdings = append(account.Holdings, investmentHoldingDTO{TotalReturnBP: rate})
+			}
+			overview.Accounts = []investmentAccountDTO{account}
+			overview.paginate(page, ascending)
+			items := *overview.PageItems
+			wantCount := 5
+			if page == 2 {
+				wantCount = 2
+			}
+			if len(items) != wantCount || overview.Page != page || len(overview.Accounts[0].Holdings) != 0 ||
+				overview.HoldingCount != 7 || overview.TotalDividendsMinor != 123 {
+				t.Fatalf("unexpected page, count or totals: %+v", overview)
+			}
+			for index, item := range items {
+				want := int64(3 - (page-1)*5 - index)
+				if ascending {
+					want = -want
+				}
+				if item.Holding.TotalReturnBP != want || item.AccountID != "account" {
+					t.Fatalf("page %d ascending %t item %d = %+v, want rate %d", page, ascending, index, item, want)
+				}
+			}
+		}
+	}
+}

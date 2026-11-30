@@ -11,9 +11,10 @@ import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
+import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
-import { api, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview, type InvestmentHolding } from '../services/api'
+import { api, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
 import { formatBasisPoints, formatMinor, dateLabel } from '../services/format'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
@@ -39,6 +40,9 @@ const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
 const investmentTab = ref<'overview' | 'stocks'>('overview')
 const investmentOpen = ref(false)
+const investmentDetails = ref<InvestmentOverview | null>(null)
+const investmentPage = ref(1)
+const investmentOrder = ref<'asc' | 'desc'>('desc')
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
@@ -58,11 +62,11 @@ const assetsTotal = computed(() => cashTotal.value + investmentTotal.value)
 const liabilitiesTotal = computed(() => creditAccounts.value.reduce((sum, a) => sum + Math.max(-a.balance_minor, 0), 0))
 const netWorth = computed(() => assetsTotal.value - liabilitiesTotal.value)
 const investmentAccounts = computed(() => investments.value?.accounts ?? [])
-const byReturn = (a: InvestmentHolding, b: InvestmentHolding) =>
-  b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor
-const investmentHoldings = computed(() => investmentAccounts.value.flatMap(account =>
-  account.holdings.map(holding => ({ key: `${account.id}:${holding.id}`, holding, account, wealth: account.kind === 'wealth' })),
-).sort((a, b) => byReturn(a.holding, b.holding)))
+const investmentPages = computed(() => Math.max(1, Math.ceil((investments.value?.holding_count ?? 0) / 5)))
+const investmentHoldings = computed(() => (investments.value?.page_items ?? []).flatMap(({ account_id, holding }) => {
+  const account = investmentAccounts.value.find(item => item.id === account_id)
+  return account ? [{ key: holding.id, holding, account, wealth: account.kind === 'wealth' }] : []
+}))
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
   (a.next_due_on ?? '9999-12-31').localeCompare(b.next_due_on ?? '9999-12-31')))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
@@ -88,14 +92,17 @@ async function loadStatements(hasCards: boolean) {
   }
 }
 
-async function load() {
+async function load(page = investmentPage.value, order = investmentOrder.value) {
   loading.value = true
   error.value = ''
   try {
-    const body = await api.accountsOverview()
+    const body = await api.accountsOverview(page, order)
     accounts.value = body.items
     plan.value = body.credit_debt
     investments.value = body.investments
+    investmentPage.value = body.investments.page ?? 1
+    investmentOrder.value = order
+    if (investmentOpen.value) await loadInvestmentDetails()
     await loadStatements(body.credit_debt.cards.length > 0)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '账户加载失败'
@@ -109,10 +116,19 @@ function openCreate() {
   formOpen.value = true
 }
 
+async function loadInvestmentDetails() {
+  try {
+    investmentDetails.value = (await api.investments()).investments
+  } catch (e) {
+    toastError(e instanceof Error ? e.message : '投资详情加载失败')
+  }
+}
+
 function openInvestments() {
   investmentTab.value = investmentAccounts.value.length ? 'overview' : 'stocks'
   investmentDialog.value?.showModal()
   investmentOpen.value = true
+  void loadInvestmentDetails()
 }
 
 function openConfigure(accountId: string) {
@@ -260,6 +276,17 @@ onMounted(() => void load())
         </button>
         <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
+        <div v-if="investmentPages > 1 || investmentHoldings.length > 1" class="segmented">
+          <button type="button" class="btn-quiet" :disabled="loading"
+            @click="load(1, investmentOrder === 'desc' ? 'asc' : 'desc')">
+            {{ investmentOrder === 'desc' ? '收益率从高到低' : '收益率从低到高' }}
+          </button>
+          <button type="button" class="btn-quiet" :disabled="loading || investmentPage === 1"
+            @click="load(investmentPage - 1)">上一页</button>
+          <span aria-live="polite">{{ investmentPage }} / {{ investmentPages }}</span>
+          <button type="button" class="btn-quiet" :disabled="loading || investmentPage >= investmentPages"
+            @click="load(investmentPage + 1)">下一页</button>
+        </div>
         <div v-if="investmentHoldings.length" class="asset-detail-items">
           <div v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="asset-detail-item">
             <span><strong>{{ holding.name }}</strong><small>{{ holding.symbol }}</small></span>
@@ -287,11 +314,13 @@ onMounted(() => void load())
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
-        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investments" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
-        <StockMonitor v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investments" :scope="stockScope"
+        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
+        <StockMonitor v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
           :active="investmentOpen && investmentTab === 'stocks'" />
       </dialog>
     </template>
+
+    <PropertyPanel :can-write="canWrite" />
 
     <template v-if="plan && plan.cards.length && !error">
       <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
@@ -330,7 +359,7 @@ onMounted(() => void load())
 
     <p v-if="error" class="inline-error" role="alert">
       {{ error }}
-      <button type="button" class="error-retry" @click="load">重试</button>
+      <button type="button" class="error-retry" @click="load()">重试</button>
     </p>
     <AppSkeleton v-if="loading" variant="cards" :rows="3" />
 
