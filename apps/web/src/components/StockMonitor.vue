@@ -482,7 +482,7 @@ function exportPositions(csv = false) {
         <label>区间下限<input v-model.number="editor.manualLow" type="number" min="0" step="any"></label>
         <label>区间上限<input v-model.number="editor.manualHigh" type="number" min="0" step="any"></label>
       </div>
-      <p v-if="snapshotCodes.has(editingCode)" class="stock-note">pfm 份额与成本来自只读快照。分类及区间保存在本浏览器。</p>
+      <p v-if="snapshotCodes.has(editingCode)" class="stock-note">持仓份额与成本来自只读快照。分类及区间保存在本浏览器。</p>
       <div class="stock-actions">
         <button class="btn-quiet" v-if="positions.some(p => p.code === editingCode)" type="button" @click="removeEdit">删除本地记录</button>
         <button class="btn-primary" type="submit">保存</button>

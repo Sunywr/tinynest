@@ -74,7 +74,7 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
     const message = res.status === 504 && method === 'GET'
       ? '服务器响应超时，请重试'
       : `请求失败 (${res.status})`
-    throw new ApiError(data?.error?.code || 'http_error', data?.error?.message || message, res.status)
+    throw new ApiError(data?.error?.code || 'http_error', hideLegacyName(data?.error?.message || message), res.status)
   }
   return data as T
 }
@@ -505,6 +505,38 @@ function query(params: Record<string, string | number | undefined | null>): stri
 
 // ---------------------------------------------------------------- client
 
+function hideLegacyName(text: string): string {
+  return text.replace(/pfm\s*理财/gi, '投资理财').replace(/pfm\s*/gi, '').trim()
+}
+
+function normalizeInvestmentNames<T extends AccountsWithInvestments>(result: T): T {
+  const overview = result.investments
+  for (const account of overview?.accounts ?? []) {
+    account.name = hideLegacyName(account.name) || (account.kind === 'wealth' ? '理财账户' : '证券账户')
+    for (const holding of account.holdings ?? []) {
+      holding.name = hideLegacyName(holding.name) || holding.symbol
+    }
+  }
+  for (const item of overview?.page_items ?? []) {
+    item.holding.name = hideLegacyName(item.holding.name) || item.holding.symbol
+  }
+  for (const item of overview?.top_holdings ?? []) {
+    item.name = hideLegacyName(item.name) || item.symbol
+    item.account_name = hideLegacyName(item.account_name)
+  }
+  for (const item of overview?.stock_positions ?? []) {
+    item.name = hideLegacyName(item.name) || item.symbol
+  }
+  for (const item of overview?.dividend_reminders ?? []) {
+    item.name = hideLegacyName(item.name) || item.symbol
+  }
+  for (const item of overview?.history ?? []) {
+    item.account = hideLegacyName(item.account)
+    item.note = hideLegacyName(item.note)
+  }
+  return result
+}
+
 export const api = {
   // Authentication and identity (unchanged V0.1 behaviour).
   login: async (username: string, password: string, captcha: CaptchaProof) => {
@@ -569,7 +601,7 @@ export const api = {
     post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
   accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc') => get<AccountsOverview>(
-    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '')),
+    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '')).then(normalizeInvestmentNames),
   cardStatements: () => get<{ items: CardStatement[] }>('/credit-statements'),
   createStatementPlaceholder: (accountId: string, statementId: string) =>
     post<StatementPlaceholder>(`/accounts/${encodeURIComponent(accountId)}/credit-statement-placeholder`, { statement_id: statementId }),
@@ -578,7 +610,7 @@ export const api = {
   importStatementDetails: (accountId: string, body: StatementDetailInput) =>
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-import`, body),
   investments: (historyPage?: number) => get<AccountsWithInvestments>('/accounts?include=investments' +
-    (historyPage ? '&investment_history_page=' + historyPage : '')),
+    (historyPage ? '&investment_history_page=' + historyPage : '')).then(normalizeInvestmentNames),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {
     kind: 'cash' | 'credit'
@@ -607,7 +639,7 @@ export const api = {
 
   transactions: (params: TransactionQuery = {}) => get<TransactionList>(`/transactions${query(params)}`),
   transaction: (id: string) => get<Transaction>(`/transactions/${encodeURIComponent(id)}`),
-  choosePFMBill: (id: string, billId: string) =>
+  chooseSyncBill: (id: string, billId: string) =>
     patch<{ id: string; state: string }>(`/transactions/${encodeURIComponent(id)}`, { pfm_bill_id: billId }),
   createTransaction: (body: TransactionInput, key: string) => post<Transaction>('/transactions', body, { 'Idempotency-Key': key }),
   correctTransaction: (id: string, body: Partial<TransactionInput>, key: string) =>

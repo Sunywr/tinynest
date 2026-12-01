@@ -90,15 +90,16 @@ function tone(value: number): string {
           <div><dt>股息率</dt><dd>{{ formatBasisPoints(account.dividend_yield_bp) }}</dd></div>
         </dl>
 
-        <button v-if="canWrite" type="button" class="btn-quiet" @click="editor?.edit(account)">新建投资</button>
+        <button v-if="canWrite" type="button" class="btn-quiet investment-add" @click="editor?.edit(account)">新建投资</button>
         <details v-if="account.holdings.length" class="investment-holdings">
-          <summary>持仓 {{ account.holding_count }} 项 <span>展开明细</span></summary>
+          <summary>持仓 {{ account.holding_count }} 项 <span class="holdings-expand">展开明细</span><span class="holdings-collapse">收起明细</span></summary>
           <ul class="holding-list">
             <li v-for="holding in [...account.holdings].sort((a, b) => b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor)" :key="holding.id" class="holding-row">
               <div class="holding-main">
-                <button v-if="canWrite" type="button" class="btn-quiet holding-name" @click="editor?.edit(account, holding)">{{ holding.name }} · 修改</button>
-                <span v-else class="holding-name">{{ holding.name }}</span>
+                <strong class="holding-name">{{ holding.name }}</strong>
                 <span class="holding-symbol">{{ holding.symbol }} · {{ holding.asset_label }}</span>
+                <button v-if="canWrite" type="button" class="btn-quiet holding-edit"
+                  :aria-label="`修改 ${holding.name} ${holding.symbol}`" @click="editor?.edit(account, holding)">修改</button>
               </div>
               <div class="holding-value">
                 <strong>{{ formatMinor(holding.market_value_minor) }}</strong>
@@ -144,7 +145,7 @@ function tone(value: number): string {
 .positive { color: #a04e43; }
 .negative { color: #47705a; }
 .flat { color: var(--muted); }
-.investment-accounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.investment-accounts { display: grid; gap: 12px; }
 .investment-account { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); display: grid; gap: 9px; }
 .investment-account-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .investment-account-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
@@ -163,9 +164,13 @@ function tone(value: number): string {
 .investment-holdings { border-top: 1px solid var(--border); padding-top: 8px; }
 .investment-holdings summary { min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--primary-deep); font-size: 11px; font-weight: 700; cursor: pointer; }
 .investment-holdings summary span { color: var(--muted); font-weight: 500; }
-.holding-list { list-style: none; margin: 0; padding: 0; display: grid; }
-.holding-row { display: grid; gap: 4px; padding: 8px 0; border-top: 1px dashed var(--border); }
-.holding-main { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.investment-add { justify-self: start; }
+.holdings-collapse, .investment-holdings[open] .holdings-expand { display: none; }
+.investment-holdings[open] .holdings-collapse { display: inline; }
+.holding-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.holding-row { display: grid; min-width: 0; align-content: start; gap: 5px; padding: 10px 0; border-top: 1px solid var(--border); }
+.holding-main { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.holding-edit { margin-inline-start: auto; min-height: 44px; padding: 4px 10px; }
 .holding-name { font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .holding-symbol { color: var(--muted); font-size: 10px; white-space: nowrap; }
 .holding-value { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -176,6 +181,6 @@ function tone(value: number): string {
 .investment-footnote { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
 @media (max-width: 700px) {
   .investment-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .investment-accounts { grid-template-columns: minmax(0, 1fr); }
+  .holding-list { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

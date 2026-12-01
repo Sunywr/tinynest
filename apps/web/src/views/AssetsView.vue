@@ -367,7 +367,7 @@ onMounted(() => void load())
             <button type="button" class="btn-quiet" @click="loadInvestmentDetails()">重试</button>
           </p>
           <p v-else-if="investmentHistoryBusy" role="status">正在加载投资流水…</p>
-          <p v-else-if="!investmentDetails?.history?.length">暂无从 pfm 导入的投资流水。</p>
+          <p v-else-if="!investmentDetails?.history?.length">暂无投资流水。</p>
           <div v-for="item in investmentDetails?.history" :key="item.id" class="investment-history-row">
             <span><strong>{{ item.note || investmentHistoryLabel[item.kind] }}</strong>
               <small>{{ item.on }} · {{ item.account }} · {{ investmentHistoryLabel[item.kind] }}</small>

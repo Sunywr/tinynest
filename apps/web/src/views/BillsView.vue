@@ -64,11 +64,11 @@ const error = ref('')
 const deleteTarget = ref<Transaction | null>(null)
 const deleting = ref(false)
 const budgetEditor = ref(false)
-const pfmBillDialog = ref<HTMLDialogElement>()
-const pfmBillTarget = ref<Transaction>()
-const pfmBillID = ref('')
-const pfmBillBusy = ref(false)
-const pfmBillError = ref('')
+const syncBillDialog = ref<HTMLDialogElement>()
+const syncBillTarget = ref<Transaction>()
+const syncBillID = ref('')
+const syncBillBusy = ref(false)
+const syncBillError = ref('')
 
 let requestId = 0
 let searchTimer = 0
@@ -236,40 +236,40 @@ async function loadCategories() {
   }
 }
 
-async function openPFMBills(transaction: Transaction) {
-  if (!canWrite.value || pfmBillBusy.value) return
-  pfmBillBusy.value = true
-  pfmBillID.value = ''
-  pfmBillError.value = ''
+async function openSyncBills(transaction: Transaction) {
+  if (!canWrite.value || syncBillBusy.value) return
+  syncBillBusy.value = true
+  syncBillID.value = ''
+  syncBillError.value = ''
   try {
     const fresh = await api.transaction(transaction.id)
     if (fresh.pfm_sync?.state !== 'bill_required') {
       await load()
       return
     }
-    pfmBillTarget.value = fresh
-    pfmBillDialog.value?.showModal()
+    syncBillTarget.value = fresh
+    syncBillDialog.value?.showModal()
   } catch (error) {
-    toastError(error instanceof Error ? error.message : 'PFM 账单加载失败')
+    toastError(error instanceof Error ? error.message : '同步账单加载失败')
   } finally {
-    pfmBillBusy.value = false
+    syncBillBusy.value = false
   }
 }
 
-async function choosePFMBill() {
-  const transaction = pfmBillTarget.value
-  if (!transaction || !pfmBillID.value || pfmBillBusy.value) return
-  pfmBillBusy.value = true
-  pfmBillError.value = ''
+async function chooseSyncBill() {
+  const transaction = syncBillTarget.value
+  if (!transaction || !syncBillID.value || syncBillBusy.value) return
+  syncBillBusy.value = true
+  syncBillError.value = ''
   try {
-    await api.choosePFMBill(transaction.id, pfmBillID.value)
-    pfmBillDialog.value?.close()
+    await api.chooseSyncBill(transaction.id, syncBillID.value)
+    syncBillDialog.value?.close()
     toast('已选择账单，等待同步')
     await load()
   } catch (error) {
-    pfmBillError.value = error instanceof Error ? error.message : '选择失败，请刷新后重试'
+    syncBillError.value = error instanceof Error ? error.message : '选择失败，请刷新后重试'
   } finally {
-    pfmBillBusy.value = false
+    syncBillBusy.value = false
   }
 }
 
@@ -394,27 +394,27 @@ onBeforeUnmount(() => {
     <AppSkeleton v-if="loading && !items.length" :rows="4" />
 
     <DayGroupList v-if="items.length" :items="items" :can-write="canWrite"
-      @edit="openEdit" @copy="openCopy" @remove="requestDelete" @choose-bill="openPFMBills" />
+      @edit="openEdit" @copy="openCopy" @remove="requestDelete" @choose-bill="openSyncBills" />
 
     <Teleport to="body">
-      <dialog ref="pfmBillDialog" class="pfm-bill-dialog card" aria-labelledby="pfm-bill-title"
-        @cancel="pfmBillBusy && $event.preventDefault()">
-        <h2 id="pfm-bill-title">选择 PFM 账单</h2>
-        <p v-if="pfmBillTarget">还款 {{ formatMinor(pfmBillTarget.amount_minor) }}</p>
-        <label v-if="pfmBillTarget?.pfm_sync?.bill_candidates?.length">
+      <dialog ref="syncBillDialog" class="sync-bill-dialog card" aria-labelledby="sync-bill-title"
+        @cancel="syncBillBusy && $event.preventDefault()">
+        <h2 id="sync-bill-title">选择同步账单</h2>
+        <p v-if="syncBillTarget">还款 {{ formatMinor(syncBillTarget.amount_minor) }}</p>
+        <label v-if="syncBillTarget?.pfm_sync?.bill_candidates?.length">
           待还账单
-          <select v-model="pfmBillID" :disabled="pfmBillBusy">
+          <select v-model="syncBillID" :disabled="syncBillBusy">
             <option value="" disabled>请选择</option>
-            <option v-for="bill in pfmBillTarget.pfm_sync.bill_candidates" :key="bill.id" :value="bill.id">
+            <option v-for="bill in syncBillTarget.pfm_sync.bill_candidates" :key="bill.id" :value="bill.id">
               {{ bill.due_on || '到期日待补' }} · 待还 {{ formatMinor(bill.remaining_minor) }} · #{{ bill.id }}
             </option>
           </select>
         </label>
-        <p v-else>暂没有可承接该笔金额的 PFM 账单。</p>
-        <p v-if="pfmBillError" role="alert">{{ pfmBillError }}</p>
-        <div class="pfm-bill-actions">
-          <button type="button" class="btn-quiet" :disabled="pfmBillBusy" @click="pfmBillDialog?.close()">关闭</button>
-          <button type="button" class="btn-primary" :disabled="!pfmBillID || pfmBillBusy" @click="choosePFMBill">
+        <p v-else>暂没有可承接该笔金额的同步账单。</p>
+        <p v-if="syncBillError" role="alert">{{ syncBillError }}</p>
+        <div class="sync-bill-actions">
+          <button type="button" class="btn-quiet" :disabled="syncBillBusy" @click="syncBillDialog?.close()">关闭</button>
+          <button type="button" class="btn-primary" :disabled="!syncBillID || syncBillBusy" @click="chooseSyncBill">
             确认同步
           </button>
         </div>
@@ -443,10 +443,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .category-filter { min-height: var(--touch-min); max-width: 100%; padding: 0 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
-.pfm-bill-dialog { width: min(420px, calc(100% - 32px)); padding: 20px; }
-.pfm-bill-dialog::backdrop { background: rgb(44 35 35 / 45%); }
-.pfm-bill-dialog h2, .pfm-bill-dialog p { margin: 0 0 12px; }
-.pfm-bill-dialog label { display: grid; gap: 8px; }
-.pfm-bill-dialog select { min-height: 44px; width: 100%; }
-.pfm-bill-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.sync-bill-dialog { width: min(420px, calc(100% - 32px)); padding: 20px; }
+.sync-bill-dialog::backdrop { background: rgb(44 35 35 / 45%); }
+.sync-bill-dialog h2, .sync-bill-dialog p { margin: 0 0 12px; }
+.sync-bill-dialog label { display: grid; gap: 8px; }
+.sync-bill-dialog select { min-height: 44px; width: 100%; }
+.sync-bill-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
 </style>

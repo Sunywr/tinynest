@@ -38,9 +38,9 @@ function selectAction(action: 'copy' | 'remove') {
 }
 
 const syncLabels: Record<string, string> = {
-  pending: '待同步至 PFM', bill_required: '等待选择 PFM 账单', unmapped: '等待账户或分类映射',
-  conflict: 'PFM 同步冲突', unsupported: '待核对 PFM 流水',
-  retry: 'PFM 同步待重试',
+  pending: '待同步', bill_required: '等待选择同步账单', unmapped: '等待账户或分类映射',
+  conflict: '账单同步冲突', unsupported: '待核对同步流水',
+  retry: '账单同步待重试',
 }
 
 type Group = {

@@ -26,7 +26,7 @@ WHERE (SELECT COUNT(*) FROM pfm.account_stockaccount s WHERE s.owner_id=p.owner_
 
 INSERT INTO pfm_snapshot_accounts
 SELECT CONCAT('pfm-wealth-',m.owner_id),m.household_id,m.member_id,m.owner_id,
-       'wealth','pfm 理财',NULL,0
+       'wealth','投资理财',NULL,0
 FROM pfm_members m
 WHERE EXISTS (SELECT 1 FROM pfm.account_invest i WHERE i.owner_id_id=m.owner_id
               AND i.status=0 AND i.invest_type_id<>1 AND i.share>0);

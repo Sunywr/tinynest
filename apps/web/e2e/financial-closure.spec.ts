@@ -834,7 +834,7 @@ test.describe('E 资产', () => {
     await expect(trend.getByRole('combobox')).toHaveValue('')
   })
 
-  test('待同步还款在选定 PFM 账单前无法提交', async ({ page }) => {
+  test('待同步还款在选定同步账单前无法提交', async ({ page }) => {
     const csrf = await signIn(page)
     const cash = await ensureAccount(page.request, csrf, 'cash')
     const card = await ensureAccount(page.request, csrf, 'credit')
@@ -866,7 +866,7 @@ test.describe('E 资产', () => {
     })
     await page.goto('/bills')
     await page.getByRole('button', { name: '选账单' }).click()
-    const dialog = page.getByRole('dialog', { name: '选择 PFM 账单' })
+    const dialog = page.getByRole('dialog', { name: '选择同步账单' })
     await expect(dialog.getByRole('button', { name: '确认同步' })).toBeDisabled()
     await dialog.getByRole('combobox').selectOption('32')
     const refresh = page.waitForResponse(response => response.url().includes('/api/v1/transactions?'))
@@ -1044,6 +1044,11 @@ test.describe('E 资产', () => {
   })
 
   test('E08 投资资产卡片展示归属、市值和持仓明细', async ({ page }) => {
+    const overview = sampleInvestmentOverview()
+    overview.accounts.push({
+      ...overview.accounts[0], id: 'inv_2', kind: 'wealth', name: 'pfm 理财',
+      holdings: [], holding_count: 0,
+    })
     await signIn(page)
     await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, async route => {
       await route.fulfill({
@@ -1057,7 +1062,7 @@ test.describe('E 资产', () => {
             cash_needed_minor: null, cash_gap_minor: null, total_debt_minor: 0,
             overdue_minor: 0, unbilled_minor: 0, cards: [],
           },
-          investments: sampleInvestmentOverview(),
+          investments: overview,
         }),
       })
     })
@@ -1096,7 +1101,16 @@ test.describe('E 资产', () => {
     await expect(panel).toContainText('证券账户 · 测试证券')
     await expect(panel).toContainText('爸爸')
     await expect(page.getByTestId('net-worth')).toHaveText('¥700.00')
+    await expect(panel).toContainText('投资理财')
+    await expect(panel).not.toContainText(/pfm/i)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    const sibling = panel.locator('.investment-account').nth(1)
+    const before = await sibling.boundingBox()
     await panel.getByText('持仓 1 项').click()
+    await expect(panel.getByText('收起明细')).toBeVisible()
+    const after = await sibling.boundingBox()
+    expect(after?.height).toBeCloseTo(before!.height)
+    await page.setViewportSize({ width: 390, height: 844 })
     await expect(panel).toContainText('长江电力')
     await expect(panel).toContainText('上次交易快照 2026-11-01')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
