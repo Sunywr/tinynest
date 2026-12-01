@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
-import { isStockCode, marketDate, type Position, type Preferences } from '../services/stockMarket'
+import { isStockCode, marketDate, type Position, type Preferences, type ResearchRow } from '../services/stockMarket'
 import { positionCategories, positionFrom, useStockMonitor } from '../composables/useStockMonitor'
 import type { InvestmentOverview } from '../services/api'
 
@@ -123,13 +123,41 @@ const summary = computed(() => {
 })
 
 const allResearch = computed(() => [...study.value.stocks, ...(study.value.etf?.results ?? [])])
-const research = computed(() => allResearch.value.filter(row => researchKind.value === 'all' || researchKind.value === row.type)
-  .sort((a, b) => Number(b.eligible) - Number(a.eligible)))
-const shownResearch = computed(() => expandedResearch.value ? research.value : research.value.slice(0, 12))
+const held = computed(() => new Set(allPositions.value.filter(position => position.qty > 0).map(position => position.code)))
 const tracked = computed(() => new Set(allPositions.value.map(row => row.code)))
+
+function researchState(row: ResearchRow): { label: string; rank: number; risk?: boolean } {
+  if (row.gate === 'REJECTED') return { label: held.value.has(row.code) ? '持仓风险拦截' : '风险拦截', rank: 0, risk: true }
+  if (row.gate === 'WARNING') return { label: held.value.has(row.code) ? '持仓基本面复核' : '风险待复核', rank: 1, risk: true }
+  if (!row.gate || !isCurrent(row.type) || scanBusy.value)
+    return { label: '待复核', rank: 7 }
+  if (!row.eligible) return row.checked
+    ? { label: '不符合策略', rank: 8 }
+    : { label: '资料待核验', rank: 7 }
+  if (row.type !== 'stocks') return { label: 'ETF 观察', rank: 6 }
+  const current = quoteMap.value[row.code] ?? row.q
+  if (!current || rules.value.quoteUsable(current, 15 * 60000) || !row.range)
+    return { label: '区间待复核', rank: 7 }
+  if (current.price < row.range.low) return { label: '跌破区间 · 复核风险', rank: 3 }
+  if (current.price <= row.range.high) {
+    if (row.timingReasons?.length) return { label: '进入区间 · 时机待复核', rank: 4 }
+    return { label: held.value.has(row.code) ? '增持观察' : '建仓观察', rank: 2 }
+  }
+  return current.price <= row.range.high * 1.05
+    ? { label: '接近区间', rank: 5 }
+    : { label: '等待进入区间', rank: 6 }
+}
+
+const research = computed(() => {
+  void signalClock.value
+  return allResearch.value.filter(row => researchKind.value === 'all' || researchKind.value === row.type)
+    .map(row => ({ ...row, state: researchState(row) }))
+    .sort((a, b) => a.state.rank - b.state.rank || (b.referenceYield ?? 0) - (a.referenceYield ?? 0))
+})
+const shownResearch = computed(() => expandedResearch.value ? research.value : research.value.slice(0, 12))
 const available = computed(() => research.value.filter(row => !tracked.value.has(row.code)
-  && (row.eligible || !row.checked || !isCurrent(row.type))))
-const qualified = computed(() => available.value.filter(row => row.eligible && isCurrent(row.type)))
+  && !row.state.risk && (row.eligible || !row.checked || !isCurrent(row.type))))
+const qualified = computed(() => available.value.filter(row => row.gate === 'PASS' && row.eligible && isCurrent(row.type)))
 const unread = computed(() => Object.values(study.value.changes).filter(change => change.unread).length)
 
 function isCurrent(type: string) {
@@ -338,15 +366,20 @@ function exportPositions(csv = false) {
       <p v-if="study.etf" class="stock-note">ETF 固定候选池 16 只 · {{ marketTime(study.etf.fetchedAt) }}</p>
       <p v-if="!shownResearch.length && !scanBusy" class="stock-note">暂无可显示的扫描结果。</p>
       <details v-for="row in shownResearch" :key="row.type + row.code" class="stock-opportunity">
-        <summary><span>{{ row.name }} <small>{{ row.code }}</small></span><small>{{ isCurrent(row.type) && !scanBusy ? (row.eligible ? '筛选通过' : row.checked ? '筛选未通过' : '待复核') : '待复核' }}</small></summary>
-        <p v-if="row.valuation" class="stock-note"><a :href="row.valuation.url" target="_blank" rel="noopener noreferrer">滚动 PE 分位 {{ percent(row.valuation.percentile) }}</a> · {{ row.valuation.samples }} 日样本</p>
+        <summary><span>{{ row.name }} <small>{{ row.code }}</small></span><strong v-if="row.state.risk" class="stock-risk">{{ row.state.label }}</strong><small v-else>{{ row.state.label }}</small></summary>
+        <p v-if="row.q" class="stock-note">扫描行情 {{ marketTime(row.q.ts) }} · {{ row.q.source }}</p>
+        <p v-if="row.dividendBasis" class="stock-note">常态股息率 {{ percent(row.referenceYield ?? null) }} · TTM 实际股息率 {{ percent(row.ttmYield ?? null) }} · {{ row.dividendBasis }}</p>
+        <p v-if="row.reportPeriod" class="stock-note">财报期 {{ row.reportPeriod }} · 近 3 年加权 ROE 中位数 {{ percent(row.medianRoe ?? null) }}</p>
+        <p v-if="row.range" class="stock-note">参考区间 ¥{{ price(row.range.low, row.code) }}–{{ price(row.range.high, row.code) }} · {{ row.range.label }}</p>
+        <p v-if="row.timingReasons?.length" class="stock-note">时机复核 · {{ row.timingReasons.join('；') }}</p>
+        <p v-if="row.valuation" class="stock-note"><a :href="row.valuation.url" target="_blank" rel="noopener noreferrer">滚动 PE 分位 {{ percent(row.valuation.percentile) }}</a> · {{ row.valuation.samples }} 日样本 · 截至 {{ row.valuation.date }}</p>
         <ul v-if="row.reasons.length" class="stock-reasons"><li v-for="reason in row.reasons" :key="reason">{{ reason }}</li></ul>
         <ul v-if="row.evidence?.length" class="stock-reasons">
           <li v-for="item in row.evidence" :key="item.url">
             <a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title }}</a> · {{ item.date }} · {{ item.direction }} · {{ item.horizon }}
           </li>
         </ul>
-        <button v-if="row.eligible || !row.checked || !isCurrent(row.type)" type="button" class="btn-quiet" :disabled="scanBusy || tracked.has(row.code)" @click="addWatch([row])">{{ tracked.has(row.code) ? '已在盯盘' : '加入观察仓' }}</button>
+        <button v-if="!row.state.risk && (row.eligible || !row.checked || !isCurrent(row.type))" type="button" class="btn-quiet" :disabled="scanBusy || tracked.has(row.code)" @click="addWatch([row])">{{ tracked.has(row.code) ? '已在盯盘' : '加入观察仓' }}</button>
       </details>
       <button v-if="shownResearch.length < research.length" type="button" class="btn-quiet" @click="expandedResearch = true">展开其余 {{ research.length - shownResearch.length }} 项</button>
       <details v-if="study.etf?.sources.length" class="stock-opportunity">
@@ -397,6 +430,7 @@ function exportPositions(csv = false) {
 </template>
 
 <style scoped>
+.stock-risk { color: var(--danger, #a23432); font-size: .8rem; }
 .stocks { padding: clamp(12px, 2.5vw, 16px); display: grid; gap: 12px; min-width: 0; }
 .stock-head, .stock-actions, .stock-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .stock-head { justify-content: space-between; }

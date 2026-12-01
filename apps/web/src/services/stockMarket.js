@@ -750,11 +750,21 @@ async function detail(code, q) {
   } else out.errors.push('分红记录待核验')
   if (jobs[1].status === 'fulfilled') {
     const rows = jobs[1].value.data
-    const annual = rows.find(
-      (r) =>
-        String(r.REPORTDATE || r.REPORT_DATE || '').slice(5, 10) === '12-31' &&
-        String(r.REPORTDATE || r.REPORT_DATE).slice(0, 10) <= dateCN(),
-    )
+    const fiscalYears = new Map()
+    for (const row of rows) {
+      const period = reportPeriod(row)
+      if (dayValid(period) && period.endsWith('-12-31') && period <= dateCN() && !fiscalYears.has(period))
+        fiscalYears.set(period, row)
+    }
+    const latestYear = [...fiscalYears.keys()].sort().at(-1)
+    const annual = fiscalYears.get(latestYear)
+    if (latestYear) {
+      const year = Number(latestYear.slice(0, 4))
+      const recent = [year, year - 1, year - 2].map(y => fiscalYears.get(y + '-12-31'))
+      out.annualProfits = recent.map(row => n(row?.PARENT_NETPROFIT))
+      const roe = recent.map(row => n(row?.WEIGHTAVG_ROE))
+      out.medianRoe = roe.every(value => value != null) ? roe.sort((a, b) => a - b)[1] : null
+    }
     if (annual) {
       out.roe = n(annual.WEIGHTAVG_ROE)
       out.profit = n(annual.PARENT_NETPROFIT)
@@ -1252,6 +1262,20 @@ async function indexValuation(code) {
   valuations.set(code, { at: Date.now(), value: result })
   return result
 }
+const securityRisk = (q) => /^(?:\*?ST|S\*?ST)|退市|退$/.test((q.name || '').trim())
+
+function stockRisk(q, d) {
+  const losses = d.annualProfits?.slice(0, 2)
+  if (securityRisk(q)) return { gate: 'REJECTED', riskReasons: ['ST 或退市风险'] }
+  if (losses?.length === 2 && losses.every(value => value != null && value < 0))
+    return { gate: 'REJECTED', riskReasons: ['最近两个财年归母净利润连续为负'] }
+  const riskReasons = []
+  if (d.profitYoY < -20) riskReasons.push('近期净利润同比下降超过20%')
+  if (d.latestProfit < 0) riskReasons.push('最新报告期归母净利润为负')
+  riskReasons.push(...(d.dividendWarnings ?? []).filter(reason => /风险|下降超过/.test(reason)))
+  return { gate: riskReasons.length ? 'WARNING' : 'REVIEW_REQUIRED', riskReasons }
+}
+
 function assessETF(meta, q, d, v, news) {
   const [code, name, indexCode, type, theme, keywords] = meta
   let pattern = type === 'broad' ? macroWords : keywords
@@ -1302,6 +1326,7 @@ function assessETF(meta, q, d, v, news) {
     !news.sources.some((s) => s.scope === '全球' && s.count)
   )
     why.push('国内或全球新闻来源未覆盖')
+  if (risk) why.push('存在政策或新闻风险线索，需人工复核')
   let eligible = why.length === 0
   return {
     code,
@@ -1315,6 +1340,7 @@ function assessETF(meta, q, d, v, news) {
     evidence: chosen,
     positive,
     risk,
+    gate: risk ? 'WARNING' : eligible ? 'PASS' : 'REVIEW_REQUIRED',
     eligible,
     reasons: why,
     score: eligible
@@ -1498,7 +1524,7 @@ export function signalRules(prefs, getETFResult) {
       passed =
         payout != null &&
         payout <= 85 &&
-        !/ST|退市|退/.test(q.name || p.name || '') &&
+        !securityRisk({ name: q.name || p.name }) &&
         !['S', 'D'].includes(q.state)
     return {
       y,
@@ -1520,9 +1546,10 @@ export function signalRules(prefs, getETFResult) {
   }
   // Screening verifies sustainable value; a green alert additionally needs timing.
   // Every failed/unavailable gate remains visible, never silently upgraded.
-  function fundamentalReasons(p, q, d) {
+  function fundamentalReasons(p, q, d, research = false) {
     const v = quality(q, d, p),
       reasons = []
+    if (!research) reasons.push(...stockRisk(q, d).riskReasons)
     if (p.dps != null) reasons.push('手动DPS未经公告核验')
     if (
       d.version !== 4 ||
@@ -1535,7 +1562,7 @@ export function signalRules(prefs, getETFResult) {
       reasons.push('常态分红待核验')
     if (!(dpsOf(p, d) > 0)) reasons.push('无可验证常态现金分红')
     if (d.dividendWarnings?.length) reasons.push(...d.dividendWarnings)
-    if (!v.financial) reasons.push('年报盈利质量未达标')
+    if (!research && !v.financial) reasons.push('年报盈利质量未达标')
     if (
       !(d.latestProfit > 0) ||
       d.profitYoY == null ||
@@ -1547,9 +1574,9 @@ export function signalRules(prefs, getETFResult) {
     else if (d.profitYoY < -20) reasons.push('近期净利润同比下降超过20%')
     if (!d.reportDate || Date.now() - Date.parse(d.reportDate) > 550 * 86400000)
       reasons.push('年报信息过期')
-    if (!v.liquid) reasons.push('20日流动性待核验')
-    if (!v.cap) reasons.push('市值待核验或不足')
-    if (!v.passed) reasons.push('派息率或证券风险待复核')
+    if (!research && !v.liquid) reasons.push('20日流动性待核验')
+    if (!research && !v.cap) reasons.push('市值待核验或不足')
+    if (!research && !v.passed) reasons.push('派息率或证券风险待复核')
     if (!(q.pe > 0 && q.pb > 0)) reasons.push('PE/PB待核验')
     if (!d.fetchedAt || Date.now() - Date.parse(d.fetchedAt) > 6 * 3600000)
       reasons.push('财务数据缓存待核验')
@@ -1625,7 +1652,7 @@ export function signalRules(prefs, getETFResult) {
       reasons: ['技术参考；需复核趋势、折溢价或基本面'],
     }
   }
-  function autoRange(p, q, d) {
+  function autoRange(p, q, d, research = false) {
     if (etf(p.code)) {
       let r = techRange(d, p.code)
       if (r) {
@@ -1657,7 +1684,7 @@ export function signalRules(prefs, getETFResult) {
     high = Math.floor((high + 1e-9) * step) / step
     low = Math.ceil((low - 1e-9) * step) / step
     if (low > high) return null
-    let reasons = [...fundamentalReasons(p, q, d), ...trendReasons(q, d)]
+    let reasons = [...fundamentalReasons(p, q, d, research), ...trendReasons(q, d)]
     if (anchors.length !== 3) reasons.push('价值上限缺少必要约束')
     let confirmed = anchors.length === 3 && reasons.length === 0
     return {
@@ -1711,44 +1738,49 @@ export function signalRules(prefs, getETFResult) {
     let pval = gross - commission - other - p.cost * p.qty
     return { p: pval, r: (pval / (p.cost * p.qty)) * 100 }
   }
-  function scanQualified(q, d) {
-    let p = { code: q.code, name: q.name },
-      r = rangeOf(p, q, d),
-      y = yieldOf(p, q, d),
-      qv = quality(q, d, p),
-      reasons = []
-    if (y == null) reasons.push('分红待核验')
-    else if (y < prefs.yieldMin) reasons.push('股息率未达门槛')
-    if (d.roe == null) reasons.push('年报ROE缺失')
-    else if (d.roe < prefs.roeMin) reasons.push('ROE不足')
-    if (d.profit == null || d.profit <= 0) reasons.push('盈利需核验')
-    if (!(q.cap >= prefs.capMin * 1e8)) reasons.push('市值不足或缺失')
-    if (!qv.liquid)
-      reasons.push(
-        d.avgAmount == null
-          ? '20日成交额待核验'
-          : d.avgAmountUpper >= prefs.amountMin * 1e8
-            ? '成交额保守下限不足（待复核）'
-            : '20日流动性不足',
-      )
-    if (!qv.valued) reasons.push('估值不满足')
-    if (qv.payout == null || qv.payout > 85) reasons.push('派息率超限或缺失')
-    if (/ST|退市|退/.test(q.name) || ['S', 'D'].includes(q.state))
-      reasons.push('ST/退市/停牌')
-    let unusable = quoteUsable(q, 15 * 60 * 1000)
-    if (unusable) reasons.push(unusable)
-    reasons.push(
-      ...fundamentalReasons(p, q, d).filter((x) => !reasons.includes(x)),
-    )
+  function scanQualified(q, d, preliminary = false) {
+    const p = { code: q.code, name: q.name }
+    const { gate: riskGate, riskReasons } = stockRisk(q, d)
+    const qv = quality(q, d, p)
+    if (qv.payout > 100) riskReasons.push('估算派息率超过100%，需复核年报口径')
+    const missing = []
+    const criteria = []
+    const unusable = quoteUsable(q, 15 * 60000)
+    if (unusable) missing.push(unusable)
+    if (!(q.pe > 0 && q.pb > 0)) missing.push('正值 PE/PB 待核验')
+    else if (!qv.valued) criteria.push('PE 或 PB 超出策略上限')
+    if (!(q.cap > 0)) missing.push('市值待核验')
+    else if (!qv.cap) criteria.push('市值低于策略下限')
+    if (!preliminary) {
+      if (d.avgAmount == null) missing.push('20日均成交额待核验')
+      else if (!qv.liquid) criteria.push('20日均成交额低于策略下限')
+      if (d.medianRoe == null || d.annualProfits?.length !== 3 || d.annualProfits.some(value => value == null))
+        missing.push('连续3个完整财年的加权 ROE 或归母净利润待核验')
+      else {
+        if (d.medianRoe < prefs.roeMin) criteria.push('近3年加权 ROE 中位数低于策略下限')
+        if (!d.annualProfits.every(value => value > 0)) criteria.push('近3年归母净利润未连续为正')
+      }
+      if (qv.y != null && qv.y < prefs.yieldMin) criteria.push('常态股息率低于策略下限')
+      if (qv.payout > 85) criteria.push('估算派息率超过筛选上限')
+      missing.push(...fundamentalReasons(p, q, d, true))
+      if (d.errors?.length) missing.push(...d.errors.filter(reason => reason !== '20日技术区间待核验'))
+    }
+    const gate = riskGate === 'REJECTED' ? riskGate
+      : riskReasons.length ? 'WARNING'
+        : missing.length ? 'REVIEW_REQUIRED'
+          : 'PASS'
+    const eligible = !preliminary && gate === 'PASS' && criteria.length === 0
+    const range = eligible ? autoRange(p, q, d, true) : null
     return {
-      q,
-      d,
-      p,
-      y,
-      r,
-      eligible: reasons.length === 0 && qv.check,
-      reasons,
-      payout: qv.payout,
+      gate, eligible, checked: gate === 'REJECTED' || gate === 'PASS',
+      reasons: [...new Set([...riskReasons, ...criteria, ...missing])],
+      range,
+      timingReasons: range ? trendReasons(q, d) : [],
+      referenceYield: !unusable && d.referenceDps > 0 ? qv.y : null,
+      ttmYield: !unusable ? ttmYieldOf(q, d) : null,
+      dividendBasis: preliminary ? null : dividendBasisLabel(p, d),
+      reportPeriod: d.latestReportDate ?? null,
+      medianRoe: d.medianRoe ?? null,
     }
   }
 

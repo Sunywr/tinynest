@@ -1,0 +1,37 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { signalRules } from './stockMarket.js'
+
+const rules = signalRules({ yieldMin: 4, roeMin: 10, peMax: 15, pbMax: 2.5, capMin: 500, amountMin: 2, discount: 10 }, () => null)
+const quote = { code: '600000', name: '股票', price: 10, pe: 8, pb: 1, cap: 1e11 }
+
+for (const [name, detail, expected] of [
+  ['*ST股票', {}, 'REJECTED'],
+  ['股票', { annualProfits: [-2, -1, 3] }, 'REJECTED'],
+  ['股票', { annualProfits: [-2, null, -3] }, 'REVIEW_REQUIRED'],
+  ['股票', { profitYoY: -25 }, 'WARNING'],
+]) {
+  test(JSON.stringify([name, detail]), () => {
+    const result = rules.scanQualified({ ...quote, name }, detail)
+    assert.equal(result.gate, expected)
+    assert.equal(result.eligible, false)
+  })
+}
+
+test('eligible reference range applies the configured discount once', () => {
+  const now = new Date().toISOString()
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  const result = rules.scanQualified({ ...quote, ts: now, fetchedAt: now }, {
+    version: 4, fetchedAt: now, dividendAsOf: date, dpsBasis: 'fiscal-year',
+    dpsYear: '2025', referenceDps: 0.5, ttmDps: 0.6, dividendWarnings: [],
+    reportDate: date, latestReportDate: date, latestProfit: 100, profitYoY: 0,
+    medianRoe: 12, annualProfits: [100, 95, 90], avgAmount: 3e8,
+  })
+  assert.equal(result.gate, 'PASS')
+  assert.equal(result.eligible, true)
+  assert.equal(result.referenceYield, 5)
+  assert.equal(result.ttmYield, 6)
+  assert.equal(result.range.high, 12.5)
+  assert.equal(result.range.low, 11.25)
+  assert.ok(result.timingReasons.length > 0)
+})

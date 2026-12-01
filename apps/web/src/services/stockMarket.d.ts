@@ -30,7 +30,20 @@ export type Preferences = {
   amountMin: number; discount: number; fee: number; minFee: number; stamp: number;
   transfer: number; hideTop: boolean
 }
-export type ResearchRow = {
+export type ResearchAssessment = {
+  gate: 'PASS' | 'REVIEW_REQUIRED' | 'WARNING' | 'REJECTED'
+  eligible: boolean
+  checked: boolean
+  reasons: string[]
+  range: ReferenceRange | null
+  timingReasons: string[]
+  referenceYield: number | null
+  ttmYield: number | null
+  dividendBasis: string | null
+  reportPeriod: string | null
+  medianRoe: number | null
+}
+export type ResearchRow = Partial<ResearchAssessment> & {
   code: string
   name: string
   type: 'stocks' | 'broad' | 'sector'
@@ -67,6 +80,6 @@ export function signalRules(prefs: Preferences, etf: () => ETFResult | null): {
   annualDividend(p: Position, d: MarketDetail): number | null
   breakeven(p: Position): number | null
   pnl(p: Position, q: Partial<Quote>): { p: number | null; r: number | null }
-  scanQualified(q: Quote, d: MarketDetail): { eligible: boolean; reasons: string[] }
+  scanQualified(q: Quote, d: MarketDetail, preliminary?: boolean): ResearchAssessment
   quoteUsable(q: Partial<Quote>, maxAge?: number): string | null
 }

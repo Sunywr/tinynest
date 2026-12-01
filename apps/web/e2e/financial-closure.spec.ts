@@ -1105,7 +1105,7 @@ test.describe('E 资产', () => {
 
   const statementDueOn = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
-  test('手动扫描移除初筛失败的观察仓，保留持仓及缺行情的观察仓', async ({ page }) => {
+  test('手动扫描标出初筛失败并保留观察仓和持仓', async ({ page }) => {
     await signIn(page)
     await page.clock.setFixedTime(new Date('2026-11-30T09:00:00+08:00'))
     await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
@@ -1138,14 +1138,16 @@ test.describe('E 资产', () => {
     await page.getByRole('button', { name: '股票', exact: true }).click()
     await stocks.getByText('研究机会', { exact: true }).click()
     await stocks.getByRole('button', { name: '扫描机会' }).click()
-    await expect(stocks.getByText('已移出观察池 1 只', { exact: false })).toBeVisible()
-    await expect(stocks).not.toContainText('600036 · 观察')
+    await expect(stocks.getByRole('button', { name: '扫描机会' })).toBeEnabled()
+    await stocks.getByLabel('研究类别').selectOption('stocks')
+    await expect(stocks.getByText('不符合策略', { exact: true }).first()).toBeVisible()
+    await expect(stocks).toContainText('600036 · 观察')
     await expect(stocks).toContainText('缺行情观察仓')
     await expect(stocks).toContainText('600900 · 长线')
     await page.reload()
     await page.getByRole('button', { name: '查看投资详情' }).click()
     await page.getByRole('button', { name: '股票', exact: true }).click()
-    await expect(stocks).not.toContainText('600036 · 观察')
+    await expect(stocks).toContainText('600036 · 观察')
     await expect(stocks).toContainText('缺行情观察仓')
   })
 

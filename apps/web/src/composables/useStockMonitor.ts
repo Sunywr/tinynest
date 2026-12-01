@@ -138,6 +138,9 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
   function savePreferences(next: Preferences) {
     if (!persist(prefsKey, next)) return false
     prefs.value = next
+    study.value.stockAt = ''
+    study.value.lastSlot = ''
+    persist(studyKey, study.value)
     return true
   }
 
@@ -274,17 +277,14 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     if (!mounted) return
     study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 估值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行暂不可用' : ''}`
     const results: ResearchRow[] = raw.rejectedQuotes.map(q => ({
-      code: q.code, name: q.name, type: 'stocks', q, eligible: false, reasons: ['估值或市值初筛未通过'],
-      checked: !screen.quoteUsable(q) && Number(q.pe) > 0 && Number(q.pb) > 0 && Number(q.cap) > 0,
+      ...screen.scanQualified(q, {}, true), code: q.code, name: q.name, type: 'stocks', q,
     }))
     study.value.stocks = results
     for (let start = 0; start < raw.candidates.length && mounted; start += 6) {
       const batch = await Promise.all(raw.candidates.slice(start, start + 6).map(async q => {
         const data = await loadDetail(q.code, q).catch(() => ({} as MarketDetail))
         const result = screen.scanQualified(q, data)
-        return { ...result, code: q.code, name: q.name, type: 'stocks' as const, q,
-          checked: !screen.quoteUsable(q, 15 * 60000) && !!data.fetchedAt && !data.errors?.length &&
-            !result.reasons.some(reason => /待核验|缺失|过期/.test(reason)) }
+        return { ...result, code: q.code, name: q.name, type: 'stocks' as const, q }
       }))
       if (!mounted) return
       results.push(...batch)
@@ -292,8 +292,10 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
       scanProgress.value = `红利复核 ${Math.min(start + 6, raw.candidates.length)} / ${raw.candidates.length}`
     }
     if (mounted) {
-      study.value.stockAt = raw.fetchedAt
-      recordChanges('stocks', results)
+      if (settings === prefs.value) {
+        study.value.stockAt = raw.fetchedAt
+        recordChanges('stocks', results)
+      }
       return results
     }
   }
@@ -306,16 +308,15 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     scanBusy.value = true
     scanNotice.value = ''
     scanProgress.value = '正在核验红利股与 ETF…'
-    const watchedAtStart = new Set(positions.value.filter(row => !row.qty))
     const settings = prefs.value
     try {
       const outcomes = await Promise.allSettled([
-        scanStocks({ ...settings }),
+        scanStocks(settings),
         etfResearch(force).then(result => {
           if (!mounted) return
           const rows = result.results.map(row => ({
             ...row,
-            checked: !rules.value.quoteUsable(row.q ?? {}, 15 * 60000) &&
+            checked: row.gate !== 'WARNING' && !rules.value.quoteUsable(row.q ?? {}, 15 * 60000) &&
               row.reasons.some(reason => /低于|高于/.test(reason)),
           }))
           for (const type of ['broad', 'sector'] as const) {
@@ -329,27 +330,6 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
       const labels = ['红利股', 'ETF'].filter((_, index) => outcomes[index]?.status === 'rejected')
       persist(studyKey, study.value)
       const notices = labels.length ? [`${labels.join('、')}扫描暂不可用，保留上次有效结果。`] : []
-      if (force) {
-        const reviewed = new Map(outcomes.flatMap(outcome => outcome.status === 'fulfilled' ? outcome.value ?? [] : [])
-          .map(row => [row.code, row]))
-        const held = new Set(snapshot().map(row => row.code))
-        const watched = positions.value.filter(row => watchedAtStart.has(row) && !held.has(row.code))
-        const removed = watched.filter(row => {
-          const result = reviewed.get(row.code)
-          return result?.checked && !result.eligible && (result.type !== 'stocks' || settings === prefs.value)
-        })
-        const pending = watched.filter(row => {
-          const result = reviewed.get(row.code)
-          return !result || (result.type === 'stocks' && settings !== prefs.value) || (!result.eligible && !result.checked)
-        }).length
-        const removedCodes = new Set(removed.map(row => row.code))
-        if (removed.length && !savePositions(positions.value.filter(row => !removedCodes.has(row.code)))) {
-          notices.push('观察池移出未保存。')
-        } else {
-          notices.push(`已移出观察池 ${removed.length} 只${removed.length ? '（' + removed.map(row => row.code).join('、') + '）' : ''}。`)
-        }
-        if (pending) notices.push(`${pending} 只待核验，已保留。`)
-      }
       scanNotice.value = notices.join(' ')
     } finally {
       scanBusy.value = false
