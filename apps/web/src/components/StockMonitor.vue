@@ -63,6 +63,7 @@ const warning = ref('')
 const editor = ref<Position | null>(null)
 const editingCode = ref('')
 const confirmClear = ref(false)
+const positionsAfterClear = computed(() => positions.value.filter(p => p.qty > 0 || snapshotCodes.value.has(p.code)))
 const prefsDraft = ref({ ...prefs.value })
 const bulkDraft = ref('')
 const researchKind = ref('all')
@@ -317,8 +318,16 @@ function exportPositions(csv = false) {
         <option value="yield">股息率</option><option value="pnl">盈亏率</option><option value="dividend">年分红</option>
       </select>
       <label class="stock-toggle"><input v-model="alertsOnly" type="checkbox"> 只看提醒</label>
-      <button v-if="mode === 'watch'" class="btn-quiet" type="button" :disabled="!positions.some(p => p.qty === 0 && !snapshotCodes.has(p.code))" @click="confirmClear = true">清空观察池</button>
+      <button class="btn-quiet" type="button" :disabled="positionsAfterClear.length === positions.length" :aria-expanded="confirmClear" data-repeat-click @click="confirmClear = true">清空观察池</button>
       <button class="btn-primary" type="button" @click="startEdit()">添加</button>
+    </div>
+    <div v-if="confirmClear" class="stock-form" role="group" aria-label="确认清空观察池">
+      <p>清空全部 {{ positions.length - positionsAfterClear.length }} 条观察仓记录？实际持仓会保留。</p>
+      <div class="stock-actions">
+        <button type="button" class="btn-quiet" @click="confirmClear = false">取消清空</button>
+        <button type="button" class="btn-quiet" @click="confirmClear = !savePositions(positionsAfterClear)">确认清空</button>
+      </div>
+      <p v-if="storageNotice" class="stock-note" role="status">{{ storageNotice }}</p>
     </div>
     <p class="stock-note">显示 {{ filtered.length }} / {{ allPositions.length }} 项 · 估值与分红数据供研究核验</p>
     <p v-if="!filtered.length" class="stock-note">{{ alertsOnly ? '当前无有效提醒，可取消筛选查看全部。' : '暂无符合条件的标的。' }}</p>
@@ -437,14 +446,7 @@ function exportPositions(csv = false) {
         </form>
       </details>
     </details>
-    <p v-if="warning || storageNotice" class="stock-note" role="status">{{ storageNotice || warning }}</p>
-    <div v-if="confirmClear" class="stock-form">
-      <p>清空全部观察仓，包括当前筛选隐藏的记录？</p>
-      <div class="stock-actions">
-        <button type="button" class="btn-quiet" @click="confirmClear = false">取消</button>
-        <button type="button" class="btn-quiet" @click="confirmClear = !savePositions(positions.filter(p => p.qty > 0 || snapshotCodes.has(p.code)))">确认清空</button>
-      </div>
-    </div>
+    <p v-if="warning || (storageNotice && !confirmClear)" class="stock-note" role="status">{{ storageNotice || warning }}</p>
   </section>
 </template>
 
