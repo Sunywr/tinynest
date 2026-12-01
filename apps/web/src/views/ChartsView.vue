@@ -29,7 +29,7 @@ const rangeTo = ref(monthRange(month.value)[1])
 const validRange = computed(() => !!rangeFrom.value && !!rangeTo.value && rangeFrom.value <= rangeTo.value)
 let requested = { kind: kind.value, period: period.value, month: month.value, year: year.value, from: rangeFrom.value, to: rangeTo.value }
 
-const periodLabel = computed(() => (period.value === 'month' ? monthLabel(month.value) : period.value === 'year' ? `${year.value}年` : '所选期间'))
+const periodLabel = computed(() => (period.value === 'month' ? monthLabel(month.value) : period.value === 'year' ? `${year.value}年` : summary.value ? `${summary.value.from} 至 ${summary.value.to}` : '所选期间'))
 const total = computed(() => {
   if (summary.value) return kind.value === 'expense' ? summary.value.expense_minor : summary.value.income_minor
   return ranking.value.reduce((sum, item) => sum + item.amount_minor, 0)
@@ -191,16 +191,12 @@ onMounted(() => void load())
       <label>开始 <input v-model="rangeFrom" type="date" :max="rangeTo" required /></label>
       <label>结束 <input v-model="rangeTo" type="date" :min="rangeFrom" required /></label>
       <button type="submit" class="segmented-btn" :disabled="switching || !validRange">查询</button>
+      <span aria-live="polite">{{ periodLabel }}</span>
     </form>
 
-    <section v-if="!investmentView && summary?.passive_income" class="card chart-ranking" aria-label="被动收入">
-      <h2 class="section-title">{{ passiveLabel }}</h2>
-      <p v-if="period === 'range'">{{ summary.from }} 至 {{ summary.to }}</p>
-      <p>{{ summary.passive_income.covered ? signedMinor(summary.passive_income.profit_minor) : '暂无可核算收益' }}</p>
-      <p>{{ summary.passive_income.partial || summary.passive_income.covered < summary.passive_income.total ? '按已核算收益计算的支出覆盖率' : '支出覆盖率' }} <b>{{ passiveCoverage === null ? '—' : formatBasisPoints(passiveCoverage) }}</b></p>
-      <p v-if="summary.passive_income.covered < summary.passive_income.total">估值数据仅覆盖 {{ summary.passive_income.covered }} / {{ summary.passive_income.total }} 项投资数据</p>
-      <p v-if="summary.passive_income.estimated">{{ summary.passive_income.estimated }} 个证券账户含历史估算收益，后续按实际估值和出入金计算。</p>
-      <p v-if="summary.passive_income.partial">{{ summary.passive_income.partial }} 个证券账户从区间内首个可用估值日起计算，期间收益仍有缺口。</p>
+    <section v-if="!investmentView && summary?.passive_income" class="card passive-income-row" aria-label="被动收入">
+      <span>{{ passiveLabel }} <strong>{{ summary.passive_income.covered ? signedMinor(summary.passive_income.profit_minor) : '—' }}</strong></span>
+      <span>覆盖率 <strong>{{ passiveCoverage === null ? '—' : formatBasisPoints(passiveCoverage) }}</strong></span>
     </section>
 
     <p v-if="!investmentView && error" class="inline-error" role="alert">
@@ -330,6 +326,18 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
+.passive-income-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.passive-income-row > span { white-space: nowrap; }
+
 .inv-summary { padding: 16px; display: grid; gap: 12px; }
 .inv-summary-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .inv-summary-head .section-title { margin: 0; }
