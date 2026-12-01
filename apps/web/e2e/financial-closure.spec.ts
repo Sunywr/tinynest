@@ -747,6 +747,32 @@ test.describe('D 图表', () => {
     await expect(page.getByText('本月支出', { exact: true })).toBeVisible()
   })
 
+  test('被动收入随月、年和自定义范围重新计算支出覆盖率', async ({ page }) => {
+    await signIn(page)
+    await page.route('**/api/v1/stats/summary?*include=passive_income', async route => {
+      const { searchParams } = new URL(route.request().url())
+      const from = searchParams.get('from')
+      const to = searchParams.get('to')
+      const custom = from === '2026-06-04' && to === '2026-06-18'
+      await route.fulfill({ json: {
+        from, to, income_minor: 0, expense_minor: 20000, balance_minor: -20000,
+        passive_income: { profit_minor: custom ? 5000 : 2000, covered: 1, total: 1 },
+      } })
+    })
+    await page.goto('/charts')
+    const passive = page.getByRole('region', { name: '被动收入' })
+    await expect(passive).toContainText('本月被动收入')
+    await expect(passive).toContainText('10')
+    await page.getByRole('button', { name: '年', exact: true }).click()
+    await expect(passive).toContainText('本年被动收入')
+    await page.getByRole('button', { name: '自定义', exact: true }).click()
+    await page.getByLabel('开始', { exact: true }).fill('2026-06-04')
+    await page.getByLabel('结束', { exact: true }).fill('2026-06-18')
+    await page.getByRole('button', { name: '查询', exact: true }).click()
+    await expect(passive).toContainText('2026-06-04 至 2026-06-18')
+    await expect(passive).toContainText('25')
+  })
+
   test('D05 无数据月份显示空状态', async ({ page }) => {
     await signIn(page)
     await page.goto('/charts')

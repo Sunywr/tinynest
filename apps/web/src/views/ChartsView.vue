@@ -11,7 +11,7 @@ import { formatBasisPoints, formatMinor, monthKey, monthLabel, monthRange, shift
 
 const kind = ref<'expense' | 'income'>('expense')
 const investmentView = ref(false)
-const period = ref<'month' | 'year'>('month')
+const period = ref<'month' | 'year' | 'range'>('month')
 const month = ref(monthKey())
 const year = ref(Number(monthKey().slice(0, 4)))
 const summary = ref<Summary | null>(null)
@@ -24,15 +24,24 @@ const investmentError = ref('')
 const switching = computed(() => loading.value || investmentLoading.value)
 let requestId = 0
 let investmentRequestId = 0
-let requested = { kind: kind.value, period: period.value, month: month.value, year: year.value }
+const rangeFrom = ref(monthRange(month.value)[0])
+const rangeTo = ref(monthRange(month.value)[1])
+const validRange = computed(() => !!rangeFrom.value && !!rangeTo.value && rangeFrom.value <= rangeTo.value)
+let requested = { kind: kind.value, period: period.value, month: month.value, year: year.value, from: rangeFrom.value, to: rangeTo.value }
 
-const periodLabel = computed(() => (period.value === 'month' ? monthLabel(month.value) : `${year.value}年`))
+const periodLabel = computed(() => (period.value === 'month' ? monthLabel(month.value) : period.value === 'year' ? `${year.value}年` : '所选期间'))
 const total = computed(() => {
   if (summary.value) return kind.value === 'expense' ? summary.value.expense_minor : summary.value.income_minor
   return ranking.value.reduce((sum, item) => sum + item.amount_minor, 0)
 })
 const kindLabel = computed(() => (kind.value === 'expense' ? '支出' : '收入'))
-const centreLabel = computed(() => (period.value === 'month' ? `本月${kindLabel.value}` : `本年${kindLabel.value}`))
+const passiveLabel = computed(() => period.value === 'month' ? '本月被动收入' : period.value === 'year' ? '本年被动收入' : '期间被动收入')
+const passiveCoverage = computed(() => {
+  const data = summary.value
+  if (!data?.passive_income?.covered || data.expense_minor <= 0) return null
+  return Math.round(data.passive_income.profit_minor / data.expense_minor * 10000)
+})
+const centreLabel = computed(() => (period.value === 'month' ? `本月${kindLabel.value}` : period.value === 'year' ? `本年${kindLabel.value}` : `期间${kindLabel.value}`))
 const empty = computed(() => !!summary.value && ranking.value.length === 0)
 const pageSub = computed(() => investmentView.value ? '股票月度盈亏、持仓和股息' : '看清钱花在了哪里')
 const investmentEmpty = computed(() => !!investments.value && investments.value.account_count === 0)
@@ -87,9 +96,9 @@ async function load(target = requested) {
   loading.value = true
   error.value = ''
   try {
-    const [from, to] = target.period === 'month' ? monthRange(target.month) : yearRange(target.year)
+    const [from, to] = target.period === 'month' ? monthRange(target.month) : target.period === 'year' ? yearRange(target.year) : [target.from, target.to]
     const [summaryResult, rankingResult] = await Promise.all([
-      api.summary(from, to),
+      api.summary(from, to, "passive_income"),
       api.categoryStats(from, to, target.kind),
     ])
     if (token !== requestId) return
@@ -140,9 +149,10 @@ function shift(delta: number) {
     : { ...requested, year: requested.year + delta })
 }
 
-function setPeriod(next: 'month' | 'year') {
+function setPeriod(next: 'month' | 'year' | 'range') {
   if (switching.value) return
-  void load({ ...requested, period: next })
+  if (next === "range" && !validRange.value) return
+  void load({ ...requested, period: next, from: rangeFrom.value, to: rangeTo.value })
 }
 
 onMounted(() => void load())
@@ -159,6 +169,7 @@ onMounted(() => void load())
         <div class="segmented small" role="group" aria-label="统计周期">
           <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: period === 'month' }" :aria-pressed="period === 'month'" @click="setPeriod('month')">月</button>
           <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: period === 'year' }" :aria-pressed="period === 'year'" @click="setPeriod('year')">年</button>
+          <button type="button" class="segmented-btn" :disabled="switching || !validRange" :class="{ active: period === 'range' }" :aria-pressed="period === 'range'" @click="setPeriod('range')">自定义</button>
         </div>
       </div>
     </header>
@@ -169,12 +180,26 @@ onMounted(() => void load())
         <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: !investmentView && kind === 'income' }" :aria-pressed="!investmentView && kind === 'income'" @click="showKind('income')">收入</button>
         <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: investmentView }" :aria-pressed="investmentView" @click="showInvestment">投资</button>
       </div>
-      <div v-if="!investmentView" class="chart-nav" :aria-busy="loading">
+      <div v-if="!investmentView && period !== 'range'" class="chart-nav" :aria-busy="loading">
         <button type="button" class="icon-btn" data-repeat-click :disabled="switching" :aria-label="period === 'month' ? '上个月' : '上一年'" @click="shift(-1)"><ChevronLeft :size="18" /></button>
         <span class="chart-period-label period-value" aria-live="polite">{{ periodLabel }}<span v-if="loading" class="spinner dark period-spinner" aria-hidden="true" /></span>
         <button type="button" class="icon-btn" data-repeat-click :disabled="switching" :aria-label="period === 'month' ? '下个月' : '下一年'" @click="shift(1)"><ChevronRight :size="18" /></button>
       </div>
     </div>
+
+    <form v-if="!investmentView && period === 'range'" class="chart-controls" @submit.prevent="setPeriod('range')">
+      <label>开始 <input v-model="rangeFrom" type="date" :max="rangeTo" required /></label>
+      <label>结束 <input v-model="rangeTo" type="date" :min="rangeFrom" required /></label>
+      <button type="submit" class="segmented-btn" :disabled="switching || !validRange">查询</button>
+    </form>
+
+    <section v-if="!investmentView && summary?.passive_income" class="card chart-ranking" aria-label="被动收入">
+      <h2 class="section-title">{{ passiveLabel }}</h2>
+      <p v-if="period === 'range'">{{ summary.from }} 至 {{ summary.to }}</p>
+      <p>{{ summary.passive_income.covered ? signedMinor(summary.passive_income.profit_minor) : '暂无可核算收益' }}</p>
+      <p>支出覆盖率 <b>{{ passiveCoverage === null ? '—' : formatBasisPoints(passiveCoverage) }}</b></p>
+      <p v-if="summary.passive_income.covered < summary.passive_income.total">估值数据仅覆盖 {{ summary.passive_income.covered }} / {{ summary.passive_income.total }} 项投资数据</p>
+    </section>
 
     <p v-if="!investmentView && error" class="inline-error" role="alert">
       {{ error }}

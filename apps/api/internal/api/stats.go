@@ -81,11 +81,20 @@ func (a *API) handleStatsSummary(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	response := map[string]any{
 		"from": from, "to": to,
 		"income_minor": income, "expense_minor": expense, "balance_minor": balance,
 		"booked_expense_minor": bookedExpense, "statement_adjustment_minor": adjustment,
-	})
+	}
+	if r.URL.Query().Get("include") == "passive_income" {
+		value, err := a.passiveInvestment(r.Context(), p.HouseholdID, from, to, a.businessDate())
+		if err != nil {
+			internalErr(w, err)
+			return
+		}
+		response["passive_income"] = value
+	}
+	writeJSON(w, 200, response)
 }
 
 func (a *API) handleStatsCategories(w http.ResponseWriter, r *http.Request) {

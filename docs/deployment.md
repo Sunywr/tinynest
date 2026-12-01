@@ -65,6 +65,8 @@
 - 生产 Linux 二进制必须用 **LF** 的嵌入迁移文件构建。Windows CRLF 工作树直接 `go build` 会使 `schema_migrations` 的 checksum 不匹配并拒绝启动；用 `git archive` 取 LF 文件或归一化两套 `internal/db/**/*.sql` 后再交叉编译，不要修改生产账本或守卫。
 - 不支持 V1 旧库原地升级；旧库按 [新库切换手册](plans/v2-cutover-runbook.md) 新建库并导入 11 张身份表，旧库保留为回滚点 ≥30 天。
 
+迁移 023 增加理财每日收益估值。启用 PFM 投资同步的部署需要给现有同步账号授予 `pfm.account_dailynetvalue` 的 `code`、`date`、`nav` 三列 SELECT，并允许该账号在 `investment_wealth_values` 中插入和删除估值。发布后运行一次 `tinynest-pfm-investments.service` 回填数据。
+
 ## 5. MySQL 8
 
 本地开发默认 SQLite；生产通过 B 机本机 Unix socket 使用独立 MySQL 数据库与受限账号。

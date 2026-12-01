@@ -27,7 +27,12 @@ const prepayment = reactive({ loan: 0, on: '', amount_minor: 0, strategy: 'reduc
 const plan = computed(() => preview.value?.plan ?? selected.value?.plan ?? [])
 const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / 12)))
 const pageRows = computed(() => plan.value.slice((page.value - 1) * 12, page.value * 12))
-const firstCash = computed(() => plan.value.find(row => row.on >= today.value && row.cash_minor > 0))
+const firstCash = computed(() => {
+  const first = plan.value.find(row => row.on >= today.value && row.cash_minor > 0)
+  if (!first) return undefined
+  return { on: first.on, cash_minor: plan.value.filter(row => row.on === first.on)
+    .reduce((total, row) => total + row.cash_minor, 0) }
+})
 
 async function run(task: () => Promise<void>) {
   if (busy.value) return
@@ -188,6 +193,7 @@ function commit() {
       <strong>{{ item.name }}</strong>
       <span>预计剩余本金 <b>{{ formatMinor(item.principal_minor) }}</b></span>
       <span>公积金账面余额 <b>{{ formatMinor(item.fund_balance_minor) }}</b></span>
+      <span>最早需补现金 <b>{{ item.first_cash_due || '预计无需补款' }}</b><template v-if="item.first_cash_due"> · {{ formatMinor(item.first_cash_minor) }}</template></span>
       <span v-if="item.next_due">下次月供 · {{ item.next_due }} <b>{{ formatMinor(item.next_payment_minor) }}</b></span>
     </button>
   </section>

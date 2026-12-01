@@ -88,3 +88,18 @@ func TestPropertySummaryAndDetailDoNotRepeatImportedPlan(t *testing.T) {
 		t.Fatalf("plan duplicated or changed: %+v", view)
 	}
 }
+
+func TestPropertySummaryFirstCashShortfall(t *testing.T) {
+	record := propertyRecord{propertyInput: propertyInput{
+		FundAsOf: "2026-10-01",
+		Funds:    []propertyFund{{Balance: 4000, DepositDay: 1}},
+		Loans: []propertyLoan{
+			{Principal: 6000, Months: 3, FirstDue: "2026-10-20", Method: "equal_principal"},
+			{Principal: 3000, Months: 3, FirstDue: "2026-10-20", Method: "equal_principal"},
+		},
+	}}
+	got := summarizeProperty(record, "2026-10-21")
+	if got.FirstCashDue != "2026-11-20" || got.FirstCashAmount != 2000 {
+		t.Fatalf("unexpected summary: %+v", got)
+	}
+}

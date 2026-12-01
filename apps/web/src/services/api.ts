@@ -399,6 +399,7 @@ export type PropertyInstallment = {
 export type PropertySummary = {
   id: string; name: string; address?: string; loan_count: number; principal_minor: number
   fund_balance_minor: number; next_due?: string; next_payment_minor: number
+  first_cash_due?: string; first_cash_minor: number
 }
 export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number }
 
@@ -473,7 +474,7 @@ export type TransactionInput = {
   member_id?: string | null
   note?: string | null
 }
-export type Summary = { from: string; to: string; income_minor: number; expense_minor: number; balance_minor: number; booked_expense_minor?: number; statement_adjustment_minor?: number }
+export type Summary = { passive_income?: { profit_minor: number; covered: number; total: number }; from: string; to: string; income_minor: number; expense_minor: number; balance_minor: number; booked_expense_minor?: number; statement_adjustment_minor?: number }
 export type CategoryStat = { category_id: string; name: string; emoji: string; color?: string; amount_minor: number; share_bp: number }
 export type DailyStat = { day: string; expense_minor: number; income_minor: number }
 export type MonthlyStat = { month: string; income_minor: number; expense_minor: number }
@@ -646,7 +647,7 @@ export const api = {
     patch<Transaction>(`/transactions/${encodeURIComponent(id)}`, body, { 'Idempotency-Key': key }),
   deleteTransaction: (id: string) => del<{ id: string; status: string }>(`/transactions/${encodeURIComponent(id)}`),
 
-  summary: (from: string, to: string) => get<Summary>(`/stats/summary${query({ from, to })}`),
+  summary: (from: string, to: string, include?: "passive_income") => get<Summary>(`/stats/summary${query({ from, to, include })}`),
   categoryStats: (from: string, to: string, kind: 'expense' | 'income') =>
     get<{ items: CategoryStat[] }>(`/stats/categories${query({ from, to, kind })}`),
   dailyStats: (month: string) => get<{ days: DailyStat[] }>(`/stats/daily${query({ month })}`),
