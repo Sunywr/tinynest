@@ -474,7 +474,7 @@ export type TransactionInput = {
   member_id?: string | null
   note?: string | null
 }
-export type Summary = { passive_income?: { profit_minor: number; covered: number; total: number; partial?: number }; from: string; to: string; income_minor: number; expense_minor: number; balance_minor: number; booked_expense_minor?: number; statement_adjustment_minor?: number }
+export type Summary = { passive_income?: { profit_minor: number; covered: number; total: number; partial?: number; estimated?: number }; from: string; to: string; income_minor: number; expense_minor: number; balance_minor: number; booked_expense_minor?: number; statement_adjustment_minor?: number }
 export type CategoryStat = { category_id: string; name: string; emoji: string; color?: string; amount_minor: number; share_bp: number }
 export type DailyStat = { day: string; expense_minor: number; income_minor: number }
 export type MonthlyStat = { month: string; income_minor: number; expense_minor: number }

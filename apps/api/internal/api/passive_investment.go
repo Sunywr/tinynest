@@ -3,10 +3,11 @@ package api
 import "context"
 
 type passiveInvestment struct {
-	Profit  int64 `json:"profit_minor"`
-	Covered int   `json:"covered"`
-	Total   int   `json:"total"`
-	Partial int   `json:"partial"`
+	Profit    int64 `json:"profit_minor"`
+	Covered   int   `json:"covered"`
+	Total     int   `json:"total"`
+	Partial   int   `json:"partial"`
+	Estimated int   `json:"estimated"`
 }
 
 func (a *API) passiveInvestment(ctx context.Context, household, from, to, today string) (passiveInvestment, error) {
@@ -17,9 +18,14 @@ func (a *API) passiveInvestment(ctx context.Context, household, from, to, today 
 	}
 	err := a.DB.QueryRowContext(ctx, `
  SELECT COUNT(*),
- COUNT(CASE WHEN e.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
- COUNT(CASE WHEN b.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
- COALESCE(SUM(CASE WHEN e.observed_on>=? AND e.observed_on>b.observed_on THEN e.total_minor-b.total_minor+COALESCE((
+ COUNT(CASE WHEN q.through_on IS NOT NULL OR e.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
+ COUNT(CASE WHEN q.through_on IS NULL AND b.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
+ COUNT(q.through_on),
+ COALESCE(SUM(CASE WHEN q.through_on IS NOT NULL THEN q.profit_minor+e.total_minor-q.closing_minor+COALESCE((
+   SELECT SUM(h.amount_minor) FROM investment_history h
+   WHERE h.household_id=a.household_id AND h.account_id=a.id AND h.kind='transfer'
+     AND h.occurred_on>q.through_on AND h.occurred_on<=e.observed_on
+ ),0) WHEN e.observed_on>=? AND e.observed_on>b.observed_on THEN e.total_minor-b.total_minor+COALESCE((
    SELECT SUM(h.amount_minor) FROM investment_history h
    WHERE h.household_id=a.household_id AND h.account_id=a.id
      AND h.kind='transfer'
@@ -42,9 +48,11 @@ func (a *API) passiveInvestment(ctx context.Context, household, from, to, today 
      AND ((h.occurred_on>b.observed_on AND h.occurred_on<?)
        OR (h.occurred_on>e.observed_on AND h.occurred_on<=?))
  )
+ LEFT JOIN investment_return_estimates q ON q.household_id=a.household_id AND q.account_id=a.id
+   AND q.from_on=? AND q.through_on<=e.observed_on
  WHERE a.household_id=? AND a.status<>'deleted'
- AND a.source_ref LIKE 'pfm-security-%'`, from, from, from, from, from, to, to, from, to, household).
-		Scan(&result.Total, &result.Covered, &result.Partial, &result.Profit)
+ AND a.source_ref LIKE 'pfm-security-%'`, from, from, from, from, from, to, to, from, to, from, household).
+		Scan(&result.Total, &result.Covered, &result.Partial, &result.Estimated, &result.Profit)
 	if err != nil {
 		return result, err
 	}

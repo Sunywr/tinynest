@@ -199,6 +199,7 @@ onMounted(() => void load())
       <p>{{ summary.passive_income.covered ? signedMinor(summary.passive_income.profit_minor) : '暂无可核算收益' }}</p>
       <p>{{ summary.passive_income.partial || summary.passive_income.covered < summary.passive_income.total ? '按已核算收益计算的支出覆盖率' : '支出覆盖率' }} <b>{{ passiveCoverage === null ? '—' : formatBasisPoints(passiveCoverage) }}</b></p>
       <p v-if="summary.passive_income.covered < summary.passive_income.total">估值数据仅覆盖 {{ summary.passive_income.covered }} / {{ summary.passive_income.total }} 项投资数据</p>
+      <p v-if="summary.passive_income.estimated">{{ summary.passive_income.estimated }} 个证券账户含历史估算收益，后续按实际估值和出入金计算。</p>
       <p v-if="summary.passive_income.partial">{{ summary.passive_income.partial }} 个证券账户从区间内首个可用估值日起计算，期间收益仍有缺口。</p>
     </section>
 

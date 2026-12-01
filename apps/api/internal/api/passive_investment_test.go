@@ -42,4 +42,10 @@ func TestStatsPassiveIncomeUsesPeriodValuationsAndSignedCashFlows(t *testing.T) 
 	if number(partial["profit_minor"]) != 2500 || number(partial["partial"]) != 1 || number(partial["covered"]) != 2 {
 		t.Fatalf("unexpected partial-period passive income: %v", partial)
 	}
+
+	exec(`INSERT INTO investment_return_estimates VALUES (?, 'sec','2026-11-01','2026-11-10',10000,1000)`, household)
+	estimated := c.mustOK("GET", "/api/v1/stats/summary?from=2026-11-01&to=2026-11-19&include=passive_income", nil)["passive_income"].(map[string]any)
+	if number(estimated["profit_minor"]) != 3500 || number(estimated["estimated"]) != 1 || number(estimated["partial"]) != 0 {
+		t.Fatalf("unexpected estimated passive income: %v", estimated)
+	}
 }
