@@ -63,6 +63,8 @@ func seedAll(t *testing.T, admin *Admin) fixture {
 		VALUES (?,1,'inv-a','2026-11-01','security',50,'test')`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_month_end(household_id,account_id,observed_on,total_minor)
 		VALUES (?,'inv-a','2026-11-01',50)`, f.household)
+	mustExec(t, admin, `INSERT INTO investment_wealth_values(household_id,account_id,product_id,observed_on,net_value_minor)
+        VALUES (?,'inv-a',1,'2026-11-01',50)`, f.household)
 	mustExec(t, admin, `INSERT INTO properties (household_id,id,payload) VALUES (?,'property-test','{}')`, f.household)
 	mustExec(t, admin, `INSERT INTO pfm_sync_households (household_id, enabled) VALUES (?,1)`, f.household)
 	mustExec(t, admin, `INSERT INTO pfm_sync_inbox(household_id,event_id,transaction_id,payload_digest) VALUES (?,'fixture','fixture','fixture')`, f.household)
