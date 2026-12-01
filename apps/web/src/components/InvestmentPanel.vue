@@ -2,14 +2,20 @@
 import { computed, ref } from 'vue'
 import { formatBasisPoints, formatMinor } from '../services/format'
 import AnnualReturnTrend from './AnnualReturnTrend.vue'
+import StockPriceTrend from './StockPriceTrend.vue'
+import type { MarketDetail } from '../services/stockMarket'
 import InvestmentEditor from './InvestmentEditor.vue'
 import type { Account, InvestmentOverview } from '../services/api'
 
-const props = defineProps<{ overview: InvestmentOverview; canWrite: boolean; cashAccounts: Account[] }>()
+const props = defineProps<{ overview: InvestmentOverview; canWrite: boolean; cashAccounts: Account[]; stockDetails?: Record<string, MarketDetail> }>()
 const emit = defineEmits<{ saved: [] }>()
 const editor = ref<InstanceType<typeof InvestmentEditor>>()
 
 const hasHoldings = computed(() => props.overview.holding_count > 0)
+
+function marketCode(symbol: string): string {
+  return /^(?:(?:SH|SZ)[.:-]?)?(\d{6})(?:[.:-]?(?:SH|SZ))?$/i.exec(symbol.trim())?.[1] ?? ''
+}
 
 function signedMinor(value: number): string {
   return `${value >= 0 ? '+' : '-'}${formatMinor(Math.abs(value))}`
@@ -117,6 +123,8 @@ function tone(value: number): string {
                 </span>
               </div>
               <AnnualReturnTrend v-if="account.kind === 'wealth'" :points="holding.annual_returns ?? []" />
+              <StockPriceTrend v-else-if="['stock', 'etf'].includes(holding.asset_class) && marketCode(holding.symbol)"
+                :detail="stockDetails?.[marketCode(holding.symbol)]" />
             </li>
           </ul>
         </details>

@@ -504,14 +504,16 @@ function historyMetrics(rows, source, unit = null) {
     },
   }
   const recent = full.slice(-60)
+  if (recent.every(row => row.close > 0 && row.low > 0 && row.close >= row.low && row.close <= row.high)) {
+    out.chartReturns = recent.slice(1).map((row, i) => {
+      const previous = recent[i]
+      return [previous.date + '/' + row.date, row.close / previous.close - 1]
+    })
+  }
   const closes = recent.map(r => r.close)
-  if (
-    closes.length === 60 &&
-    recent.every(
-        (r) =>
-          r.close > 0 && r.low > 0 && r.close >= r.low && r.close <= r.high,
-      )
-  ) {
+  if (closes.length === 60 && out.chartReturns) {
+    out.dailyReturns = out.chartReturns
+    delete out.chartReturns
     const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length
     const ma5 = avg(closes.slice(-5)),
       priorMa5 = avg(closes.slice(-10, -5)),
@@ -524,10 +526,6 @@ function historyMetrics(rows, source, unit = null) {
         (v, i) =>
           i > 0 && Math.abs(v / closes[closes.length - 20 + i - 1] - 1) > 0.12,
       )
-    out.dailyReturns = recent.slice(1).map((row, i) => {
-      const previous = recent[i]
-      return [previous.date + '/' + row.date, row.close / previous.close - 1]
-    })
     Object.assign(out.technical, {
       close: closes.at(-1),
       ma5,
@@ -1481,6 +1479,7 @@ export function retainDetail(previous, incoming) {
   if (!next.technical && previous.technical) {
     next.technical = previous.technical
     next.technicalCached = true
+    next.chartReturns = previous.chartReturns ?? previous.dailyReturns
   }
   if (next.ttmDps == null && previous.ttmDps != null) next.ttmDps = previous.ttmDps
   if (next.dps == null && !next.dividendAsOf && previous.dps != null) {

@@ -72,7 +72,7 @@ function lastSlot(now = new Date()) {
   return slot ? `${marketDate(now)} ${slot}` : ''
 }
 
-export function useStockMonitor(scope: string, snapshot: () => Position[], active: () => boolean) {
+export function useStockMonitor(scope: string, snapshot: () => Position[], active: () => boolean, detailsActive: () => boolean) {
   const positionsKey = storageKey(scope, 'positions')
   const prefsKey = storageKey(scope, 'prefs')
   const studyKey = storageKey(scope, 'study')
@@ -203,7 +203,7 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     try {
       const scheduled = [...codes.value]
       for (let start = 0; start < scheduled.length && canRefresh(); start += 4) {
-        if (!active() && start >= prefetchDetailLimit) break
+        if (!detailsActive() && start >= prefetchDetailLimit) break
         await Promise.allSettled(scheduled.slice(start, start + 4).map(code => loadDetail(code)))
       }
       if (mounted && detailCacheDirty) {
@@ -391,8 +391,8 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     document.removeEventListener('visibilitychange', tick)
     window.removeEventListener('online', tick)
   })
-  watch(active, open => {
-    tick()
+  watch(active, tick)
+  watch(detailsActive, open => {
     if (open && !quoteBusy.value) void refreshDetails()
   })
   watch(codeKey, tick)

@@ -14,7 +14,7 @@ export type Quote = {
 export type MarketIndex = Quote & { symbol: string }
 export type DailyReturn = [string, number]
 export type ScreenCheck = { label: string; value: number | null; threshold: number; direction: 'min' | 'max' }
-export type MarketDetail = { dailyReturns?: DailyReturn[]; code?: string; fetchedAt?: string; errors?: string[] }
+export type MarketDetail = { dailyReturns?: DailyReturn[]; chartReturns?: DailyReturn[]; technicalCached?: boolean; code?: string; fetchedAt?: string; errors?: string[] }
 export type Position = {
   code: string
   name: string

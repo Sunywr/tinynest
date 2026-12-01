@@ -1184,6 +1184,15 @@ test.describe('E 资产', () => {
       route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: sampleInvestmentOverview() } }))
     await page.route('**/api/v1/stock-market?*', route => {
       const source = new URL(route.request().url()).searchParams.get('source') ?? ''
+      if (source.includes('/app/kline/kline')) {
+        const symbol = new URL(source).searchParams.get('param')?.split(',')[0] ?? ''
+        const rows = Array.from({ length: 60 }, (_, i) => {
+          const day = new Date(Date.UTC(2026, 8, 28 + i)).toISOString().slice(0, 10)
+          const close = i % 2 === 0 ? 10 : 11
+          return [day, close, close, 12, 9, 1000]
+        })
+        return route.fulfill({ json: { data: { [symbol]: { day: rows } } } })
+      }
       if (!source.includes('q=sh600900')) return route.fulfill({ status: 502 })
       const fields = Array(51).fill('')
       Object.assign(fields, { 1: 'Test Holding', 3: '26.72', 30: '20261126150000', 32: '0.3', 39: '12', 46: '2' })
@@ -1199,6 +1208,19 @@ test.describe('E 资产', () => {
     const stocks = await openStocks()
     await expect(stocks).toContainText('26.72')
     await expect(stocks).toContainText('非今日行情')
+    const holding = stocks.locator('.stock-row').filter({ hasText: '600900' })
+    await holding.locator('summary').click()
+    const dailyChart = holding.getByRole('img', { name: /近 30 个交易日涨跌幅/ })
+    await expect(dailyChart).toBeVisible()
+    await expect(dailyChart.locator('[title]')).toHaveCount(30)
+    await expect(holding).toContainText('近 20 个交易日 +0.00%')
+    await expect(dailyChart.locator('[title]').first()).toHaveAttribute('title', /-9\.09%/)
+    await expect(dailyChart.locator('[title]').nth(1)).toHaveAttribute('title', /\+10\.00%/)
+    await page.getByRole('button', { name: '总览', exact: true }).click()
+    const panel = page.getByRole('region', { name: '证券与理财资产' })
+    await panel.getByText('持仓 1 项').click()
+    await expect(panel.getByRole('img', { name: /近 30 个交易日涨跌幅/ })).toBeVisible()
+    await page.getByRole('button', { name: '股票', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '投资详情' })
     for (const width of [390, 1440]) {
       await page.setViewportSize({ width, height: 844 })
@@ -1221,6 +1243,9 @@ test.describe('E 资产', () => {
     await stocks.getByLabel('名称', { exact: true }).fill('观察 ETF')
     await stocks.getByRole('button', { name: '保存', exact: true }).click()
     await expect(stocks).toContainText('观察 ETF')
+    const watchRow = stocks.locator('.stock-row').filter({ hasText: '510300' })
+    await watchRow.locator('summary').click()
+    await expect(watchRow.getByRole('img', { name: /近 30 个交易日涨跌幅/ })).toBeVisible()
     await stocks.getByRole('button', { name: '隐藏汇总' }).click()
     await expect(stocks.getByRole('button', { name: '显示汇总' })).toHaveAttribute('aria-pressed', 'true')
     await openStocks()

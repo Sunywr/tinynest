@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import StockPriceTrend from './StockPriceTrend.vue'
 import { ChevronDown } from 'lucide-vue-next'
 import { isStockCode, marketDate, type Position, type Preferences, type ResearchRow } from '../services/stockMarket'
 import { positionCategories, positionFrom, useStockMonitor } from '../composables/useStockMonitor'
 import type { InvestmentOverview } from '../services/api'
 import { portfolioFit, type PortfolioHolding } from '../services/opportunityPortfolio'
 
-const props = defineProps<{ overview: InvestmentOverview; scope: string; active: boolean }>()
+const props = defineProps<{ overview: InvestmentOverview; scope: string; active: boolean; detailsActive: boolean }>()
 const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const quantity = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 4 })
 const amount = (value: number | null) => value === null ? '—' : money.format(value)
@@ -36,12 +37,13 @@ const snapshot = computed(() => {
   })!).filter(Boolean)
 })
 const snapshotCodes = computed(() => new Set(snapshot.value.map(row => row.code)))
-const monitor = useStockMonitor(props.scope, () => snapshot.value, () => props.active)
+const monitor = useStockMonitor(props.scope, () => snapshot.value, () => props.active, () => props.detailsActive)
 const {
   positions, prefs, study, quoteMap, indexRows, details, quoteBusy, quoteNotice, storageNotice,
   scanBusy, scanNotice, scanProgress, signalClock, rules, allPositions, savePositions, savePreferences, addWatch,
   refresh, scanOpportunities, inspectOpportunity, markRead,
 } = monitor
+defineExpose({ details })
 
 const manualRefreshing = ref(false)
 const showRefreshProgress = computed(() =>
@@ -449,6 +451,7 @@ function exportPositions(csv = false) {
           <span class="stock-status" :class="{ verified: row.status === '进入区间', review: rules.isAlert(row.status) }">{{ row.status }}</span>
           <ChevronDown class="stock-chevron" :size="16" aria-hidden="true" />
         </summary>
+        <StockPriceTrend :detail="details[row.p.code]" />
         <dl class="stock-metrics">
           <div><dt>份额（底 / 动）</dt><dd>{{ quantity.format(row.p.qty) }}（{{ quantity.format(row.p.base) }} / {{ quantity.format(row.p.qty - row.p.base) }}）</dd></div>
           <div><dt>成本 / 保本价</dt><dd>{{ amount(row.p.cost) }} / {{ amount(row.breakeven) }}</dd></div>

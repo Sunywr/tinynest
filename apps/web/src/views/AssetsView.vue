@@ -40,6 +40,7 @@ const yieldDialog = ref<InstanceType<typeof DividendYieldDialog>>()
 const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
 const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
+const stockMonitor = ref<InstanceType<typeof StockMonitor>>()
 const investmentTab = ref<'overview' | 'stocks'>('overview')
 const investmentOpen = ref(false)
 const investmentDetails = ref<InvestmentOverview | null>(null)
@@ -360,7 +361,7 @@ onMounted(() => void load())
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
-        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
+        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" :stock-details="stockMonitor?.details" @saved="load" />
         <section v-if="investmentTab === 'overview' && investments.page_items" class="investment-history" aria-label="投资流水">
           <h3 class="section-title">投资流水</h3>
           <p v-if="investmentHistoryError" role="alert">{{ investmentHistoryError }}
@@ -382,8 +383,8 @@ onMounted(() => void load())
               @click="loadInvestmentDetails((investmentDetails?.history_page ?? 1) + 1)"><ChevronRight :size="20" /></button>
           </nav>
         </section>
-        <StockMonitor v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
-          :active="investmentOpen && investmentTab === 'stocks'" />
+        <StockMonitor ref="stockMonitor" v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
+          :active="investmentOpen && investmentTab === 'stocks'" :details-active="investmentOpen" />
       </dialog>
     </template>
 
