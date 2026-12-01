@@ -209,10 +209,11 @@ async function dc(
   sort = 'EX_DIVIDEND_DATE',
   pageSize = 100,
   pageNumber = 1,
+  columns = 'ALL',
 ) {
   const response = await fetchJSON(DC, {
     reportName: report,
-    columns: 'ALL',
+    columns,
     filter,
     sortColumns: sort,
     sortTypes: '-1',
@@ -502,12 +503,11 @@ function historyMetrics(rows, source, unit = null) {
       source,
     },
   }
-  const closes = full.slice(-60).map((r) => r.close)
+  const recent = full.slice(-60)
+  const closes = recent.map(r => r.close)
   if (
     closes.length === 60 &&
-    full
-      .slice(-60)
-      .every(
+    recent.every(
         (r) =>
           r.close > 0 && r.low > 0 && r.close >= r.low && r.close <= r.high,
       )
@@ -524,6 +524,10 @@ function historyMetrics(rows, source, unit = null) {
         (v, i) =>
           i > 0 && Math.abs(v / closes[closes.length - 20 + i - 1] - 1) > 0.12,
       )
+    out.dailyReturns = recent.slice(1).map((row, i) => {
+      const previous = recent[i]
+      return [previous.date + '/' + row.date, row.close / previous.close - 1]
+    })
     Object.assign(out.technical, {
       close: closes.at(-1),
       ma5,
@@ -806,10 +810,43 @@ const SEED_CODES =
   '600036 601398 601939 601288 601988 601328 600000 600016 601166 600015 601818 601998 002142 600919 601229 601009 600926 002936 601077 601665 601838 601318 601601 601628 601336 601319 600900 600886 600011 600027 600795 601985 003816 600023 600025 600905 000883 600674 600461 600008 600168 601158 600642 600021 600377 000429 600012 601107 600020 600350 600033 001965 600548 600269 600035 601872 601919 601018 601298 600018 601000 001872 600009 601006 601333 600941 601728 600050 601088 600028 601857 600938 601225 600188 601898 600348 600985 601699 600546 601001 000333 000651 600690 002032 600066 002027 600887 000895 000858 600519 600809 000568 000538 600612 603899 601012 600019 600282 000932 600010 000807 601600 600585 000401 000877 600031 000157 601100 600741 601390 601186 601668 601800 601766 601618 600104 000625 600132 600600 601888 600941 600009 600048 001979 600325 600153 600704 600704 601607 600196 600276 000963 000999 600436 002493 600426 600309 601658 600256 600989 601899 603993 600547 002155 600362 000878 600111 600219 600497 600497 000960 600549 600188 000983 601011 600971 600123 601666 600508 600395 001289 001287 603260 002128 002110 002318 002128 000937 000786 000403 002415 600415 000423 000596 002304 000860 000848 603369 600779 600702 600298 603288 600305 600597 600827 601933 601828 600859 000002 600177 601607 601098 601900 601801 601928 600757 600637 600551 601019 601999 603000 600037 600060 600839 000100 000725 000338 600733 601633 002594 600660 600585 600298'.split(
     / +/,
   )
+async function marketUniverse() {
+  const report = 'RPT_VALUEANALYSIS_DET'
+  const columns = 'SECURITY_CODE,TRADE_DATE'
+  const since = dateCN(new Date(Date.now() - 10 * 864e5))
+  const latest = await dc(report, "(TRADE_DATE>='" + since + "')", 'TRADE_DATE', 1, 1, columns)
+  const date = String(latest.data[0]?.TRADE_DATE ?? '').slice(0, 10)
+  if (!dayValid(date) || date > dateCN() || Date.now() - Date.parse(date) > 10 * 864e5)
+    throw Error('市场名录日期待核验')
+  const filter = "(TRADE_DATE='" + date + "')"
+  const first = await dc(report, filter, 'SECURITY_CODE', 500, 1, columns)
+  if (!(first.pages > 0 && first.pages <= 30 && first.count > 0)) throw Error('市场名录分页无效')
+  const pages = await Promise.all(Array.from({ length: first.pages - 1 }, (_, i) =>
+    dc(report, filter, 'SECURITY_CODE', 500, i + 2, columns)))
+  const rows = [first, ...pages].flatMap(page => page.data)
+  const codes = [...new Set(rows.map(row => String(row.SECURITY_CODE)))]
+  if (rows.length !== first.count || codes.length !== rows.length) throw Error('市场名录分页不完整')
+  return codes.filter(code => valid(code) && !etf(code))
+}
+
+async function industries(codes) {
+  const batches = await Promise.allSettled(chunks([...new Set(codes)], 45).map(async batch => {
+    const result = await fetchJSON(EM + 'ulist.np/get', {
+      secids: batch.map(secid).join(','), fields: 'f12,f100', fltt: 2, invt: 2,
+      ut: 'b2884a393a59ad64002292a3e90d46a5',
+    })
+    return Object.values(result?.data?.diff ?? {}).filter(row =>
+      batch.includes(String(row.f12)) && typeof row.f100 === 'string' && !['-', ''].includes(row.f100.trim()))
+  }))
+  return Object.fromEntries(batches.flatMap(batch => batch.status === 'fulfilled'
+    ? batch.value.map(row => [String(row.f12), row.f100.trim()]) : []))
+}
+
 async function scan(params) {
   const capMin = Number(params.get('capMin') || 500) * 1e8,
     peMax = Number(params.get('peMax') || 15),
     pbMax = Number(params.get('pbMax') || 2.5)
+  const universeTask = marketUniverse().catch(() => null)
   let rows = [],
     totalRecords = null,
     marketError = null
@@ -837,11 +874,12 @@ async function scan(params) {
   } catch (e) {
     marketError = e.message
   }
+  const universe = await universeTask
+  const extra = (params.get('extra') || '').split(',').filter(valid)
   let list = [
     ...new Set([
-      ...SEED_CODES,
-      ...rows.map((x) => String(x.SECURITY_CODE)),
-      ...(params.get('extra') || '').split(',').filter(valid),
+      ...(universe ?? [...SEED_CODES, ...rows.map(x => String(x.SECURITY_CODE))]),
+      ...extra,
     ]),
   ].filter((c) => valid(c) && !etf(c))
   const all = (await Promise.allSettled(chunks(list, 45).map(quotes))).flatMap(
@@ -886,15 +924,17 @@ async function scan(params) {
   )
   return {
     candidates: preliminary,
-    rejectedQuotes: rejected,
+    rejectedQuotes: rejected.filter(q => !universe || extra.includes(q.code)),
     coverage: {
       records: rows.length,
       codes: list.length,
       quoted: all.length,
       preliminary: preliminary.length,
+      valuation: all.filter(q => !quoteUsable(q, 15 * 60000) && q.pe > 0 && q.pe <= peMax && q.pb > 0 && q.pb <= pbMax).length,
       initialRejected: rejected.length,
       totalRecords,
-      partial: true,
+      partial: !universe,
+      universeSize: universe?.length ?? null,
       seed: SEED_CODES.length,
       marketError,
     },
@@ -1327,6 +1367,11 @@ function assessETF(meta, q, d, v, news) {
   )
     why.push('国内或全球新闻来源未覆盖')
   if (risk) why.push('存在政策或新闻风险线索，需人工复核')
+  const t = d?.technical
+  const range = t?.low20 > 0 && t.high20 > t.low20 && Date.now() - Date.parse(t.referenceDate) <= 10 * 864e5
+    ? { low: t.low20, high: t.low20 + (t.high20 - t.low20) / 3, label: 'ETF 20日技术观察区间',
+      basis: '未复权20日最低点至振幅下三分之一 · ' + t.source + ' · ' + t.referenceDate, reasons: [] }
+    : null
   let eligible = why.length === 0
   return {
     code,
@@ -1334,6 +1379,19 @@ function assessETF(meta, q, d, v, news) {
     indexCode,
     type,
     theme,
+    range,
+    industry: type === 'sector' ? theme : '宽基',
+    dailyReturns: d?.dailyReturns,
+    returnSource: d?.technical?.source ?? null,
+    checks: [
+      { label: '20日均成交额（亿元）', value: d?.avgAmount == null ? null : d.avgAmount / 1e8, threshold: 0.5, direction: 'min' },
+      { label: '指数滚动PE分位（%）', value: v?.percentile ?? null, threshold: 40, direction: 'max' },
+    ],
+    financialPassed: null,
+    dataVerified: !why.some(reason => /待核验|不足或过期|未覆盖|暂无|未核验/.test(reason)),
+    valuationPassed: v?.percentile != null && v.percentile <= 40,
+    missing: why.filter(reason => /待核验|不足或过期|未覆盖|暂无|未核验/.test(reason)),
+    riskReasons: risk ? ['政策或新闻风险线索，见原文'] : [],
     q: q || null,
     d: d || {},
     valuation: v || null,
@@ -1354,6 +1412,21 @@ function assessETF(meta, q, d, v, news) {
       : null,
   }
 }
+async function lookupETF(q) {
+  const d = await history(q.code, q).catch(() => null)
+  const meta = ETF_UNIVERSE.find(item => item[0] === q.code)
+  const [valuation, news] = meta ? await Promise.all([
+    indexValuation(meta[2]).catch(() => null), researchNews(),
+  ]) : [null, { items: [], sources: [] }]
+  if (meta) return assessETF(meta, q, d, valuation, news)
+  const reason = '缺少已核验的跟踪指数映射、估值与政策线索'
+  return {
+    code: q.code, name: q.name, type: 'broad', q, gate: 'REVIEW_REQUIRED',
+    eligible: false, reasons: [reason], missing: [reason], dailyReturns: d?.dailyReturns,
+    checks: [{ label: '20日均成交额（亿元）', value: d?.avgAmount == null ? null : d.avgAmount / 1e8, threshold: 0.5, direction: 'min' }],
+  }
+}
+
 let etfResearchPromise = null,
   etfResearchResult = null,
   etfResearchAt = 0
@@ -1744,6 +1817,7 @@ export function signalRules(prefs, getETFResult) {
     const qv = quality(q, d, p)
     if (qv.payout > 100) riskReasons.push('估算派息率超过100%，需复核年报口径')
     const missing = []
+    const financialMissing = []
     const criteria = []
     const unusable = quoteUsable(q, 15 * 60000)
     if (unusable) missing.push(unusable)
@@ -1755,15 +1829,16 @@ export function signalRules(prefs, getETFResult) {
       if (d.avgAmount == null) missing.push('20日均成交额待核验')
       else if (!qv.liquid) criteria.push('20日均成交额低于策略下限')
       if (d.medianRoe == null || d.annualProfits?.length !== 3 || d.annualProfits.some(value => value == null))
-        missing.push('连续3个完整财年的加权 ROE 或归母净利润待核验')
+        financialMissing.push('连续3个完整财年的加权 ROE 或归母净利润待核验')
       else {
         if (d.medianRoe < prefs.roeMin) criteria.push('近3年加权 ROE 中位数低于策略下限')
         if (!d.annualProfits.every(value => value > 0)) criteria.push('近3年归母净利润未连续为正')
       }
       if (qv.y != null && qv.y < prefs.yieldMin) criteria.push('常态股息率低于策略下限')
       if (qv.payout > 85) criteria.push('估算派息率超过筛选上限')
-      missing.push(...fundamentalReasons(p, q, d, true))
-      if (d.errors?.length) missing.push(...d.errors.filter(reason => reason !== '20日技术区间待核验'))
+      financialMissing.push(...fundamentalReasons(p, q, d, true).filter(reason => reason !== 'PE/PB待核验'))
+      if (d.errors?.length) financialMissing.push(...d.errors.filter(reason => !/20日/.test(reason)))
+      missing.push(...financialMissing)
     }
     const gate = riskGate === 'REJECTED' ? riskGate
       : riskReasons.length ? 'WARNING'
@@ -1780,6 +1855,26 @@ export function signalRules(prefs, getETFResult) {
       ttmYield: !unusable ? ttmYieldOf(q, d) : null,
       dividendBasis: preliminary ? null : dividendBasisLabel(p, d),
       reportPeriod: d.latestReportDate ?? null,
+      annualPeriod: d.reportDate ?? null,
+      dividendYears: d.dividendHistory?.filter(year => year.dps > 0).length ?? null,
+      returnSource: d.technical?.source ?? null,
+      dailyReturns: d.dailyReturns,
+      dataVerified: !preliminary && missing.length === 0,
+      financialPassed: preliminary || financialMissing.length ? null : riskGate === 'REVIEW_REQUIRED' &&
+        riskReasons.length === 0 && (qv.payout == null || qv.payout <= 85) &&
+        d.medianRoe >= prefs.roeMin && d.annualProfits?.every(value => value > 0),
+      valuationPassed: !unusable && qv.valued,
+      missing,
+      riskReasons,
+      checks: [
+        { label: '市值（亿元）', value: q.cap > 0 ? q.cap / 1e8 : null, threshold: prefs.capMin, direction: 'min' },
+        { label: 'PE', value: q.pe > 0 ? q.pe : null, threshold: prefs.peMax, direction: 'max' },
+        { label: 'PB', value: q.pb > 0 ? q.pb : null, threshold: prefs.pbMax, direction: 'max' },
+        { label: '20日均成交额（亿元）', value: d.avgAmount == null ? null : d.avgAmount / 1e8, threshold: prefs.amountMin, direction: 'min' },
+        { label: '3年加权ROE中位数（%）', value: d.medianRoe ?? null, threshold: prefs.roeMin, direction: 'min' },
+        { label: '常态股息率（%）', value: qv.y, threshold: prefs.yieldMin, direction: 'min' },
+        { label: '估算派息率（%）', value: qv.payout, threshold: 85, direction: 'max' },
+      ],
       medianRoe: d.medianRoe ?? null,
     }
   }
@@ -1809,6 +1904,8 @@ export {
   detail,
   scan,
   etfResearch,
+  industries,
+  lookupETF,
   stockDividendMetrics,
   historyMetrics,
 }

@@ -12,7 +12,9 @@ export type Quote = {
 }
 
 export type MarketIndex = Quote & { symbol: string }
-export type MarketDetail = { code?: string; fetchedAt?: string; errors?: string[] }
+export type DailyReturn = [string, number]
+export type ScreenCheck = { label: string; value: number | null; threshold: number; direction: 'min' | 'max' }
+export type MarketDetail = { dailyReturns?: DailyReturn[]; code?: string; fetchedAt?: string; errors?: string[] }
 export type Position = {
   code: string
   name: string
@@ -42,6 +44,16 @@ export type ResearchAssessment = {
   dividendBasis: string | null
   reportPeriod: string | null
   medianRoe: number | null
+  annualPeriod: string | null
+  dividendYears: number | null
+  dailyReturns?: DailyReturn[]
+  financialPassed: boolean | null
+  dataVerified: boolean
+  returnSource: string | null
+  valuationPassed: boolean
+  missing: string[]
+  riskReasons: string[]
+  checks: ScreenCheck[]
 }
 export type ResearchRow = Partial<ResearchAssessment> & {
   code: string
@@ -51,6 +63,7 @@ export type ResearchRow = Partial<ResearchAssessment> & {
   reasons: string[]
   checked: boolean
   q?: Quote | null
+  industry?: string
   valuation?: { percentile: number | null; samples: number; date: string; url: string } | null
   evidence?: { url: string; title: string; date: string; source: string; direction: string; horizon: string }[]
 }
@@ -67,7 +80,10 @@ export function indices(): Promise<MarketIndex[]>
 export function quotes(codes: string[]): Promise<Quote[]>
 export function detail(code: string, quote?: Quote): Promise<MarketDetail>
 export function retainDetail(previous: MarketDetail | undefined, incoming: MarketDetail): MarketDetail
-export function scan(params: URLSearchParams): Promise<{ candidates: Quote[]; rejectedQuotes: Quote[]; coverage: { codes: number; quoted: number; preliminary: number; marketError?: string }; fetchedAt: string }>
+export function industries(codes: string[]): Promise<Record<string, string>>
+export function lookupETF(q: Quote): Promise<Omit<ResearchRow, 'checked'>>
+export type ScanCoverage = { codes: number; quoted: number; preliminary: number; valuation?: number; universeSize?: number | null; marketError?: string }
+export function scan(params: URLSearchParams): Promise<{ candidates: Quote[]; rejectedQuotes: Quote[]; coverage: ScanCoverage; fetchedAt: string }>
 export function etfResearch(force?: boolean): Promise<ETFResult>
 export function signalRules(prefs: Preferences, etf: () => ETFResult | null): {
   statusOf(p: Position, q: Partial<Quote>, d: MarketDetail, now?: number): string

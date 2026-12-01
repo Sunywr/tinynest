@@ -34,14 +34,17 @@ var marketSources = map[string]marketSource{
 }
 
 var (
-	marketQuotePath = regexp.MustCompile(`^/q=(?:(?:sh|sz)[0-9]{6},){0,49}(?:sh|sz)[0-9]{6}$`)
-	marketFundPath  = regexp.MustCompile(`^/fhsp_[0-9]{6}\.html$`)
-	marketValue     = regexp.MustCompile(`^[a-zA-Z0-9_,.()="<>=-]{1,550}$`)
-	marketReports   = regexp.MustCompile(`^RPT_(SHAREBONUS_DET|LICO_FN_CPD)$`)
-	marketFilter    = regexp.MustCompile(`^\(SECURITY_CODE="[0-9]{6}"\)$|^\(EX_DIVIDEND_DATE>="[0-9-]{10}"\)\(EX_DIVIDEND_DATE<="[0-9-]{10}"\)$`)
-	marketPage      = regexp.MustCompile(`^(?:[1-9][0-9]?|1[0-9]{2}|200)$`)
-	marketSlots     = make(chan struct{}, 32)
-	marketClient    = &http.Client{
+	marketQuotePath     = regexp.MustCompile(`^/q=(?:(?:sh|sz)[0-9]{6},){0,49}(?:sh|sz)[0-9]{6}$`)
+	marketFundPath      = regexp.MustCompile(`^/fhsp_[0-9]{6}\.html$`)
+	marketValue         = regexp.MustCompile(`^[a-zA-Z0-9_,.()="<>=-]{1,550}$`)
+	marketReports       = regexp.MustCompile(`^RPT_(SHAREBONUS_DET|LICO_FN_CPD)$`)
+	marketFilter        = regexp.MustCompile(`^\(SECURITY_CODE="[0-9]{6}"\)$|^\(EX_DIVIDEND_DATE>="[0-9-]{10}"\)\(EX_DIVIDEND_DATE<="[0-9-]{10}"\)$`)
+	marketUniverseDate  = regexp.MustCompile(`^\(TRADE_DATE='[0-9]{4}-[0-9]{2}-[0-9]{2}'\)$`)
+	marketUniverseSince = regexp.MustCompile(`^\(TRADE_DATE>='[0-9]{4}-[0-9]{2}-[0-9]{2}'\)$`)
+	marketUniversePage  = regexp.MustCompile(`^(?:[1-9]|[12][0-9]|30)$`)
+	marketPage          = regexp.MustCompile(`^(?:[1-9][0-9]?|1[0-9]{2}|200)$`)
+	marketSlots         = make(chan struct{}, 32)
+	marketClient        = &http.Client{
 		Timeout: 12 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -70,14 +73,31 @@ func allowedMarketURL(raw string) (*url.URL, marketSource, bool) {
 	}
 	for _, key := range strings.Fields(source.queries) {
 		values := query[key]
-		if len(values) != 1 || !marketValue.MatchString(values[0]) {
+		if len(values) != 1 {
+			return nil, marketSource{}, false
+		}
+		if target.Host == "datacenter-web.eastmoney.com" && query.Get("reportName") == "RPT_VALUEANALYSIS_DET" && key == "filter" {
+			continue // Checked against the report-specific date grammar below.
+		}
+		if !marketValue.MatchString(values[0]) {
 			return nil, marketSource{}, false
 		}
 	}
-	if target.Host == "datacenter-web.eastmoney.com" &&
-		(!marketReports.MatchString(query.Get("reportName")) || !marketFilter.MatchString(query.Get("filter")) ||
-			!marketPage.MatchString(query.Get("pageSize")) || !marketPage.MatchString(query.Get("pageNumber"))) {
-		return nil, marketSource{}, false
+	if target.Host == "datacenter-web.eastmoney.com" {
+		report := query.Get("reportName")
+		if report == "RPT_VALUEANALYSIS_DET" {
+			filter := query.Get("filter")
+			latest := marketUniverseSince.MatchString(filter) && query.Get("sortColumns") == "TRADE_DATE" &&
+				query.Get("pageSize") == "1" && query.Get("pageNumber") == "1"
+			paged := marketUniverseDate.MatchString(filter) && query.Get("sortColumns") == "SECURITY_CODE" &&
+				query.Get("pageSize") == "500" && marketUniversePage.MatchString(query.Get("pageNumber"))
+			if query.Get("columns") != "SECURITY_CODE,TRADE_DATE" || query.Get("sortTypes") != "-1" || (!latest && !paged) {
+				return nil, marketSource{}, false
+			}
+		} else if !marketReports.MatchString(report) || !marketFilter.MatchString(query.Get("filter")) ||
+			!marketPage.MatchString(query.Get("pageSize")) || !marketPage.MatchString(query.Get("pageNumber")) {
+			return nil, marketSource{}, false
+		}
 	}
 	return target, source, true
 }

@@ -35,3 +35,12 @@ test('eligible reference range applies the configured discount once', () => {
   assert.equal(result.range.low, 11.25)
   assert.ok(result.timingReasons.length > 0)
 })
+
+test('research returns separate threshold measurements, risk and missing evidence', () => {
+  const result = rules.scanQualified({ ...quote, pe: 30 }, { annualProfits: [-2, -1, 3] })
+  assert.equal(result.checks.find(check => check.label === 'PE').value, 30)
+  assert.equal(result.checks.find(check => check.label === 'PE').threshold, 15)
+  assert.match(result.riskReasons.join(), /连续为负/)
+  assert.ok(result.missing.length)
+  assert.equal(result.range, null)
+})

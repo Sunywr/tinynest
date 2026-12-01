@@ -1,7 +1,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  detail, etfResearch, indices, isETF, isStockCode, marketDate, quotes, retainDetail, scan, signalRules,
-  type ETFResult, type MarketDetail, type MarketIndex, type Position, type Preferences, type Quote, type ResearchRow,
+  detail, etfResearch, industries, lookupETF, indices, isETF, isStockCode, marketDate, quotes, retainDetail, scan, signalRules,
+  type ETFResult, type MarketDetail, type MarketIndex, type Position, type Preferences, type Quote, type ResearchRow, type ScanCoverage,
 } from '../services/stockMarket'
 
 const foregroundInterval = 15_000
@@ -43,6 +43,8 @@ type Study = {
   stocks: ResearchRow[]
   etf: (Omit<ETFResult, 'results'> & { results: ResearchRow[] }) | null
   stockAt: string
+  marketCoverage?: ScanCoverage
+  industries?: Record<string, string>
   coverage: string
   lastSlot: string
   baseline: Partial<Record<ResearchType, string[]>>
@@ -276,15 +278,17 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     }))
     if (!mounted) return
     study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 估值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行暂不可用' : ''}`
+    const industryMap = await industries([...raw.candidates.map(q => q.code), ...codes.value.filter(code => !isETF(code))])
+    if (!mounted) return
     const results: ResearchRow[] = raw.rejectedQuotes.map(q => ({
-      ...screen.scanQualified(q, {}, true), code: q.code, name: q.name, type: 'stocks', q,
+      ...screen.scanQualified(q, {}, true), code: q.code, name: q.name, type: 'stocks', q, industry: industryMap[q.code],
     }))
     study.value.stocks = results
     for (let start = 0; start < raw.candidates.length && mounted; start += 6) {
       const batch = await Promise.all(raw.candidates.slice(start, start + 6).map(async q => {
         const data = await loadDetail(q.code, q).catch(() => ({} as MarketDetail))
         const result = screen.scanQualified(q, data)
-        return { ...result, code: q.code, name: q.name, type: 'stocks' as const, q }
+        return { ...result, code: q.code, name: q.name, type: 'stocks' as const, q, industry: industryMap[q.code] }
       }))
       if (!mounted) return
       results.push(...batch)
@@ -293,11 +297,24 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     }
     if (mounted) {
       if (settings === prefs.value) {
-        study.value.stockAt = raw.fetchedAt
+        study.value.industries = industryMap
+        study.value.marketCoverage = raw.coverage
+        study.value.stockAt = marketDate(new Date(raw.fetchedAt)) === marketDate() ? new Date().toISOString() : raw.fetchedAt
         recordChanges('stocks', results)
       }
       return results
     }
+  }
+
+  async function inspectOpportunity(code: string): Promise<ResearchRow> {
+    const [q] = await quotes([code])
+    if (!q || q.code !== code) throw Error('行情源未返回该标的')
+    if (isETF(code)) return { ...await lookupETF(q), checked: false }
+    const [data, industry] = await Promise.all([
+      loadDetail(code, q).catch(() => ({} as MarketDetail)),
+      industries([code]),
+    ])
+    return { ...rules.value.scanQualified(q, data), code, name: q.name, q, type: 'stocks', industry: industry[code] }
   }
 
   async function scanOpportunities(force = false) {
@@ -382,5 +399,5 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
 
   return { positions, prefs, study, quoteMap, indexRows, details, quoteBusy, quoteNotice, storageNotice, signalClock,
     scanBusy, scanNotice, scanProgress, rules, allPositions, savePositions, savePreferences, addWatch,
-    refresh, scanOpportunities, markRead, loadDetail, isETF }
+    refresh, scanOpportunities, inspectOpportunity, markRead, loadDetail, isETF }
 }
