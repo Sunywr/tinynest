@@ -6,6 +6,7 @@ type passiveInvestment struct {
 	Profit  int64 `json:"profit_minor"`
 	Covered int   `json:"covered"`
 	Total   int   `json:"total"`
+	Partial int   `json:"partial"`
 }
 
 func (a *API) passiveInvestment(ctx context.Context, household, from, to, today string) (passiveInvestment, error) {
@@ -15,8 +16,10 @@ func (a *API) passiveInvestment(ctx context.Context, household, from, to, today 
 		return result, nil
 	}
 	err := a.DB.QueryRowContext(ctx, `
- SELECT COUNT(*),COUNT(CASE WHEN e.observed_on>=? THEN b.observed_on END),
- COALESCE(SUM(CASE WHEN e.observed_on>=? THEN e.total_minor-b.total_minor+COALESCE((
+ SELECT COUNT(*),
+ COUNT(CASE WHEN e.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
+ COUNT(CASE WHEN b.observed_on>=? AND e.observed_on>b.observed_on THEN b.observed_on END),
+ COALESCE(SUM(CASE WHEN e.observed_on>=? AND e.observed_on>b.observed_on THEN e.total_minor-b.total_minor+COALESCE((
    SELECT SUM(h.amount_minor) FROM investment_history h
    WHERE h.household_id=a.household_id AND h.account_id=a.id
      AND h.kind='transfer'
@@ -24,7 +27,13 @@ func (a *API) passiveInvestment(ctx context.Context, household, from, to, today 
  ),0) END),0)
  FROM investment_accounts a
  LEFT JOIN investment_month_end b ON b.household_id=a.household_id AND b.account_id=a.id
- AND b.observed_on=(SELECT MAX(v.observed_on) FROM investment_month_end v WHERE v.household_id=a.household_id AND v.account_id=a.id AND v.observed_on<?)
+ AND b.observed_on=COALESCE((
+   SELECT MAX(v.observed_on) FROM investment_month_end v
+   WHERE v.household_id=a.household_id AND v.account_id=a.id AND v.observed_on<?
+ ),(
+   SELECT MIN(v.observed_on) FROM investment_month_end v
+   WHERE v.household_id=a.household_id AND v.account_id=a.id AND v.observed_on BETWEEN ? AND ?
+ ))
  LEFT JOIN investment_month_end e ON e.household_id=a.household_id AND e.account_id=a.id
  AND e.observed_on=(SELECT MAX(v.observed_on) FROM investment_month_end v WHERE v.household_id=a.household_id AND v.account_id=a.id AND v.observed_on<=?)
  AND NOT EXISTS (
@@ -34,8 +43,8 @@ func (a *API) passiveInvestment(ctx context.Context, household, from, to, today 
        OR (h.occurred_on>e.observed_on AND h.occurred_on<=?))
  )
  WHERE a.household_id=? AND a.status<>'deleted'
- AND a.source_ref LIKE 'pfm-security-%'`, from, from, from, to, from, to, household).
-		Scan(&result.Total, &result.Covered, &result.Profit)
+ AND a.source_ref LIKE 'pfm-security-%'`, from, from, from, from, from, to, to, from, to, household).
+		Scan(&result.Total, &result.Covered, &result.Partial, &result.Profit)
 	if err != nil {
 		return result, err
 	}
