@@ -293,6 +293,40 @@ test.describe('A 登录与会话', () => {
   })
 })
 
+test('短屏浮窗铺满视口且无需滚动即可点击保存', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 430 })
+  const csrf = await gotoBills(page)
+  await seedExpense(page, csrf, 850, '短屏保存测试')
+  await page.reload()
+
+  async function check(dialog: Locator, label: string) {
+    await expect(dialog).toBeVisible()
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width: 375, height: 430 })
+    const button = dialog.getByRole('button', { name: label, exact: true })
+    await expect(button).toBeInViewport({ ratio: 1 })
+    const tappable = await button.evaluate(el => {
+      const rect = el.getBoundingClientRect()
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+    })
+    expect(tappable).toBe(true)
+  }
+
+  const entry = await openEntrySheet(page)
+  await check(entry, '完成')
+  await entry.getByRole('button', { name: '关闭记账' }).click()
+
+  await page.getByRole('button', { name: '更多操作：短屏保存测试' }).click()
+  const actions = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: '复制流水', exact: true }) })
+  await check(actions, '复制流水')
+  await actions.getByRole('button', { name: '复制流水', exact: true }).click()
+  const copy = page.getByRole('dialog', { name: '复制流水' })
+  await check(copy, '完成')
+  await copy.getByRole('button', { name: '完成', exact: true }).click()
+  await expect(copy).toHaveCount(0)
+
+  await page.locator('.tx-main', { hasText: '短屏保存测试' }).first().click()
+  await check(page.getByRole('dialog', { name: '更正流水' }), '保存更正')
+})
 // ------------------------------------------------------------ B 记账面板
 
 test.describe('B 记账面板', () => {
