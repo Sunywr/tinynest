@@ -1468,7 +1468,7 @@ test.describe('E 资产', () => {
     await page.getByRole('button', { name: '查看信用卡债务详情' }).click()
     const row = page.getByRole('region', { name: '信用卡还款计划' }).locator('.credit-debt-row', { hasText: card.name })
     await row.getByTestId('placeholder-create').click()
-    const sheet = page.getByRole('dialog')
+    const sheet = page.getByRole('dialog', { name: '生成待补明细流水？' })
     await sheet.getByRole('button', { name: '生成占位流水' }).click()
     await expect(page.getByRole('alert')).toContainText(reason)
     await expect(page.locator('.toast.ok')).toHaveCount(0)

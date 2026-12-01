@@ -392,7 +392,7 @@ onMounted(() => void load())
 
     <template v-if="plan && plan.cards.length && !error">
       <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
-        aria-label="查看信用卡债务详情" @click="debtDialog?.showModal()">
+        aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">
         <span class="asset-detail-heading">信用卡债务 <ChevronRight :size="18" aria-hidden="true" /></span>
         <span class="asset-detail-metrics">
           <span><span>各卡下次应还合计</span><strong>{{ formatMinor(nextDueTotal) }}</strong></span>
