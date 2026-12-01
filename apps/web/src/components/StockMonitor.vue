@@ -126,6 +126,15 @@ const allResearch = computed(() => [...study.value.stocks, ...(study.value.etf?.
 const held = computed(() => new Set(allPositions.value.filter(position => position.qty > 0).map(position => position.code)))
 const tracked = computed(() => new Set(allPositions.value.map(row => row.code)))
 
+const failedWatchRows = computed(() => {
+  void signalClock.value
+  if (scanBusy.value) return []
+  const watched = new Set(positions.value.filter(position => position.qty === 0 && !held.value.has(position.code))
+    .map(position => position.code))
+  return allResearch.value.filter(row => watched.has(row.code) && row.gate && row.checked &&
+    !row.eligible && isCurrent(row.type))
+})
+
 function researchState(row: ResearchRow): { label: string; rank: number; risk?: boolean } {
   if (row.gate === 'REJECTED') return { label: held.value.has(row.code) ? '持仓风险拦截' : '风险拦截', rank: 0, risk: true }
   if (row.gate === 'WARNING') return { label: held.value.has(row.code) ? '持仓基本面复核' : '风险待复核', rank: 1, risk: true }
@@ -288,6 +297,16 @@ function exportPositions(csv = false) {
       <div v-for="[label, value] in summary" :key="label"><small>{{ label }}</small><strong>{{ prefs.hideTop ? '••••' : value }}</strong></div>
     </div>
     <p v-if="quoteNotice" class="stock-note" role="status">{{ quoteNotice }}</p>
+    <div v-if="failedWatchRows.length" class="stock-watch-reminder" role="status">
+      <strong>观察池有 {{ failedWatchRows.length }} 只未通过筛选，建议从观察池删除</strong>
+      <ul class="stock-reasons">
+        <li v-for="row in failedWatchRows" :key="row.type + row.code">
+          {{ row.name || row.code }}<template v-if="row.name && row.name !== row.code">（{{ row.code }}）</template>
+          · {{ row.reasons.join('；') }}
+        </li>
+      </ul>
+      <p class="stock-note">可在观察仓中编辑对应标的，再点「删除本地记录」。</p>
+    </div>
     <div class="stock-filters">
       <select v-model="mode" aria-label="持仓分类">
         <option value="monitor">全部盯盘</option><option value="holdings">持仓</option>
@@ -430,6 +449,15 @@ function exportPositions(csv = false) {
 </template>
 
 <style scoped>
+.stock-watch-reminder {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--soft);
+  color: var(--primary-deep);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .stock-risk { color: var(--danger, #a23432); font-size: .8rem; }
 .stocks { padding: clamp(12px, 2.5vw, 16px); display: grid; gap: 12px; min-width: 0; }
 .stock-head, .stock-actions, .stock-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
