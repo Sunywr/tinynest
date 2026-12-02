@@ -1540,10 +1540,10 @@ function quoteUsable(q, maxAge = 90000, now = new Date()) {
 }
 
 export function signalRules(prefs, getETFResult) {
-  function statusOf(p, q, d, nowMs = Date.now()) {
+  function statusOf(p, q, d, nowMs = Date.now(), research) {
     let unusable = quoteUsable(q, 90000, new Date(Math.max(nowMs, Date.now())))
     if (unusable) return unusable
-    let r = rangeOf(p, q, d)
+    let r = rangeOf(p, q, d, research)
     if (!r) return '区间待核验'
     if (
       r.technical &&
@@ -1552,13 +1552,13 @@ export function signalRules(prefs, getETFResult) {
         Date.now() - Date.parse(d.technical.referenceDate) > 10 * 86400000)
     )
       return '区间待核验'
-    if (q.price < r.low) return '跌破区间'
+    if (q.price < r.low) return research !== undefined ? '低于参考下限·复核' : '跌破区间'
     if (q.price > r.high) return '等待回落'
     if (r.confirmed) return '进入区间'
     return '进入区间·待复核'
   }
   function isAlert(s) {
-    return s === '进入区间' || s === '进入区间·待复核' || s === '跌破区间'
+    return s === '进入区间' || s === '进入区间·待复核' || s === '跌破区间' || s === '低于参考下限·复核'
   }
   // Confirmed in-range entries always lead; risk and review alerts share the next tier.
   function signalPriority(s) {
@@ -1801,7 +1801,35 @@ export function signalRules(prefs, getETFResult) {
       reasons,
     }
   }
-  function rangeOf(p, q, d) {
+  function trackedRange(p, q, d, research) {
+    if (p.manualLow > 0 && p.manualHigh >= p.manualLow) return {
+      low: p.manualLow, high: p.manualHigh, confirmed: false,
+      label: '手动价格区间', basis: '用户设定，独立于自动估值。', reasons: [],
+    }
+    if (research?.gate === 'WARNING' || research?.gate === 'REJECTED') return null
+    const models = research?.longModels?.filter(model => model.referenceRange) ?? []
+    const selected = [...models].sort((a, b) => a.referenceRange.high - b.referenceRange.high)[0]
+    const assessmentAge = Date.now() - Date.parse(research?.q?.fetchedAt ?? '')
+    if (selected && research.eligible && assessmentAge >= 0 && assessmentAge <= 6 * 3600000 &&
+        research.q?.ts?.slice(0, 10) && dateCN(new Date(research.q.ts)) === dateCN() &&
+        !quoteUsable(q, 15 * 60000)) {
+      return {
+        ...selected.referenceRange, confirmed: false,
+        label: '长期估值参考区间 · ' + selected.id,
+        basis: '上限 = 每股估值基准 × 历史目标倍数（非金融受策略 PE 上限约束）；下限按策略安全折扣计算。',
+        reasons: [...(!selected.buyRange ? ['核验时估值未进入策略要求'] : []), ...(research.timingReasons ?? [])],
+      }
+    }
+    if (etf(p.code) || (research?.industry && !research.longModels)) {
+      const t = d.technical
+      const age = Date.now() - Date.parse(t?.referenceDate ?? '')
+      if (d.technicalCached || !(age >= 0 && age <= 10 * 86400000)) return null
+      return techRange(d, p.code)
+    }
+    return null
+  }
+  function rangeOf(p, q, d, research) {
+    if (research !== undefined) return trackedRange(p, q, d, research)
     const auto = autoRange(p, q, d)
     if (p.manualLow == null || p.manualHigh == null) return auto
     const reasons = [...(auto?.reasons || ['自动估值区间待核验'])]

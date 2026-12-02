@@ -42,7 +42,7 @@ const monitor = useStockMonitor(props.scope, () => snapshot.value, () => props.a
 const {
   positions, prefs, study, quoteMap, indexRows, details, quoteBusy, quoteNotice, storageNotice,
   scanBusy, scanNotice, scanProgress, signalClock, rules, allPositions, savePositions, savePreferences, addWatch,
-  refresh, scanOpportunities, inspectOpportunity, markRead,
+  refresh, scanOpportunities, inspectOpportunity, markRead, trackedValuations, refreshTrackedValuation,
 } = monitor
 defineExpose({ details })
 
@@ -130,9 +130,10 @@ const series = computed(() => {
   return allPositions.value.map(p => {
   const q = quoteMap.value[p.code]
   const d = details.value[p.code] ?? {}
+  const valuation = trackedValuations.value[p.code] ?? null
   return {
-    p, q, d, range: rules.value.rangeOf(p, q ?? {}, d),
-    status: rules.value.statusOf(p, q ?? {}, d, now),
+    p, q, d, valuation, range: rules.value.rangeOf(p, q ?? {}, d, valuation),
+    status: rules.value.statusOf(p, q ?? {}, d, now, valuation),
     dividend: rules.value.annualDividend(p, d), yield: rules.value.yieldOf(p, q ?? {}, d),
     ttmYield: rules.value.ttmYieldOf(q ?? {}, d), breakeven: rules.value.breakeven(p),
     pnl: rules.value.pnl(p, q ?? {}),
@@ -491,7 +492,7 @@ function exportPositions(csv = false) {
       <label v-if="mode === 'watch' && removableWatch.has(row.p.code)" class="stock-toggle">
         <input v-model="selectedWatch" type="checkbox" :value="row.p.code" :aria-label="'选择 ' + row.p.code">选择 {{ row.p.code }}
       </label>
-      <details>
+      <details @toggle="event => { if ((event.target as HTMLDetailsElement).open) void refreshTrackedValuation(row.p.code).catch(() => {}) }">
         <summary>
           <span><strong>{{ row.q?.name || row.p.name }}</strong><small>{{ row.p.code }} · {{ row.p.category }}</small></span>
           <span><strong>{{ row.q ? price(row.q.price, row.p.code) : '—' }}</strong><small>{{ percent(row.q?.change ?? null) }}</small></span>
@@ -505,10 +506,16 @@ function exportPositions(csv = false) {
           <div><dt>估计盈亏</dt><dd>{{ amount(row.pnl.p) }} · {{ percent(row.pnl.r) }}</dd></div>
           <div><dt>常态 / TTM 股息率</dt><dd>{{ percent(row.yield) }} / {{ percent(row.ttmYield) }}</dd></div>
           <div><dt>参考年分红</dt><dd>{{ amount(row.dividend) }} · {{ rules.dividendBasisLabel(row.p, row.d) }}</dd></div>
-          <div><dt>观察区间</dt><dd>{{ row.range ? `${price(row.range.low, row.p.code)} – ${price(row.range.high, row.p.code)}` : '待核验' }}</dd></div>
+          <div><dt>估值或观察区间</dt><dd>{{ row.range ? `${price(row.range.low, row.p.code)} – ${price(row.range.high, row.p.code)}` : '待核验' }}</dd></div>
         </dl>
         <p v-if="row.q" class="stock-note">{{ row.q.source }} · {{ marketTime(row.q.ts) }}</p>
         <p v-if="row.range" class="stock-note">{{ row.range.label }} · {{ row.range.basis }}</p>
+        <p v-else-if="row.valuation?.gate === 'WARNING' || row.valuation?.gate === 'REJECTED'" class="stock-note">风险待复核 · {{ row.valuation.riskReasons?.join('；') }}</p>
+        <p v-else-if="row.valuation?.missing?.length" class="stock-note">估值待核验 · {{ row.valuation.missing.join('；') }}</p>
+        <p v-else-if="row.valuation && !row.valuation.eligible" class="stock-note">长期策略资格未通过，未生成自动估值区间。</p>
+        <p v-if="row.valuation?.longModels && row.valuation.reportPeriod" class="stock-note">
+          财报期 {{ row.valuation.reportPeriod }} · {{ row.valuation.longEvidence?.find(line => line.startsWith('估值样本')) || '历史估值样本待核验' }}
+        </p>
         <ul v-if="row.range?.reasons.length || row.d.errors?.length" class="stock-reasons">
           <li v-for="reason in [...new Set([...(row.range?.reasons ?? []), ...(row.d.errors ?? [])])]" :key="reason">{{ reason }}</li>
         </ul>

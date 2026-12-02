@@ -27,7 +27,7 @@ type Raw = Record<string, unknown>
 export type LongData = { reports: Raw[]; profile?: Raw; valuation?: number[]; valuationFrom?: string; valuationTo?: string }
 export type LongAssessment = {
   id: Strategy; checks: ScreenCheck[]; priorities: ScreenCheck[]; valuationChecks: ScreenCheck[]; quality: number | null; qualified: boolean;
-  priorityScore: number | null; valuationScore: number | null; percentile: number | null; buyRange: { low: number; high: number } | null
+  priorityScore: number | null; valuationScore: number | null; percentile: number | null; referenceRange: { low: number; high: number } | null; buyRange: { low: number; high: number } | null
 }
 const num = (v: unknown) => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)
 const date = (v: unknown) => typeof v === 'string' ? v.slice(0, 10) : ''
@@ -154,9 +154,10 @@ export function longQuality(data: LongData, q: Quote, industry: string, settings
       { label: '历史估值分位（%）', value: percentile, threshold: p.percentile, direction: 'max' },
       ...(!financial ? [{ label: '买入 PE', value: q.pe != null && q.pe > 0 ? q.pe : null, threshold: p.pe, direction: 'max' as const }] : []),
     ]
-    return { id, checks, priorities, valuationChecks, quality, qualified, priorityScore, percentile, valuationScore: percentile === null ? null : Math.round(100 - percentile),
-      buyRange: qualified && low != null && high != null && low > 0 && high >= low && percentile! <= p.percentile &&
-        (financial || (q.pe ?? Infinity) <= p.pe) ? { low, high } : null }
+    const referenceRange = qualified && low != null && high != null && low > 0 && high >= low ? { low, high } : null
+    return { id, checks, priorities, valuationChecks, quality, qualified, priorityScore, percentile, referenceRange, valuationScore: percentile === null ? null : Math.round(100 - percentile),
+      buyRange: referenceRange && percentile! <= p.percentile &&
+        (financial || (q.pe ?? Infinity) <= p.pe) ? referenceRange : null }
   })
   return { models, evidence, period: current, dividendGrowth: dpsGrowth }
 }

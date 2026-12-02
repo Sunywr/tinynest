@@ -141,6 +141,7 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
   function savePreferences(next: Preferences) {
     if (!persist(prefsKey, next)) return false
     prefs.value = next
+    trackedValuations.value = {}
     study.value.stockAt = ''
     study.value.lastSlot = ''
     persist(studyKey, study.value)
@@ -194,6 +195,24 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     }
   }
 
+  const trackedValuations = ref<Record<string, ResearchRow>>({})
+  const valuationPending = new Set<string>()
+  async function refreshTrackedValuation(code: string) {
+    const q = quoteMap.value[code], settings = prefs.value
+    if (!q || isETF(code) || valuationPending.has(code) || rules.value.quoteUsable(q, 15 * 60_000)) return
+    const existing = trackedValuations.value[code]
+    if (existing?.q?.fetchedAt && marketDate(new Date(existing.q.fetchedAt)) === marketDate() &&
+        Date.now() - Date.parse(existing.q.fetchedAt) < 10 * 60_000) return
+    valuationPending.add(code)
+    try {
+      const industry = study.value.industries?.[code] ?? (await industries([code]))[code]
+      const row = await assessStock(q, industry, settings)
+      if (mounted && settings === prefs.value) trackedValuations.value[code] = row
+    } finally {
+      valuationPending.delete(code)
+    }
+  }
+
   async function refreshDetails() {
     if (!canRefresh()) return
     if (detailBusy) {
@@ -205,7 +224,10 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
       const scheduled = [...codes.value]
       for (let start = 0; start < scheduled.length && canRefresh(); start += 4) {
         if (!detailsActive() && start >= prefetchDetailLimit) break
-        await Promise.allSettled(scheduled.slice(start, start + 4).map(code => loadDetail(code)))
+        await Promise.allSettled(scheduled.slice(start, start + 4).map(async code => {
+          await loadDetail(code)
+          if (detailsActive()) await refreshTrackedValuation(code)
+        }))
       }
       if (mounted && detailCacheDirty) {
         detailCacheDirty = false
@@ -441,5 +463,5 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
 
   return { positions, prefs, study, quoteMap, indexRows, details, quoteBusy, quoteNotice, storageNotice, signalClock,
     scanBusy, scanNotice, scanProgress, rules, allPositions, savePositions, savePreferences, addWatch,
-    refresh, scanOpportunities, inspectOpportunity, markRead, loadDetail, isETF }
+    refresh, scanOpportunities, inspectOpportunity, markRead, loadDetail, trackedValuations, refreshTrackedValuation, isETF }
 }

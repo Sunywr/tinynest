@@ -44,3 +44,16 @@ test('research returns separate threshold measurements, risk and missing evidenc
   assert.ok(result.missing.length)
   assert.equal(result.range, null)
 })
+
+test('tracked ranges never fall back to a single unverified stock multiple', () => {
+  assert.equal(rules.rangeOf({ code: quote.code }, quote, {}, null), null)
+})
+
+test('verified reference remains visible above the target and below range is review only', () => {
+  const ts = new Date().toISOString()
+  const current = { ...quote, ts, fetchedAt: ts }
+  const evidence = { q: current, eligible: true, longModels: [{ id: 'VALUE_GROWTH', referenceRange: { low: 11, high: 12 }, buyRange: null }] }
+  assert.equal(rules.rangeOf({ code: quote.code }, current, {}, evidence).high, 12)
+  assert.equal(rules.statusOf({ code: quote.code }, current, {}, Date.now(), evidence), '低于参考下限·复核')
+  assert.equal(rules.rangeOf({ code: quote.code }, current, {}, { ...evidence, gate: 'WARNING' }), null)
+})

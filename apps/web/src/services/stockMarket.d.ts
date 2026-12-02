@@ -94,10 +94,10 @@ export function scan(params: URLSearchParams): Promise<{ candidates: Quote[]; re
 export function etfResearch(force?: boolean): Promise<ETFResult>
 export function signalRules(prefs: Preferences, etf: () => ETFResult | null): {
   timingReasons(q: Quote, d: MarketDetail): string[]
-  statusOf(p: Position, q: Partial<Quote>, d: MarketDetail, now?: number): string
+  statusOf(p: Position, q: Partial<Quote>, d: MarketDetail, now?: number, research?: ResearchRow | null): string
   signalPriority(status: string): number
   isAlert(status: string): boolean
-  rangeOf(p: Position, q: Partial<Quote>, d: MarketDetail): ReferenceRange | null
+  rangeOf(p: Position, q: Partial<Quote>, d: MarketDetail, research?: ResearchRow | null): ReferenceRange | null
   dividendBasisLabel(p: Position, d: MarketDetail): string
   yieldOf(p: Position, q: Partial<Quote>, d: MarketDetail): number | null
   ttmYieldOf(q: Partial<Quote>, d: MarketDetail): number | null
