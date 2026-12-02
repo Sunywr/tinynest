@@ -57,6 +57,28 @@ func TestStockMarketUniverseRequest(t *testing.T) {
 	}
 }
 
+func TestStockMarketLongTermReports(t *testing.T) {
+	const endpoint = "https://datacenter-web.eastmoney.com/api/data/v1/get?"
+	for _, tc := range []struct {
+		report, columns, sort, size, page string
+		want                              bool
+	}{
+		{"RPT_F10_FINANCE_MAINFINADATA", "ALL", "REPORT_DATE", "48", "1", true},
+		{"RPT_F10_ORG_BASICINFO", "ALL", "LISTING_DATE", "1", "1", true},
+		{"RPT_VALUEANALYSIS_DET", "SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ", "TRADE_DATE", "200", "5", true},
+		{"RPT_VALUEANALYSIS_DET", "SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ", "TRADE_DATE", "200", "6", false},
+	} {
+		query := url.Values{
+			"reportName": {tc.report}, "columns": {tc.columns}, "filter": {`(SECURITY_CODE="600036")`},
+			"sortColumns": {tc.sort}, "sortTypes": {"-1"}, "pageSize": {tc.size}, "pageNumber": {tc.page},
+			"source": {"WEB"}, "client": {"WEB"},
+		}
+		if _, _, ok := allowedMarketURL(endpoint + query.Encode()); ok != tc.want {
+			t.Errorf("%s page %s allowed = %v, want %v", tc.report, tc.page, ok, tc.want)
+		}
+	}
+}
+
 func TestStockMarketRequiresSessionAndRejectsUnknownSource(t *testing.T) {
 	ts, client, database := newTestServer(t)
 	defer database.Close()

@@ -1,3 +1,4 @@
+import type { LongAssessment, LongData, StrategySettings } from './longTermStrategy'
 export type Quote = {
   code: string
   name: string
@@ -14,7 +15,7 @@ export type Quote = {
 export type MarketIndex = Quote & { symbol: string }
 export type DailyReturn = [string, number]
 export type ScreenCheck = { label: string; value: number | null; threshold: number; direction: 'min' | 'max' }
-export type MarketDetail = { dailyReturns?: DailyReturn[]; chartReturns?: DailyReturn[]; technicalCached?: boolean; code?: string; fetchedAt?: string; errors?: string[] }
+export type MarketDetail = { avgAmount?: number; referenceDps?: number; dividendAsOf?: string; dividendWarnings?: string[]; dpsCachedAt?: string; dividendHistory?: { year: string; dps: number; actualDps: number }[]; dailyReturns?: DailyReturn[]; chartReturns?: DailyReturn[]; technicalCached?: boolean; code?: string; fetchedAt?: string; errors?: string[] }
 export type Position = {
   code: string
   name: string
@@ -30,7 +31,7 @@ export type Position = {
 export type Preferences = {
   yieldMin: number; roeMin: number; peMax: number; pbMax: number; capMin: number;
   amountMin: number; discount: number; fee: number; minFee: number; stamp: number;
-  transfer: number; hideTop: boolean
+  transfer: number; hideTop: boolean; long?: StrategySettings
 }
 export type ResearchAssessment = {
   gate: 'PASS' | 'REVIEW_REQUIRED' | 'WARNING' | 'REJECTED'
@@ -64,6 +65,10 @@ export type ResearchRow = Partial<ResearchAssessment> & {
   checked: boolean
   q?: Quote | null
   industry?: string
+  longModels?: LongAssessment[]
+  longEvidence?: string[]
+  dividendGrowth?: number | null
+  annualDividendAdded?: number | null
   valuation?: { percentile: number | null; samples: number; date: string; url: string } | null
   evidence?: { url: string; title: string; date: string; source: string; direction: string; horizon: string }[]
 }
@@ -80,12 +85,15 @@ export function indices(): Promise<MarketIndex[]>
 export function quotes(codes: string[]): Promise<Quote[]>
 export function detail(code: string, quote?: Quote): Promise<MarketDetail>
 export function retainDetail(previous: MarketDetail | undefined, incoming: MarketDetail): MarketDetail
+export function longReports(code: string): Promise<LongData>
+export function longValuation(code: string, usePB: boolean): Promise<Partial<LongData>>
 export function industries(codes: string[]): Promise<Record<string, string>>
 export function lookupETF(q: Quote): Promise<Omit<ResearchRow, 'checked'>>
 export type ScanCoverage = { codes: number; quoted: number; preliminary: number; valuation?: number; universeSize?: number | null; marketError?: string }
 export function scan(params: URLSearchParams): Promise<{ candidates: Quote[]; rejectedQuotes: Quote[]; coverage: ScanCoverage; fetchedAt: string }>
 export function etfResearch(force?: boolean): Promise<ETFResult>
 export function signalRules(prefs: Preferences, etf: () => ETFResult | null): {
+  timingReasons(q: Quote, d: MarketDetail): string[]
   statusOf(p: Position, q: Partial<Quote>, d: MarketDetail, now?: number): string
   signalPriority(status: string): number
   isAlert(status: string): boolean

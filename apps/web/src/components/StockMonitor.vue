@@ -5,6 +5,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { isStockCode, marketDate, type Position, type Preferences, type ResearchRow } from '../services/stockMarket'
 import { positionCategories, positionFrom, useStockMonitor } from '../composables/useStockMonitor'
 import type { InvestmentOverview } from '../services/api'
+import { cyclical, strategyDefaults, strategyFields, strategyIds, strategyKeys, strategyLabels } from '../services/longTermStrategy'
 import { portfolioFit, type PortfolioHolding } from '../services/opportunityPortfolio'
 
 const props = defineProps<{ overview: InvestmentOverview; scope: string; active: boolean; detailsActive: boolean }>()
@@ -67,7 +68,24 @@ const editor = ref<Position | null>(null)
 const editingCode = ref('')
 const confirmClear = ref(false)
 const positionsAfterClear = computed(() => positions.value.filter(p => p.qty > 0 || snapshotCodes.value.has(p.code)))
+const strategyDraft = ref(structuredClone(strategyDefaults))
 const prefsDraft = ref({ ...prefs.value })
+const selectedWatch = ref<string[]>([])
+const pendingWatchRemoval = ref<string[]>([])
+const removableWatch = computed(() => new Set(positions.value.filter(row => row.qty === 0 && !snapshotCodes.value.has(row.code)).map(row => row.code)))
+const selectedCount = computed(() => selectedWatch.value.filter(code => removableWatch.value.has(code)).length)
+
+function removeWatchSelection() {
+  const codes = new Set(pendingWatchRemoval.value.filter(code => removableWatch.value.has(code)))
+  if (!savePositions(positions.value.filter(row => !codes.has(row.code)))) return
+  selectedWatch.value = selectedWatch.value.filter(code => !codes.has(code))
+  pendingWatchRemoval.value = []
+}
+
+function openSettings() {
+  prefsDraft.value = { ...prefs.value }
+  for (const id of strategyIds) strategyDraft.value[id] = { ...strategyDefaults[id], ...prefs.value.long?.[id] }
+}
 const bulkDraft = ref('')
 const researchKind = ref('all')
 const expandedResearch = ref(false)
@@ -97,14 +115,14 @@ async function lookupResearch() {
   }
 }
 const researchTabs = [
-  { label: '全部', value: 'all' }, { label: '红利股', value: 'stocks' },
+  { label: '全部', value: 'all' }, { label: '股票', value: 'stocks' }, { label: '长期核心', value: 'core' }, { label: '周期红利', value: 'cycle' },
   { label: '宽基 ETF', value: 'broad' }, { label: '行业 ETF', value: 'sector' },
 ]
 const settings = [
   ['yieldMin', '股息率下限 %'], ['roeMin', 'ROE 下限 %'], ['peMax', 'PE 上限'], ['pbMax', 'PB 上限'],
   ['capMin', '市值下限（亿元）'], ['amountMin', '日均成交额下限（亿元）'], ['discount', '安全折扣 %'],
   ['fee', '佣金 %'], ['minFee', '最低佣金 ¥'], ['stamp', '卖出印花税 %'], ['transfer', '过户费 %'],
-] as const satisfies readonly [Exclude<keyof Preferences, 'hideTop'>, string][]
+] as const satisfies readonly [Exclude<keyof Preferences, 'hideTop' | 'long'>, string][]
 
 const series = computed(() => {
   // Re-evaluate stale labels even when the latest polling attempt fails.
@@ -164,10 +182,11 @@ const failedWatchRows = computed(() => {
     !row.eligible && isCurrent(row.type))
 })
 
-function researchState(row: ResearchRow): { label: string; rank: number; risk?: boolean } {
+function researchState(row: ResearchRow, fit: boolean): { label: string; rank: number; risk?: boolean } {
   if (row.gate === 'REJECTED') return { label: held.value.has(row.code) ? '持仓风险拦截' : '风险拦截', rank: 0, risk: true }
   if (row.gate === 'WARNING') return { label: held.value.has(row.code) ? '持仓基本面复核' : '风险待复核', rank: 1, risk: true }
-  if (!row.gate || !isCurrent(row.type) || scanBusy.value)
+  if (!row.gate || !isCurrent(row.type) || scanBusy.value ||
+    (row.type === 'stocks' && !row.longModels && !(row.industry && cyclical(row.industry))))
     return { label: '待复核', rank: 7 }
   if (!row.eligible) return row.checked
     ? { label: '不符合策略', rank: 8 }
@@ -181,10 +200,11 @@ function researchState(row: ResearchRow): { label: string; rank: number; risk?: 
   }
   const current = quoteMap.value[row.code] ?? row.q
   if (!current || rules.value.quoteUsable(current, 15 * 60000) || !row.range)
-    return { label: '区间待复核', rank: 7 }
+    return { label: row.longModels ? '长期观察 · 买入估值未通过或待核验' : '区间待复核', rank: 7 }
   if (current.price < row.range.low) return { label: '跌破区间 · 复核风险', rank: 6 }
   if (current.price <= row.range.high) {
     if (row.timingReasons?.length) return { label: '进入区间 · 时机待复核', rank: 4 }
+    if (row.longModels && !fit) return { label: '长期观察 · 组合未通过或待核验', rank: 5 }
     const margin = row.financialPassed === true && row.dataVerified && row.range.high > row.range.low && current.price <= (row.range.low + row.range.high) / 2
     return { label: margin ? '高安全边际 · 区间内' : held.value.has(row.code) ? '增持观察' : '建仓观察', rank: margin ? 2 : 3 }
   }
@@ -232,12 +252,15 @@ const securityCash = computed(() => {
 })
 const rankedResearch = computed(() => {
   void signalClock.value
-  const rows = allResearch.value.map(row => ({
-    ...row, state: researchState(row), validScreen: !!row.gate && !scanBusy.value && isCurrent(row.type),
-    fit: portfolioFit(row, portfolioHoldings.value, securityCash.value), industryRank: 0, lookup: false,
-  })).sort((a, b) => a.state.rank - b.state.rank ||
+  const rows = allResearch.value.map(row => {
+    const fit = portfolioFit(row, portfolioHoldings.value, securityCash.value)
+    return { ...row, state: researchState(row, fit.pass), validScreen: !!row.gate && !scanBusy.value && isCurrent(row.type),
+      fit, industryRank: 0, lookup: false }
+  }).sort((a, b) => a.state.rank - b.state.rank ||
     Number(b.financialPassed ?? b.eligible) - Number(a.financialPassed ?? a.eligible) ||
-    (b.dividendYears ?? 0) - (a.dividendYears ?? 0) ||
+    Math.max(0, ...(b.longModels ?? []).filter(m => m.qualified).map(m => m.priorityScore ?? 0)) -
+    Math.max(0, ...(a.longModels ?? []).filter(m => m.qualified).map(m => m.priorityScore ?? 0)) ||
+    (b.dividendGrowth ?? -100) - (a.dividendGrowth ?? -100) ||
     Number(b.fit.pass) - Number(a.fit.pass) ||
     (b.fit.score ?? -1) - (a.fit.score ?? -1) ||
     (b.referenceYield ?? 0) - (a.referenceYield ?? 0) || a.code.localeCompare(b.code))
@@ -250,7 +273,8 @@ const rankedResearch = computed(() => {
   }
   return rows
 })
-const research = computed(() => rankedResearch.value.filter(row => researchKind.value === 'all' || researchKind.value === row.type))
+const research = computed(() => rankedResearch.value.filter(row => researchKind.value === 'all' || researchKind.value === row.type ||
+  (researchKind.value === 'core' && !!row.longModels) || (researchKind.value === 'cycle' && row.type === 'stocks' && !!row.industry && cyclical(row.industry))))
 const visibleResearch = computed(() => fullResearch.value ? research.value : research.value.filter(row => row.industryRank <= 3))
 const shownResearch = computed(() => {
   const rows = expandedResearch.value ? visibleResearch.value : visibleResearch.value.slice(0, 12)
@@ -272,9 +296,9 @@ const scanStats = computed(() => {
   return {
     coverage, distribution: [...distribution],
     financial: rows.filter(row => row.financialPassed).length,
-    valuation: (coverage?.valuation ?? rows.filter(row => row.type === 'stocks' && row.valuationPassed).length) + rows.filter(row => row.type !== 'stocks' && row.valuationPassed).length,
+    valuation: rows.filter(row => row.valuationPassed).length,
     fit: rows.filter(row => row.eligible && row.fit.pass).length,
-    final: rows.filter(row => row.type === 'stocks' && row.industryRank > 0 && row.eligible && row.fit.pass && row.state.rank <= 3 && row.financialPassed === true).length,
+    final: rows.filter(row => row.type === 'stocks' && row.industryRank > 0 && row.eligible && row.fit.pass && row.state.rank <= 3 && row.financialPassed === true && !!row.longModels).length,
   }
 })
 const available = computed(() => visibleResearch.value.filter(row => !tracked.value.has(row.code)
@@ -329,7 +353,18 @@ function saveSettings() {
     warning.value = '请检查筛选门槛、折扣和费率。'
     return
   }
-  if (savePreferences({ ...next, hideTop: prefs.value.hideTop })) warning.value = '设置已保存，可重新扫描。'
+  const invalid = strategyIds.some(id => {
+    const p = strategyDraft.value[id]
+    return strategyKeys.some(key => !Number.isFinite(p[key])) || p.discount < 0 || p.discount >= 100 ||
+      p.percentile < 0 || p.percentile > 100 || p.pe <= 0 || p.profitYears < 1 || p.profitYears > 15 ||
+      !Number.isInteger(p.profitYears) || p.payoutMin > p.payoutMax ||
+      strategyKeys.some(key => !['revenue', 'eps', 'dps', 'fcf'].includes(key) && p[key] < 0)
+  })
+  if (invalid) {
+    warning.value = '请检查两套长期策略的参数范围。'
+    return
+  }
+  if (savePreferences({ ...next, long: Object.fromEntries(strategyIds.map(id => [id, { ...strategyDraft.value[id] }])) as typeof strategyDraft.value, hideTop: prefs.value.hideTop })) warning.value = '设置已保存，可重新扫描。'
 }
 
 function mergePositions(rows: unknown[]) {
@@ -418,7 +453,7 @@ function exportPositions(csv = false) {
           · {{ row.reasons.join('；') }}
         </li>
       </ul>
-      <p class="stock-note">可在观察仓中编辑对应标的，再点「删除本地记录」。</p>
+      <p class="stock-note">展开标的可单个移出，切换到「观察仓」可勾选并批量删除。</p>
     </div>
     <div class="stock-filters">
       <select v-model="mode" aria-label="持仓分类">
@@ -431,6 +466,7 @@ function exportPositions(csv = false) {
       </select>
       <label class="stock-toggle"><input v-model="alertsOnly" type="checkbox"> 只看提醒</label>
       <button class="btn-quiet" type="button" :disabled="positionsAfterClear.length === positions.length" :aria-expanded="confirmClear" data-repeat-click @click="confirmClear = true">清空观察池</button>
+      <button v-if="mode === 'watch'" class="btn-quiet" type="button" :disabled="!selectedCount" @click="pendingWatchRemoval = [...selectedWatch].filter(code => removableWatch.has(code))">删除选中（{{ selectedCount }}）</button>
       <button class="btn-primary" type="button" @click="startEdit()">添加</button>
     </div>
     <div v-if="confirmClear" class="stock-form" role="group" aria-label="确认清空观察池">
@@ -441,9 +477,20 @@ function exportPositions(csv = false) {
       </div>
       <p v-if="storageNotice" class="stock-note" role="status">{{ storageNotice }}</p>
     </div>
+    <div v-if="pendingWatchRemoval.length" class="stock-form" role="group" aria-label="确认删除观察标的">
+      <p>确认从观察池移除 {{ pendingWatchRemoval.join('、') }}？</p>
+      <div class="stock-actions">
+        <button class="btn-quiet" type="button" @click="pendingWatchRemoval = []">取消删除</button>
+        <button class="btn-quiet" type="button" @click="removeWatchSelection">确认删除观察标的</button>
+      </div>
+      <p v-if="storageNotice" class="stock-note" role="status">{{ storageNotice }}</p>
+    </div>
     <p class="stock-note">显示 {{ filtered.length }} / {{ allPositions.length }} 项 · 估值与分红数据供研究核验</p>
     <p v-if="!filtered.length" class="stock-note">{{ alertsOnly ? '当前无有效提醒，可取消筛选查看全部。' : '暂无符合条件的标的。' }}</p>
     <div v-for="row in filtered" :key="row.p.code" class="stock-row">
+      <label v-if="mode === 'watch' && removableWatch.has(row.p.code)" class="stock-toggle">
+        <input v-model="selectedWatch" type="checkbox" :value="row.p.code" :aria-label="'选择 ' + row.p.code">选择 {{ row.p.code }}
+      </label>
       <details>
         <summary>
           <span><strong>{{ row.q?.name || row.p.name }}</strong><small>{{ row.p.code }} · {{ row.p.category }}</small></span>
@@ -467,6 +514,7 @@ function exportPositions(csv = false) {
         </ul>
         <div class="stock-actions">
           <button class="btn-quiet" type="button" @click="startEdit(row.p)">编辑 {{ row.p.code }}</button>
+          <button v-if="removableWatch.has(row.p.code)" class="btn-quiet" type="button" @click="pendingWatchRemoval = [row.p.code]">移出观察池 {{ row.p.code }}</button>
         </div>
       </details>
     </div>
@@ -520,7 +568,7 @@ function exportPositions(csv = false) {
           {{ scanStats.coverage.universeSize == null ? '市场名录暂不可用，已使用部分候选池' : '沪深名录 ' + scanStats.coverage.universeSize + ' 只' }}
         </p>
         <p v-if="study.etf" class="stock-note">ETF 候选 {{ study.etf.results.length }} · ETF 行情取得 {{ study.etf.results.filter(row => row.q).length }}</p>
-        <p class="stock-note">财务核验通过 {{ scanStats.financial }} · 估值核验通过 {{ scanStats.valuation }} · 组合适配通过 {{ scanStats.fit }} · 最终有效机会 {{ scanStats.final }}</p>
+        <p class="stock-note">财务核验通过 {{ scanStats.financial }} · 买入估值通过 {{ scanStats.valuation }} · 组合适配通过 {{ scanStats.fit }} · 最终有效机会 {{ scanStats.final }}</p>
         <p v-if="scanStats.distribution.length" class="stock-note">通过策略的行业分布 · {{ scanStats.distribution.map(([name, count]) => name + ' ' + count).join('、') }}</p>
       </details>
       <p v-if="!shownResearch.length && !scanBusy" class="stock-note">暂无可显示的扫描结果。</p>
@@ -530,7 +578,23 @@ function exportPositions(csv = false) {
           基本面 {{ row.type !== 'stocks' ? 'ETF 指数与主题模型' : row.financialPassed === true ? '通过' : row.financialPassed === false ? '未通过' : '待核验' }} ·
           数据核验 {{ row.dataVerified ? '资料齐备' : '待核验' }} · 风险门控 {{ row.gate ?? '待重扫' }} · 组合适配 {{ row.fit.score === null ? '待核验' : row.fit.score + ' 分' }}
           （{{ row.fit.verified }}/{{ row.fit.total }} 项有结论）</p>
-        <p v-if="row.eligible" class="stock-note">{{ row.type === 'stocks' ? '入选依据：常态分红、财务和估值达到当前策略阈值。' : '入选依据：流动性、指数估值、技术样本与政策线索满足 ETF 观察条件。' }}</p>
+        <div v-if="row.longModels">
+          <strong v-if="row.eligible && row.longModels.filter(model => model.qualified).length === 2">DUAL_QUALITY · 成长红利双优</strong>
+          <details v-for="model in row.longModels" :key="model.id" class="stock-opportunity">
+            <summary>{{ model.id }} · {{ strategyLabels[model.id] }} · {{ model.qualified ? '质量条件达标' : model.quality == null ? '待核验' : '未达标' }}</summary>
+            <p class="stock-note">长期质量 {{ model.quality ?? '待核验' }} · 优先项通过 {{ model.priorityScore ?? '待核验' }} · 估值性价比 {{ model.valuationScore ?? '待核验' }} · 历史分位 {{ percent(model.percentile) }}</p>
+            <p class="stock-note">质量分 = 达标硬条件数 ÷ 适用硬条件数 × 100；估值分 = 100 − 历史分位。</p>
+            <ul class="stock-reasons">
+              <li v-for="(c, index) in [...model.checks, ...model.priorities, ...model.valuationChecks]" :key="index">
+                {{ index >= model.checks.length + model.priorities.length ? '买入估值 · ' : index >= model.checks.length ? '优先项 · ' : '' }}{{ c.label }} {{ c.value?.toFixed(2) ?? '待核验' }}
+                · {{ c.direction === 'max' ? '上限' : '下限' }} {{ c.threshold }}
+                <template v-if="c.value !== null"> · {{ (c.direction === 'max' ? c.value <= c.threshold : c.label.includes('严格大于') ? c.value > c.threshold : c.value >= c.threshold) ? '达标' : '未达标' }}，距阈值 {{ Math.abs(c.value - c.threshold).toFixed(2) }}</template>
+              </li>
+            </ul>
+          </details>
+          <ul class="stock-reasons"><li v-for="line in row.longEvidence" :key="line">{{ line }}</li></ul>
+        </div>
+        <p v-if="row.eligible" class="stock-note">{{ row.longModels ? '入选依据：至少一套长期策略质量通过；买入仍取决于估值、时机与组合。' : row.type === 'stocks' ? (row.industry && cyclical(row.industry) ? '周期专题：沿用周期红利观察规则。' : '历史研究结果，重扫后应用长期策略。') : '入选依据：流动性、指数估值、技术样本与政策线索满足 ETF 观察条件。' }}</p>
         <p v-if="row.type === 'stocks'" class="stock-note">财报及分红来源：东方财富数据中心。行业来源：东方财富行情。股息率 = 每股分红 ÷ 股价；估算派息率 = 常态股息率 × PE。</p>
         <p v-if="row.range" class="stock-note">{{ row.range.basis }}</p>
         <p v-if="row.annualPeriod" class="stock-note">最新完整年报期 {{ row.annualPeriod }}</p>
@@ -544,6 +608,7 @@ function exportPositions(csv = false) {
         </ul>
         <details class="stock-opportunity">
           <summary>组合适配依据</summary>
+          <p v-if="row.longModels" class="stock-note">增配一手预计新增年度分红 {{ amount(row.annualDividendAdded ?? null) }}（常态每股分红 × 一手股数，税前）；历史5年每股分红增长 {{ percent(row.dividendGrowth ?? null) }}，未来增长待核验。</p>
           <p class="stock-note">得分 = 通过项数 ÷ 适用项数 × 100。持仓取同日可用行情或实际快照。ETF 主题为分组口径。<template v-if="row.returnSource">日收益来源 {{ row.returnSource }}。</template></p>
           <ul class="stock-reasons"><li v-for="factor in row.fit.factors" :key="factor.label">{{ factor.label }} · {{ factor.pass === null ? '待核验或不适用' : factor.pass ? '通过' : '未通过' }} · {{ factor.basis }}</li></ul>
         </details>
@@ -574,13 +639,21 @@ function exportPositions(csv = false) {
       </details>
     </details>
 
-    <details class="stock-fold" @toggle="event => { if ((event.target as HTMLDetailsElement).open) prefsDraft = { ...prefs } }">
+    <details class="stock-fold" @toggle="event => { if ((event.target as HTMLDetailsElement).open) openSettings() }">
       <summary>设置与导入导出 <ChevronDown class="stock-chevron" :size="16" aria-hidden="true" /></summary>
       <p class="stock-note">手工记录和设置保存在本浏览器。扫描在股票页打开时运行，上海时间 09:35、13:05、15:15。</p>
       <form class="stock-form" @submit.prevent="saveSettings">
+        <p class="stock-note">下方通用门槛沿用于周期红利和原有盯盘规则。长期核心参数按策略单独保存。</p>
         <div class="stock-fields">
           <label v-for="[key, label] in settings" :key="key">{{ label }}<input v-model.number="prefsDraft[key]" type="number" required min="0" step="any"></label>
         </div>
+        <details v-for="id in strategyIds" :key="id" class="stock-opportunity">
+          <summary>{{ strategyLabels[id] }}</summary>
+          <div class="stock-fields">
+            <label v-for="key in strategyKeys" :key="key">{{ strategyFields[key] }}<input v-model.number="strategyDraft[id][key]" type="number" required step="any"></label>
+          </div>
+          <button class="btn-quiet" type="button" @click="strategyDraft[id] = { ...strategyDefaults[id] }">恢复{{ strategyLabels[id] }}默认值</button>
+        </details>
         <button class="btn-quiet" type="submit">保存设置</button>
       </form>
       <div class="stock-actions">

@@ -347,8 +347,8 @@ function stockDividendMetrics(rows, asOf = dateCN()) {
   const sum = (xs) => xs.reduce((a, x) => a + x.dps, 0)
   for (const year of annualYears) {
     if (
-      Number(year) < Number(asOf.slice(0, 4)) - 6 ||
-      result.dividendHistory.length >= 5
+      Number(year) < Number(asOf.slice(0, 4)) - 12 ||
+      result.dividendHistory.length >= 11
     )
       break
     const yearRows = rows.filter(
@@ -429,7 +429,7 @@ function stockDividendMetrics(rows, asOf = dateCN()) {
     const consecutive = hist.filter(
       (x, i) => Number(x.year) === Number(result.dpsYear) - i,
     )
-    const samples = consecutive.map((x) => x.dps).sort((a, b) => a - b)
+    const samples = consecutive.slice(0, 5).map((x) => x.dps).sort((a, b) => a - b)
     const median =
       samples.length % 2
         ? samples[(samples.length - 1) / 2]
@@ -840,6 +840,50 @@ async function industries(codes) {
     ? batch.value.map(row => [String(row.f12), row.f100.trim()]) : []))
 }
 
+const longCache = new Map()
+async function longReports(code) {
+  const cache = longCache.get(code)
+  if (cache && Date.now() - cache.at < 6 * 3600000) return cache.value
+  const filter = '(SECURITY_CODE="' + code + '")'
+  const [financial, profile] = await Promise.allSettled([
+    dc('RPT_F10_FINANCE_MAINFINADATA', filter, 'REPORT_DATE', 48),
+    dc('RPT_F10_ORG_BASICINFO', filter, 'LISTING_DATE', 1),
+  ])
+  const value = {
+    reports: financial.status === 'fulfilled' ? financial.value.data : [],
+    profile: profile.status === 'fulfilled' ? profile.value.data.find(row => row.SECURITY_CODE === code) : undefined,
+  }
+  if (value.reports.length && value.profile) longCache.set(code, { at: Date.now(), value })
+  return value
+}
+
+const longValuationCache = new Map()
+async function longValuation(code, usePB) {
+  const key = code + ':' + usePB
+  const cached = longValuationCache.get(key)
+  if (cached && Date.now() - cached.at < 6 * 3600000) return cached.value
+  const filter = '(SECURITY_CODE="' + code + '")'
+  const report = 'RPT_VALUEANALYSIS_DET', columns = 'SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ'
+  const first = await dc(report, filter, 'TRADE_DATE', 200, 1, columns)
+  const pages = await Promise.all(Array.from({ length: Math.min(first.pages - 1, 4) }, (_, i) =>
+    dc(report, filter, 'TRADE_DATE', 200, i + 2, columns)))
+  const start = dateCN(new Date(Date.now() - 3 * 365 * 864e5))
+  const prices = new Map()
+  for (const row of [first, ...pages].flatMap(page => page.data)) {
+    const day = String(row.TRADE_DATE ?? '').slice(0, 10)
+    const value = n(usePB ? row.PB_MRQ : row.PE_TTM)
+    if (row.SECURITY_CODE === code && dayValid(day) && day >= start && day < dateCN() && value > 0)
+      prices.set(day, value)
+  }
+  const dates = [...prices.keys()].sort()
+  if (dates.length < 400 || Date.now() - Date.parse(dates.at(-1)) > 10 * 864e5 ||
+      Date.parse(dates.at(-1)) - Date.parse(dates[0]) < 2.5 * 365 * 864e5)
+    throw Error('历史估值样本不足或过期')
+  const value = { valuation: [...prices.values()], valuationFrom: dates[0], valuationTo: dates.at(-1) }
+  longValuationCache.set(key, { at: Date.now(), value })
+  return value
+}
+
 async function scan(params) {
   const capMin = Number(params.get('capMin') || 500) * 1e8,
     peMax = Number(params.get('peMax') || 15),
@@ -887,25 +931,10 @@ async function scan(params) {
     throw Error(
       '候选池' + list.length + '只，但腾讯及东方财富行情均不可用，请重试',
     )
-  const rejected = all.filter(
-    (q) =>
-      !(
-        q.cap >= capMin &&
-        q.pe > 0 &&
-        q.pe <= peMax &&
-        q.pb > 0 &&
-        q.pb <= pbMax
-      ),
-  )
-  let preliminary = all
-    .filter(
-      (q) =>
-        q.cap >= capMin &&
-        q.pe > 0 &&
-        q.pe <= peMax &&
-        q.pb > 0 &&
-        q.pb <= pbMax,
-    )
+  const core = params.get('long') === '1'
+  const clears = q => q.cap >= capMin && (core || (q.pe > 0 && q.pe <= peMax && q.pb > 0 && q.pb <= pbMax))
+  const rejected = all.filter(q => !clears(q))
+  let preliminary = all.filter(clears)
     .map((q) => {
       let dividendRows = rows.filter((r) => String(r.SECURITY_CODE) === q.code),
         partial = dividendRows.length ? dividends(dividendRows).dps : null
@@ -1879,6 +1908,7 @@ export function signalRules(prefs, getETFResult) {
   }
 
   return {
+    timingReasons: trendReasons,
     statusOf,
     signalPriority,
     isAlert,
@@ -1904,6 +1934,8 @@ export {
   scan,
   etfResearch,
   industries,
+  longReports,
+  longValuation,
   lookupETF,
   stockDividendMetrics,
   historyMetrics,

@@ -1168,7 +1168,7 @@ test.describe('E 资产', () => {
       const source = new URL(route.request().url()).searchParams.get('source') ?? ''
       const body = ['600900', '600036'].filter(code => source.includes('sh' + code)).map(code => {
         const fields = Array(51).fill('')
-        Object.assign(fields, { 1: code, 3: '26.72', 30: '20261130090000', 39: '30', 45: '1000', 46: '2' })
+        Object.assign(fields, { 1: code, 3: '26.72', 30: '20261130090000', 39: '30', 45: code === '600036' ? '100' : '1000', 46: '2' })
         return `v_sh${code}="${fields.join('~')}";`
       }).join('\n')
       return body ? route.fulfill({ body }) : route.fulfill({ status: 502 })
@@ -1184,7 +1184,7 @@ test.describe('E 资产', () => {
     await page.evaluate(() => {
       const key = Object.keys(localStorage).find(key => key.startsWith('tinynest:stocks:') && key.endsWith(':positions'))!
       const rows = JSON.parse(localStorage.getItem(key)!)
-      rows.push({ code: '600001', qty: 0, name: '缺行情观察仓' })
+      rows.push({ code: '600001', qty: 0, name: '缺行情观察仓' }, { code: '600002', qty: 0, name: '另一观察仓' })
       localStorage.setItem(key, JSON.stringify(rows))
     })
     await page.reload()
@@ -1198,7 +1198,7 @@ test.describe('E 资产', () => {
     const reminder = stocks.getByRole('status').filter({ hasText: '建议从观察池删除' })
     await expect(reminder).toContainText('1 只')
     await expect(reminder).toContainText('600036')
-    await expect(reminder).toContainText('PE 或 PB 超出策略上限')
+    await expect(reminder).toContainText('市值低于两套长期策略的准入下限')
     await expect(reminder).not.toContainText('600001')
     await expect(reminder).not.toContainText('600900')
     await stocks.getByText('扫描质量', { exact: true }).click()
@@ -1206,7 +1206,8 @@ test.describe('E 资产', () => {
     await stocks.getByLabel('查询证券代码').fill('600036')
     await stocks.getByRole('button', { name: '查询筛选条件' }).click()
     const lookup = stocks.locator('.stock-opportunity[open]').filter({ hasText: '查询 · 600036' })
-    await expect(lookup.getByText('未通过，差距 15.00', { exact: false }).first()).toBeVisible()
+    await lookup.getByText(/VALUE_GROWTH ·/).click()
+    await expect(lookup.getByText(/买入 PE .*未达标，距阈值 5.00/)).toBeVisible()
     await expect(stocks).toContainText('600036 · 观察')
     await expect(stocks).toContainText('缺行情观察仓')
     await expect(stocks).toContainText('600900 · 长线')
@@ -1215,6 +1216,18 @@ test.describe('E 资产', () => {
     await page.getByRole('button', { name: '股票', exact: true }).click()
     await expect(stocks).toContainText('600036 · 观察')
     await expect(stocks).toContainText('缺行情观察仓')
+    await stocks.locator('.stock-row summary').filter({ hasText: '600036' }).click()
+    await stocks.getByRole('button', { name: '移出观察池 600036' }).click()
+    await stocks.getByRole('button', { name: '确认删除观察标的', exact: true }).click()
+    await expect(stocks).not.toContainText('600036 · 观察')
+    await stocks.getByLabel('持仓分类').selectOption('watch')
+    await stocks.getByRole('checkbox', { name: '选择 600001' }).check()
+    await stocks.getByRole('checkbox', { name: '选择 600002' }).check()
+    await stocks.getByRole('button', { name: '删除选中（2）' }).click()
+    await stocks.getByRole('button', { name: '确认删除观察标的', exact: true }).click()
+    await expect(stocks).not.toContainText('缺行情观察仓')
+    await stocks.getByLabel('持仓分类').selectOption('monitor')
+    await expect(stocks).toContainText('600900 · 长线')
   })
 
   test('E08b 股票页保留资产快照，观察仓持久化且旧行情不触发提醒', async ({ page }) => {

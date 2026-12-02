@@ -1,8 +1,9 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  detail, etfResearch, industries, lookupETF, indices, isETF, isStockCode, marketDate, quotes, retainDetail, scan, signalRules,
+  detail, etfResearch, longReports, longValuation, industries, lookupETF, indices, isETF, isStockCode, marketDate, quotes, retainDetail, scan, signalRules,
   type ETFResult, type MarketDetail, type MarketIndex, type Position, type Preferences, type Quote, type ResearchRow, type ScanCoverage,
 } from '../services/stockMarket'
+import { cyclical, longQuality, sectorModel, strategyDefaults } from '../services/longTermStrategy'
 
 const foregroundInterval = 15_000
 const backgroundInterval = 60_000
@@ -271,29 +272,73 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     study.value.baseline[type] = [...new Set([...previousSet].filter(code => !failures.has(code)).concat(positives.map(row => row.code)))]
   }
 
-  async function scanStocks(settings: Preferences) {
+  async function assessStock(q: Quote, industry: string | undefined, settings: Preferences, preliminary = false): Promise<ResearchRow> {
     const screen = signalRules(settings, () => study.value.etf)
+    const data = preliminary ? {} : await loadDetail(q.code, q).catch(() => ({} as MarketDetail))
+    const legacy = screen.scanQualified(q, data, preliminary)
+    const base = { ...legacy, code: q.code, name: q.name, type: 'stocks' as const, q, industry }
+    if (industry && cyclical(industry)) return base
+
+    const config = settings.long ?? strategyDefaults
+    const reports = preliminary ? { reports: [] } : await longReports(q.code)
+    const today = marketDate()
+    const dps = !data.dpsCachedAt && data.dividendAsOf === today && !data.dividendWarnings?.length
+      ? data.referenceDps ?? null : null
+    const evaluate = (input: typeof reports) =>
+      longQuality(input, q, industry ?? '', config, today, data.dividendHistory ?? [], dps, data.avgAmount ?? null)
+    let result = evaluate(reports)
+    const blocked = legacy.gate === 'WARNING' || legacy.gate === 'REJECTED'
+    const eligible = result.models.some(model => model.qualified) && !blocked
+    const quoteIssue = screen.quoteUsable(q, 15 * 60_000)
+    if (!preliminary && eligible && !quoteIssue) {
+      const sector = sectorModel(industry ?? '')
+      const valuation = await longValuation(q.code, sector === '银行' || sector === '保险').catch(() => ({}))
+      result = evaluate({ ...reports, ...valuation })
+    }
+    const matching = result.models.filter(model => model.qualified)
+    const active = matching.filter(model => model.buyRange).sort((a, b) => a.buyRange!.high - b.buyRange!.high)[0]
+    const range = eligible && !quoteIssue && active?.buyRange ? {
+      ...active.buyRange,
+      label: '长期策略参考区间',
+      basis: '上限 = 现价 × min(历史分位倍数, 适用PE上限) ÷ 当前倍数；下限 = 上限 × (1 − 安全折扣)。金融采用PB分位。',
+      reasons: [],
+    } : null
+    const missing = [...new Set(result.models.flatMap(model => model.checks.filter(check => check.value === null).map(check => check.label)))]
+    if (!industry) missing.push('行业分类')
+    if (quoteIssue) missing.push(quoteIssue)
+    if (eligible && !matching.some(model => model.percentile !== null)) missing.push('历史估值分位')
+    const cap = Math.min(config.VALUE_GROWTH.cap, config.STABLE_DIVIDEND.cap)
+    const capFailed = !quoteIssue && q.cap != null && q.cap / 1e8 < cap
+    const checked = legacy.gate === 'REJECTED' || capFailed || (!preliminary && !!industry && !missing.length && !blocked)
+    return {
+      ...base, checks: [], longModels: result.models, longEvidence: result.evidence, dividendGrowth: result.dividendGrowth,
+      annualDividendAdded: dps === null ? null : dps * (q.code.startsWith('688') ? 200 : 100),
+      eligible, checked, financialPassed: eligible ? true : matching.length ? false : missing.length ? null : false,
+      gate: blocked ? legacy.gate : missing.length && !eligible && !capFailed ? 'REVIEW_REQUIRED' : 'PASS',
+      range, valuationPassed: !!range, dataVerified: eligible && !quoteIssue,
+      missing, reportPeriod: result.period || base.reportPeriod,
+      reasons: blocked ? legacy.riskReasons : eligible ? [] : capFailed ? ['市值低于两套长期策略的准入下限'] : ['长期策略条件见分项核验'],
+      timingReasons: range ? screen.timingReasons(q, data) : [],
+    }
+  }
+
+  async function scanStocks(settings: Preferences) {
+    const core = settings.long ?? strategyDefaults
     const raw = await scan(new URLSearchParams({
-      capMin: String(settings.capMin), peMax: String(settings.peMax), pbMax: String(settings.pbMax), extra: codes.value.join(','),
+      capMin: String(Math.min(settings.capMin, core.VALUE_GROWTH.cap, core.STABLE_DIVIDEND.cap)), long: '1', extra: codes.value.join(','),
     }))
     if (!mounted) return
-    study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 估值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行暂不可用' : ''}`
+    study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 市值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行暂不可用' : ''}`
     const industryMap = await industries([...raw.candidates.map(q => q.code), ...codes.value.filter(code => !isETF(code))])
     if (!mounted) return
-    const results: ResearchRow[] = raw.rejectedQuotes.map(q => ({
-      ...screen.scanQualified(q, {}, true), code: q.code, name: q.name, type: 'stocks', q, industry: industryMap[q.code],
-    }))
+    const results = await Promise.all(raw.rejectedQuotes.map(q => assessStock(q, industryMap[q.code], settings, true)))
     study.value.stocks = results
     for (let start = 0; start < raw.candidates.length && mounted; start += 6) {
-      const batch = await Promise.all(raw.candidates.slice(start, start + 6).map(async q => {
-        const data = await loadDetail(q.code, q).catch(() => ({} as MarketDetail))
-        const result = screen.scanQualified(q, data)
-        return { ...result, code: q.code, name: q.name, type: 'stocks' as const, q, industry: industryMap[q.code] }
-      }))
+      const batch = await Promise.all(raw.candidates.slice(start, start + 6).map(q => assessStock(q, industryMap[q.code], settings)))
       if (!mounted) return
       results.push(...batch)
       study.value.stocks = [...results]
-      scanProgress.value = `红利复核 ${Math.min(start + 6, raw.candidates.length)} / ${raw.candidates.length}`
+      scanProgress.value = `长期策略复核 ${Math.min(start + 6, raw.candidates.length)} / ${raw.candidates.length}`
     }
     if (mounted) {
       if (settings === prefs.value) {
@@ -310,11 +355,8 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     const [q] = await quotes([code])
     if (!q || q.code !== code) throw Error('行情源未返回该标的')
     if (isETF(code)) return { ...await lookupETF(q), checked: false }
-    const [data, industry] = await Promise.all([
-      loadDetail(code, q).catch(() => ({} as MarketDetail)),
-      industries([code]),
-    ])
-    return { ...rules.value.scanQualified(q, data), code, name: q.name, q, type: 'stocks', industry: industry[code] }
+    const industry = await industries([code])
+    return assessStock(q, industry[code], prefs.value)
   }
 
   async function scanOpportunities(force = false) {

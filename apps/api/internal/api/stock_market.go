@@ -37,7 +37,8 @@ var (
 	marketQuotePath     = regexp.MustCompile(`^/q=(?:(?:sh|sz)[0-9]{6},){0,49}(?:sh|sz)[0-9]{6}$`)
 	marketFundPath      = regexp.MustCompile(`^/fhsp_[0-9]{6}\.html$`)
 	marketValue         = regexp.MustCompile(`^[a-zA-Z0-9_,.()="<>=-]{1,550}$`)
-	marketReports       = regexp.MustCompile(`^RPT_(SHAREBONUS_DET|LICO_FN_CPD)$`)
+	marketReports       = regexp.MustCompile(`^RPT_(SHAREBONUS_DET|LICO_FN_CPD|F10_FINANCE_MAINFINADATA|F10_ORG_BASICINFO)$`)
+	marketSecurity      = regexp.MustCompile(`^\(SECURITY_CODE="[0-9]{6}"\)$`)
 	marketFilter        = regexp.MustCompile(`^\(SECURITY_CODE="[0-9]{6}"\)$|^\(EX_DIVIDEND_DATE>="[0-9-]{10}"\)\(EX_DIVIDEND_DATE<="[0-9-]{10}"\)$`)
 	marketUniverseDate  = regexp.MustCompile(`^\(TRADE_DATE='[0-9]{4}-[0-9]{2}-[0-9]{2}'\)$`)
 	marketUniverseSince = regexp.MustCompile(`^\(TRADE_DATE>='[0-9]{4}-[0-9]{2}-[0-9]{2}'\)$`)
@@ -91,9 +92,15 @@ func allowedMarketURL(raw string) (*url.URL, marketSource, bool) {
 				query.Get("pageSize") == "1" && query.Get("pageNumber") == "1"
 			paged := marketUniverseDate.MatchString(filter) && query.Get("sortColumns") == "SECURITY_CODE" &&
 				query.Get("pageSize") == "500" && marketUniversePage.MatchString(query.Get("pageNumber"))
-			if query.Get("columns") != "SECURITY_CODE,TRADE_DATE" || query.Get("sortTypes") != "-1" || (!latest && !paged) {
+			history := marketSecurity.MatchString(filter) && query.Get("sortColumns") == "TRADE_DATE" &&
+				query.Get("pageSize") == "200" && strings.Contains("12345", query.Get("pageNumber")) && len(query.Get("pageNumber")) == 1 &&
+				query.Get("columns") == "SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ"
+			universe := query.Get("columns") == "SECURITY_CODE,TRADE_DATE" && (latest || paged)
+			if query.Get("sortTypes") != "-1" || (!history && !universe) {
 				return nil, marketSource{}, false
 			}
+		} else if (report == "RPT_F10_FINANCE_MAINFINADATA" || report == "RPT_F10_ORG_BASICINFO") && !marketSecurity.MatchString(query.Get("filter")) {
+			return nil, marketSource{}, false
 		} else if !marketReports.MatchString(report) || !marketFilter.MatchString(query.Get("filter")) ||
 			!marketPage.MatchString(query.Get("pageSize")) || !marketPage.MatchString(query.Get("pageNumber")) {
 			return nil, marketSource{}, false
