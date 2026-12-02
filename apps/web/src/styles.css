@@ -545,7 +545,18 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
   flex-direction: column;
   height: min(94dvh, 900px);
   max-height: min(94dvh, 900px);
-  overflow: hidden;
+  overflow-y: auto;
+}
+.sheet.entry-sheet { padding-bottom: 0; }
+.entry-sheet > * { flex-shrink: 0; }
+.entry-sheet .keypad { display: contents; }
+.entry-sheet .keypad-grid { padding: 10px 12px; }
+.entry-sheet .keypad-done {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  border-radius: 0;
 }
 .entry-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px 16px; }
 .entry-head .segmented { flex: 1; }
@@ -791,18 +802,7 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
   }
 
   dialog[open] { position: fixed; inset: 0; }
-  .sheet.entry-sheet { padding-bottom: 0; }
-  .entry-sheet > * { flex-shrink: 0; }
   .entry-sheet .entry-categories { flex: 0 0 auto; min-height: 0; overflow: visible; }
-  .entry-sheet .keypad { display: contents; }
-  .entry-sheet .keypad-grid { padding: 10px 12px; }
-  .entry-sheet .keypad-done {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    margin-top: auto;
-    border-radius: 0;
-  }
 }
 
 /* ---------- reduced motion ---------- */

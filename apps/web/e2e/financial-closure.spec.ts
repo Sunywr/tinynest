@@ -330,6 +330,16 @@ test('短屏浮窗铺满视口且无需滚动即可点击保存', async ({ page 
 // ------------------------------------------------------------ B 记账面板
 
 test.describe('B 记账面板', () => {
+  test('桌面短窗口打开记账时，完成按钮完整显示并固定在浮窗底部', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 640 })
+    await gotoBills(page)
+    const dialog = await openEntrySheet(page)
+    const done = dialog.getByRole('button', { name: '完成' })
+    await expect(done).toBeInViewport({ ratio: 1 })
+    await dialog.evaluate(element => { element.scrollTop = element.scrollHeight })
+    await expect(done).toBeInViewport({ ratio: 1 })
+  })
+
   test('B01 中间记一笔键打开记账面板，默认支出且金额为 0', async ({ page }) => {
     await gotoBills(page)
     const dialog = await openEntrySheet(page)
