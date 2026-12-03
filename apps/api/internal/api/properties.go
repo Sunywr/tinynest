@@ -228,8 +228,10 @@ func propertyPlan(record propertyRecord) []propertyInstallment {
 }
 
 type propertyLoanSummary struct {
-	Name      string `json:"name"`
-	Principal int64  `json:"principal_minor"`
+	Name        string `json:"name"`
+	Principal   int64  `json:"principal_minor"`
+	NextDue     string `json:"next_due,omitempty"`
+	NextPayment int64  `json:"next_payment_minor"`
 }
 
 type propertySummary struct {
@@ -255,16 +257,16 @@ func summarizeProperty(item propertyRecord, today string) propertySummary {
 	for index, loan := range item.Loans {
 		summary.Loans[index].Name = loan.Name
 	}
-	seen := make([]bool, len(item.Loans))
 	for _, row := range propertyPlan(item) {
 		if row.On < today {
 			continue
 		}
-		if !seen[row.Loan] {
-			principal := row.Principal + row.Remaining
-			summary.Loans[row.Loan].Principal = principal
-			summary.Principal += principal
-			seen[row.Loan] = true
+		loan := &summary.Loans[row.Loan]
+		if loan.NextDue == "" {
+			loan.NextDue = row.On
+			loan.NextPayment = row.Principal + row.Interest
+			loan.Principal = row.Principal + row.Remaining
+			summary.Principal += loan.Principal
 		}
 		if row.Cash > 0 && summary.FirstCashDue == "" {
 			summary.FirstCashDue = row.On

@@ -191,10 +191,10 @@ func TestPropertyCalibrationRebuildsFuturePayments(t *testing.T) {
 	}
 }
 
-func TestPropertySummarySeparatesLoanPrincipal(t *testing.T) {
+func TestPropertySummarySeparatesLoanPrincipalAndNextPayments(t *testing.T) {
 	item := propertyRecord{propertyInput: propertyInput{FundAsOf: "2026-11-01", Loans: []propertyLoan{
 		{Name: "商贷", Principal: 160000000, Months: 2, FirstDue: "2026-11-10", Method: "equal_payment"},
-		{Name: "公积金贷", Principal: 80000000, Months: 2, FirstDue: "2026-12-10", Method: "equal_payment"},
+		{Name: "公积金贷", Principal: 80000000, Months: 2, FirstDue: "2026-12-20", Method: "equal_payment"},
 		{Name: "已结清贷款", Principal: 10000, Months: 1, FirstDue: "2026-11-10", Method: "equal_payment"},
 	}}}
 	summary := summarizeProperty(item, "2026-12-03")
@@ -204,8 +204,10 @@ func TestPropertySummarySeparatesLoanPrincipal(t *testing.T) {
 	}
 	var result struct {
 		Loans []struct {
-			Name      string `json:"name"`
-			Principal int64  `json:"principal_minor"`
+			Name        string `json:"name"`
+			Principal   int64  `json:"principal_minor"`
+			NextDue     string `json:"next_due"`
+			NextPayment int64  `json:"next_payment_minor"`
 		} `json:"loans"`
 	}
 	if err := json.Unmarshal(payload, &result); err != nil {
@@ -213,7 +215,10 @@ func TestPropertySummarySeparatesLoanPrincipal(t *testing.T) {
 	}
 	if len(result.Loans) != 3 || result.Loans[0].Name != "商贷" || result.Loans[1].Name != "公积金贷" ||
 		result.Loans[0].Principal != 80000000 || result.Loans[1].Principal != 80000000 ||
-		result.Loans[2].Principal != 0 || summary.Principal != 160000000 {
+		result.Loans[2].Principal != 0 || summary.Principal != 160000000 ||
+		result.Loans[0].NextDue != "2026-12-10" || result.Loans[0].NextPayment != 80000000 ||
+		result.Loans[1].NextDue != "2026-12-20" || result.Loans[1].NextPayment != 40000000 ||
+		result.Loans[2].NextDue != "" || result.Loans[2].NextPayment != 0 || summary.NextPayment != 80000000 {
 		t.Fatalf("unexpected property summary: %s", payload)
 	}
 }

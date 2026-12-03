@@ -73,7 +73,7 @@ const loanOverview = computed(() => {
   }
   return (selected.value?.property.loans ?? []).map((loan, index) => {
     const row = nextByLoan.get(index)
-    return { name: loan.name, on: row?.on, principal: row ? row.principal_minor + row.remaining_minor : 0 }
+    return { name: loan.name, on: row?.on, principal: row ? row.principal_minor + row.remaining_minor : 0, payment: row && row.principal_minor + row.interest_minor }
   })
 })
 const loanEvents = computed(() => (selected.value?.property.loans ?? []).flatMap((loan, index) =>
@@ -316,7 +316,17 @@ function commit() {
             </td>
             <td>{{ formatMinor(item.fund_balance_minor) }}</td>
             <td><template v-if="item.first_cash_due">{{ item.first_cash_due }}<br>{{ formatMinor(item.first_cash_minor) }}</template><span v-else>预计无需补款</span></td>
-            <td><template v-if="item.next_due">{{ item.next_due }}<br>{{ formatMinor(item.next_payment_minor) }}</template><span v-else>—</span></td>
+            <td>
+              <dl v-if="item.loans?.length" class="property-payment-list">
+                <div v-for="(loan, index) in item.loans" :key="index">
+                  <dt>{{ loan.name }}</dt>
+                  <dd v-if="loan.next_due"><time :datetime="loan.next_due">{{ loan.next_due }}</time><strong>{{ formatMinor(loan.next_payment_minor) }}</strong></dd>
+                  <dd v-else>—</dd>
+                </div>
+              </dl>
+              <template v-else-if="item.next_due">{{ item.next_due }}<br>{{ formatMinor(item.next_payment_minor) }}</template>
+              <span v-else>—</span>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -405,9 +415,9 @@ function commit() {
       </table>
       <div v-if="loanOverview.length" class="record-table-scroll">
         <table class="record-table" aria-label="贷款概况">
-          <thead><tr><th>贷款</th><th>预计剩余本金</th><th>下次还款日</th></tr></thead>
+          <thead><tr><th>贷款</th><th>预计剩余本金</th><th>下次还款日</th><th>下次月供</th></tr></thead>
           <tbody><tr v-for="(loan, index) in loanOverview" :key="index">
-            <th scope="row">{{ loan.name }}</th><td>{{ formatMinor(loan.principal) }}</td><td>{{ loan.on || '—' }}</td>
+            <th scope="row">{{ loan.name }}</th><td>{{ formatMinor(loan.principal) }}</td><td>{{ loan.on || '—' }}</td><td>{{ loan.payment == null ? '—' : formatMinor(loan.payment) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -506,6 +516,10 @@ function commit() {
 .asset-detail-card { padding: 12px clamp(14px, 2vw, 20px); }
 .property-balance-list { display: grid; grid-template-columns: auto auto; gap: 4px 10px; margin: 0; }
 .property-balance-list dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.property-payment-list { display: grid; gap: 5px; margin: 0; }
+.property-payment-list > div, .property-payment-list dd { display: flex; justify-content: space-between; gap: 8px; }
+.property-payment-list dd { margin: 0; }
+.property-payment-list time { color: var(--muted); }
 .property-key-values th { width: 46%; }
 .property-key-values td { white-space: normal; overflow-wrap: anywhere; }
 .property-trigger, .property-header, .property-actions { display: flex; align-items: center; gap: 10px; }

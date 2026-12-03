@@ -2343,6 +2343,7 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   expect(category.status()).toBe(201)
   const today = shanghaiDate()
   const firstDue = shanghaiDate(10)
+  const commercialDue = shanghaiDate(12)
   const created = await page.request.post('/api/v1/properties', {
     headers: writeHeaders(csrf),
     data: {
@@ -2353,7 +2354,7 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
       ],
       loans: [
         { name: '公积金贷', principal_minor: 80_000_000, rate_bp: 260, months: 240, first_due: firstDue, method: 'equal_payment' },
-        { name: '商贷', principal_minor: 160_000_000, rate_bp: 360, months: 360, first_due: firstDue, method: 'equal_principal' },
+        { name: '商贷', principal_minor: 160_000_000, rate_bp: 360, months: 360, first_due: commercialDue, method: 'equal_principal' },
       ],
     },
   })
@@ -2361,6 +2362,11 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await page.goto('/assets')
   const summaryTable = page.getByRole('table', { name: '房产摘要' })
   await expect(summaryTable.getByRole('cell', { name: /公积金贷.*¥800,000.00.*商贷.*¥1,600,000.00/ })).toBeVisible()
+  const dueSummary = summaryTable.locator('tbody td').last()
+  await expect(dueSummary.locator('dl > div')).toHaveText([
+    new RegExp(`公积金贷.*${firstDue}.*¥4,278\\.31`),
+    new RegExp(`商贷.*${commercialDue}.*¥9,244\\.45`),
+  ])
   await summaryTable.screenshot({ path: testInfo.outputPath('property-summary.png'), animations: 'disabled' })
   await page.getByRole('button', { name: '房产', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '房产管理' })
