@@ -16,7 +16,7 @@ import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
 import { api, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
-import { formatBasisPoints, formatDividendYield, formatMinor, dateLabel } from '../services/format'
+import { formatBasisPoints, formatCompactQuantity, formatDividendYield, formatMinor, dateLabel } from '../services/format'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
 
@@ -333,6 +333,10 @@ onMounted(() => void load())
             <span><small>收益 · <b :class="returnTone(holding.total_return_minor)">{{ formatBasisPoints(holding.total_return_bp) }}</b></small>
               <strong :class="returnTone(holding.total_return_minor)">{{ formatMinor(holding.total_return_minor) }}</strong>
               <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small></span>
+            <span class="holding-quantity">
+              <small>{{ wealth ? '份额' : '股数' }}</small>
+              <strong>{{ formatCompactQuantity(holding.quantity_micros) }}</strong>
+            </span>
             <button type="button" class="holding-yield" aria-haspopup="dialog" :aria-label="`查看 ${holding.name} 股息率`"
               @click="yieldDialog?.open(holding)">
               <small class="holding-yield-label">累计分红 · 总股息率</small>
@@ -548,7 +552,7 @@ onMounted(() => void load())
   border: 0;
   text-align: start;
 }
-.asset-detail-item.holding-row { grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr)) auto; }
+.asset-detail-item.holding-row { grid-template-columns: minmax(0, 1.2fr) repeat(4, minmax(0, 1fr)) auto; }
 .holding-yield {
   min-width: 0;
   min-height: var(--touch-min);
@@ -564,6 +568,7 @@ onMounted(() => void load())
 .holding-yield .holding-yield-unavailable { display: none; }
 @media (max-width: 480px) {
   .asset-detail-item.holding-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .asset-detail-item > .holding-quantity { text-align: start; }
   .holding-yield { grid-column: 2; }
   .holding-yield .holding-yield-label,
   .holding-yield .holding-yield-desktop { display: none; }

@@ -91,6 +91,20 @@ export function formatDividendYield(bp: number | null | undefined): string {
   return bp == null ? '—' : `${(bp / 100).toFixed(2)}%`
 }
 
+export function formatCompactQuantity(micros: number): string {
+  const quantity = micros / 1_000_000
+  const magnitude = Math.abs(quantity)
+  if (magnitude > 10_000) {
+    return quantityFormatter.format(quantity / 10_000) + '万'
+  }
+  if (magnitude > 1_000) {
+    return quantityFormatter.format(quantity / 1_000) + '千'
+  }
+  return quantity.toLocaleString('zh-CN', { maximumFractionDigits: 6 })
+}
+
+const quantityFormatter = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+
 export function percentOf(part: number, total: number): number {
   if (!total) return 0
   return Math.round((part / total) * 100)

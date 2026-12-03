@@ -1086,6 +1086,7 @@ test.describe('E 资产', () => {
   test('E08 投资资产卡片展示归属、市值和持仓明细', async ({ page }) => {
     const overview = sampleInvestmentOverview()
     Object.assign(overview.accounts[0].holdings[0], {
+      quantity_micros: 12_500_000_000,
       recorded_dividend_yield_bp: 400,
       manual_dividend_yield_bp: 300,
       dividend_years: [
@@ -1127,6 +1128,7 @@ test.describe('E 资产', () => {
     await expect(holding).toContainText('¥600.00')
     await expect(holding).toContainText('¥120.00')
     await expect(holding).toContainText('24%')
+    await expect(holding.locator('.holding-quantity')).toHaveText('股数1.25万')
     const yieldButton = holding.getByRole('button', { name: '查看 长江电力 股息率' })
     await expect(yieldButton.getByText('累计分红 · 总股息率')).toBeHidden()
     await expect(yieldButton).toHaveText('¥12.00 · 2.40%', { useInnerText: true })
