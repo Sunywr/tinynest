@@ -8,6 +8,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"tinynest/api/internal/db"
+	"tinynest/api/internal/money"
 )
 
 type propertyLoan struct {
@@ -22,10 +25,11 @@ type propertyLoan struct {
 }
 
 type propertyPrepayment struct {
-	On             string `json:"on"`
-	Amount         int64  `json:"amount_minor"`
-	Strategy       string `json:"strategy"`
-	MonthlyPayment int64  `json:"monthly_payment_minor,omitempty"`
+	On                 string `json:"on"`
+	Amount             int64  `json:"amount_minor"`
+	Strategy           string `json:"strategy"`
+	MonthlyPayment     int64  `json:"monthly_payment_minor,omitempty"`
+	RemainingPrincipal *int64 `json:"remaining_principal_minor,omitempty"`
 }
 
 type propertyFund struct {
@@ -130,11 +134,14 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 		}
 		for event < len(loan.Prepayments) && loan.Prepayments[event].On <= due {
 			prepay := loan.Prepayments[event]
-			if prepay.Amount > balance {
+			if prepay.Strategy == "calibrate" && prepay.RemainingPrincipal != nil {
+				balance = *prepay.RemainingPrincipal
+			} else if prepay.Amount > balance {
 				return nil, 0, false
+			} else {
+				balance -= prepay.Amount
 			}
-			balance -= prepay.Amount
-			if prepay.Strategy == "custom_payment" {
+			if prepay.Strategy == "custom_payment" || prepay.Strategy == "calibrate" {
 				payment = prepay.MonthlyPayment
 				fixedPayment = true
 				horizon = month + 480
@@ -364,7 +371,7 @@ func validPropertyFunds(funds []propertyFund) bool {
 
 var errPropertyConflict = errors.New("property revision conflict")
 
-func (a *API) saveProperty(r *http.Request, p Principal, item *propertyRecord, action string) error {
+func (a *API) saveProperty(r *http.Request, p Principal, item *propertyRecord, action string, post func(*sql.Tx) error) error {
 	ctx := r.Context()
 	payload, err := json.Marshal(item.propertyInput)
 	if err != nil {
@@ -383,6 +390,11 @@ func (a *API) saveProperty(r *http.Request, p Principal, item *propertyRecord, a
 		if count != 1 {
 			return errPropertyConflict
 		}
+		if post != nil {
+			if err := post(tx); err != nil {
+				return err
+			}
+		}
 		return audit(ctx, tx, p, action, "property", item.ID, "{}")
 	})
 	if err == nil {
@@ -391,9 +403,36 @@ func (a *API) saveProperty(r *http.Request, p Principal, item *propertyRecord, a
 	return err
 }
 
+var errPropertyPaymentAccount = errors.New("请选择有效的现金扣款账户和支出分类")
+
+func (a *API) bookPropertyPrepayment(r *http.Request, tx *sql.Tx, p Principal, v transactionValues, transactionID string) error {
+	ctx := r.Context()
+	account, err := loadActiveAccount(ctx, tx, p.HouseholdID, *v.AccountID)
+	if err != nil || account.Kind != "cash" {
+		return errPropertyPaymentAccount
+	}
+	entryID := newID("je")
+	entry, err := a.buildTransactionEntry(ctx, tx, p.HouseholdID, v, transactionID, entryID)
+	if err != nil {
+		return errPropertyPaymentAccount
+	}
+	if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
+		return err
+	}
+	if err := insertTransactionRow(ctx, tx, p.HouseholdID, v, transactionID, entryID, "", p.Username); err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, p, "create_transaction", "transaction", transactionID, "{}"); err != nil {
+		return err
+	}
+	return enqueuePFMLedgerEvent(ctx, tx, p.HouseholdID, "create", transactionID, "")
+}
+
 func writePropertySaveError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errPropertyConflict) {
 		writeErr(w, 409, "conflict", "房产计划已更新，请刷新后重试")
+	} else if errors.Is(err, errPropertyPaymentAccount) {
+		writeErr(w, 400, "invalid_request", err.Error())
 	} else {
 		internalErr(w, err)
 	}
@@ -435,7 +474,7 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		item.FundAsOf, item.Funds = in.FundAsOf, in.Funds
-		if err := a.saveProperty(r, p, &item, "update_property_funds"); err != nil {
+		if err := a.saveProperty(r, p, &item, "update_property_funds", nil); err != nil {
 			writePropertySaveError(w, err)
 			return
 		}
@@ -445,29 +484,45 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 
 	var in struct {
 		propertyPrepayment
-		Loan     int   `json:"loan"`
-		Revision int64 `json:"revision"`
-		Commit   bool  `json:"commit"`
+		Loan       int    `json:"loan"`
+		Revision   int64  `json:"revision"`
+		Commit     bool   `json:"commit"`
+		AccountID  string `json:"account_id"`
+		CategoryID string `json:"category_id"`
 	}
-	if decode(r, &in) != nil || in.Loan < 0 || in.Loan >= len(item.Loans) || !validDate(in.On) || in.Amount <= 0 ||
+	if decode(r, &in) != nil || in.Loan < 0 || in.Loan >= len(item.Loans) || !validDate(in.On) ||
 		in.On < "1900-01-01" || (in.Commit && in.On > a.businessDate()) ||
-		(in.Strategy != "reduce_term" && in.Strategy != "reduce_payment" && in.Strategy != "custom_payment") {
+		(in.Strategy != "reduce_term" && in.Strategy != "reduce_payment" && in.Strategy != "custom_payment" && in.Strategy != "calibrate") {
 		writeErr(w, 400, "invalid_request", "请检查贷款、日期、金额和重算方式；实际还款不能晚于今天")
 		return
 	}
-	if in.MonthlyPayment > propertyAmountLimit ||
-		(in.Strategy == "custom_payment" && in.MonthlyPayment <= 0) ||
-		(in.Strategy != "custom_payment" && in.MonthlyPayment != 0) {
-		writeErr(w, 400, "invalid_request", "请检查自定义月供金额")
-		return
+	calibration := in.Strategy == "calibrate"
+	if calibration {
+		if !in.Commit || in.Amount != 0 || in.RemainingPrincipal == nil || *in.RemainingPrincipal < 0 ||
+			*in.RemainingPrincipal > propertyAmountLimit || in.MonthlyPayment < 0 || in.MonthlyPayment > propertyAmountLimit ||
+			(*in.RemainingPrincipal > 0 && in.MonthlyPayment == 0) {
+			writeErr(w, 400, "invalid_request", "请检查生效日期、剩余本金和月供")
+			return
+		}
+	} else {
+		custom := in.Strategy == "custom_payment"
+		if in.Amount <= 0 || in.RemainingPrincipal != nil || in.MonthlyPayment > propertyAmountLimit ||
+			(custom && in.MonthlyPayment <= 0) || (!custom && in.MonthlyPayment != 0) {
+			writeErr(w, 400, "invalid_request", "请检查提前还款金额和自定义月供")
+			return
+		}
+		if in.Commit && (in.AccountID == "" || in.CategoryID == "") {
+			writePropertySaveError(w, errPropertyPaymentAccount)
+			return
+		}
 	}
 	if in.Revision != item.Revision {
 		writeErr(w, 409, "conflict", "房产计划已更新，请刷新后重试")
 		return
 	}
 	loan := &item.Loans[in.Loan]
-	if n := len(loan.Prepayments); n > 0 && in.On <= loan.Prepayments[n-1].On {
-		writeErr(w, 400, "invalid_request", "提前还款日期须晚于该贷款上一次已记录的提前还款")
+	if n := len(loan.Prepayments); n > 0 && (in.On < loan.Prepayments[n-1].On || (!calibration && in.On == loan.Prepayments[n-1].On)) {
+		writeErr(w, 400, "invalid_request", "生效日期不能早于贷款最近一次调整，实际提前还款须晚于该日期")
 		return
 	}
 	_, before, _ := propertyLoanPlan(*loan, in.Loan)
@@ -475,18 +530,40 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 	_, after, ok := propertyLoanPlan(*loan, in.Loan)
 	if !ok {
 		message := "提前还款金额超过剩余本金或日期晚于结清"
-		if in.Strategy == "custom_payment" {
+		if calibration {
+			message = "生效日期须在结清前，月供须覆盖利息并能在480个月内还清"
+		} else if in.Strategy == "custom_payment" {
 			message = "请检查提前还款金额和日期，自定义月供须覆盖利息并能在480个月内还清"
 		}
 		writeErr(w, 400, "invalid_request", message)
 		return
 	}
-	if in.Commit {
-		if err := a.saveProperty(r, p, &item, "record_property_prepayment"); err != nil {
+	if calibration {
+		if err := a.saveProperty(r, p, &item, "calibrate_property_loan", nil); err != nil {
 			writePropertySaveError(w, err)
 			return
 		}
+		writeJSON(w, 200, propertyView(item, nil))
+		return
 	}
 	savedInterest := before - after
-	writeJSON(w, 200, propertyView(item, &savedInterest))
+	if !in.Commit {
+		writeJSON(w, 200, propertyView(item, &savedInterest))
+		return
+	}
+	transactionID := newID("tx")
+	note := "提前还贷 · " + item.Name + " · " + loan.Name
+	values := transactionValues{
+		Type: "expense", Amount: money.Minor(in.Amount), OccurredOn: in.On,
+		AccountID: &in.AccountID, CategoryID: &in.CategoryID, Note: &note,
+	}
+	if err := a.saveProperty(r, p, &item, "record_property_prepayment", func(tx *sql.Tx) error {
+		return a.bookPropertyPrepayment(r, tx, p, values, transactionID)
+	}); err != nil {
+		writePropertySaveError(w, err)
+		return
+	}
+	view := propertyView(item, &savedInterest)
+	view["transaction_id"] = transactionID
+	writeJSON(w, 200, view)
 }

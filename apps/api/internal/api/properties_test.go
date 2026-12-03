@@ -27,10 +27,37 @@ func TestPropertyPlanAndPrepayment(t *testing.T) {
 		t.Fatal("simulation must shorten the plan without saving")
 	}
 	request["commit"] = true
+	accountID := c.mustOK("POST", "/api/v1/accounts", map[string]any{"name": "房贷扣款", "kind": "cash", "opening_minor": 10000})["id"]
+	categoryID := c.firstCategory("expense")
+	request["account_id"] = "missing"
+	request["category_id"] = categoryID
+	if code, _ := c.do("POST", path+"/prepayment", request); code != 400 {
+		t.Fatalf("invalid payment account status = %d", code)
+	}
+	if current := c.mustOK("GET", path, nil); number(current["property"].(map[string]any)["revision"]) != 1 {
+		t.Fatal("invalid expense did not roll back the loan update")
+	}
+	request["account_id"] = accountID
 	if today < "2026-10-15" {
 		t.Fatal("test clock too early")
 	}
 	actual := c.mustOK("POST", path+"/prepayment", request)
+	if actual["transaction_id"] == nil {
+		t.Fatal("confirmed prepayment must book an expense")
+	}
+	if code, _ := c.do("POST", path+"/prepayment", request); code != 409 {
+		t.Fatalf("repeat commit status = %d", code)
+	}
+	var count int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM transactions WHERE type='expense' AND status='posted'
+		AND amount_minor=3000 AND occurred_on='2026-10-15' AND category_id=? AND account_id=?`,
+		categoryID, accountID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected exactly one expense, got %d (%v)", count, err)
+	}
+	accounts := v012Rows(t, c.mustOK("GET", "/api/v1/accounts", nil))
+	if len(accounts) != 1 || number(accounts[0]["balance_minor"]) != 7000 {
+		t.Fatalf("expected the cash balance to decrease by 3000: %v", accounts)
+	}
 	if number(actual["property"].(map[string]any)["revision"]) != 2 || len(c.mustOK("GET", path, nil)["plan"].([]any)) != 2 {
 		t.Fatal("committed prepayment must persist and advance revision")
 	}
@@ -128,8 +155,35 @@ func TestPropertyCustomMonthlyPayment(t *testing.T) {
 		t.Fatal("simulation modified the saved plan")
 	}
 	request["commit"] = true
+	request["account_id"] = c.mustOK("POST", "/api/v1/accounts", map[string]any{"name": "房贷扣款", "kind": "cash"})["id"]
+	request["category_id"] = c.mustOK("POST", "/api/v1/categories", map[string]any{"name": "房贷支出", "kind": "expense"})["id"]
 	c.mustOK("POST", path+"/prepayment", request)
 	if len(c.mustOK("GET", path, nil)["plan"].([]any)) != len(rows) {
 		t.Fatal("saved plan differs from simulation")
+	}
+}
+
+func TestPropertyCalibrationRebuildsFuturePayments(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	created := c.mustOK("POST", "/api/v1/properties", propertyInput{
+		Name: "home", FundAsOf: "2026-09-01",
+		Loans: []propertyLoan{{Name: "loan", Principal: 12000, Months: 4, FirstDue: "2026-09-30", Method: "equal_payment"}},
+	})
+	path := "/api/v1/properties/" + created["id"].(string)
+	out := c.mustOK("POST", path+"/prepayment", map[string]any{
+		"revision": 1, "loan": 0, "on": "2026-10-15", "strategy": "calibrate",
+		"remaining_principal_minor": 8000, "monthly_payment_minor": 5000, "commit": true,
+	})
+	rows := out["plan"].([]any)
+	if len(rows) != 3 || number(rows[0].(map[string]any)["principal_minor"]) != 3000 ||
+		number(rows[1].(map[string]any)["principal_minor"]) != 5000 || number(rows[2].(map[string]any)["principal_minor"]) != 3000 ||
+		out["transaction_id"] != nil {
+		t.Fatalf("unexpected calibration: %v", out)
+	}
+	var count int
+	if err := database.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("calibration posted a transaction: %d, %v", count, err)
 	}
 }

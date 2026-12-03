@@ -2329,6 +2329,16 @@ test.describe('J 账单明细补录', () => {
 
 test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, testInfo) => {
   const csrf = await signIn(page)
+  const account = await page.request.post('/api/v1/accounts', {
+    headers: writeHeaders(csrf),
+    data: { name: '房贷扣款账户', kind: 'cash', opening_minor: 40_000_000 },
+  })
+  expect(account.status()).toBe(201)
+  const category = await page.request.post('/api/v1/categories', {
+    headers: writeHeaders(csrf),
+    data: { name: '房贷支出', kind: 'expense' },
+  })
+  expect(category.status()).toBe(201)
   const today = shanghaiDate()
   const firstDue = shanghaiDate(10)
   const created = await page.request.post('/api/v1/properties', {
@@ -2360,6 +2370,11 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await expect(rows).toHaveCount(12)
   await expect(dialog.getByRole('cell', { name: '公积金贷', exact: true })).toHaveCount(0)
   await expect(dialog.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(12)
+  const confirm = dialog.getByRole('button', { name: '确认记录实际提前还款' })
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole('combobox', { name: '扣款账户' }).selectOption({ label: '房贷扣款账户' })
+  await dialog.getByRole('combobox', { name: '支出分类' }).selectOption({ label: '房贷支出' })
+  await expect(confirm).toBeEnabled()
   await page.setViewportSize({ width: 1000, height: 1520 })
   await dialog.screenshot({ path: testInfo.outputPath('property-preview.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -2373,4 +2388,26 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   expect(await dialog.evaluate(el => el.scrollWidth)).toBe(await dialog.evaluate(el => el.clientWidth))
   await dialog.getByRole('button', { name: '清除试算' }).click()
   await expect(dialog.getByRole('cell', { name: '商贷', exact: true }).first()).toBeVisible()
+  await loan.selectOption({ label: '商贷' })
+  await page.waitForTimeout(450)
+  await dialog.getByRole('button', { name: '试算', exact: true }).click()
+  await expect(confirm).toBeEnabled()
+  const booked = page.waitForResponse(response =>
+    response.url().endsWith('/prepayment') && response.request().postDataJSON().commit)
+  await confirm.click()
+  const result = await booked
+  expect(result.ok()).toBeTruthy()
+  expect((await result.json()).transaction_id).toBeTruthy()
+  await expect(dialog.getByText('已记录提前还款、生成支出流水并更新还款计划')).toBeVisible()
+
+  await dialog.getByRole('button', { name: '调整月供与剩余本金' }).click()
+  await dialog.getByRole('combobox', { name: '贷款', exact: true }).selectOption({ label: '商贷' })
+  await dialog.getByLabel('剩余应还本金（元）').fill('1299999.99')
+  await dialog.getByLabel('实际月供（元，本息合计）').fill('10000.01')
+  await page.setViewportSize({ width: 1000, height: 850 })
+  await dialog.screenshot({ path: testInfo.outputPath('property-calibration.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: '保存调整' }).click()
+  await expect(dialog.getByText('已调整月供和剩余本金，还款计划已更新')).toBeVisible()
+  const commercialRow = rows.filter({ has: page.getByRole('cell', { name: '商贷', exact: true }) }).first()
+  await expect(commercialRow).toContainText('¥10,000.01')
 })

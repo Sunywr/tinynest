@@ -384,7 +384,7 @@ export type InvestmentTopHolding = {
   dividend_yield_bp: number
 }
 export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
-export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment'; monthly_payment_minor?: number }
+export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment' | 'calibrate'; monthly_payment_minor?: number; remaining_principal_minor?: number }
 export type PropertyLoan = {
   name: string; principal_minor: number; rate_bp: number; months: number; first_due: string
   method: 'equal_payment' | 'equal_principal'; prepayments?: PropertyPrepayment[] | null
@@ -401,7 +401,7 @@ export type PropertySummary = {
   fund_balance_minor: number; next_due?: string; next_payment_minor: number
   first_cash_due?: string; first_cash_minor: number
 }
-export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number }
+export type PropertyPlan = { property: PropertyRecord; plan: PropertyInstallment[]; interest_saved_minor?: number; transaction_id?: string }
 
 export type DividendReminder = {
   id: string; account_id: string; holding_id: string; name: string; symbol: string
@@ -598,7 +598,7 @@ export const api = {
   createProperty: (body: PropertyInput) => post<PropertyRecord>('/properties', body),
   updatePropertyFunds: (id: string, body: Pick<PropertyRecord, 'revision' | 'fund_as_of' | 'funds'>) =>
     patch<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/funds', body),
-  propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean }) =>
+  propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean; account_id?: string; category_id?: string }) =>
     post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
   accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc') => get<AccountsOverview>(

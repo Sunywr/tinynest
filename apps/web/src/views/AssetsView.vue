@@ -393,7 +393,7 @@ onMounted(() => void load())
       </dialog>
     </template>
 
-    <PropertyPanel :can-write="canWrite" />
+    <PropertyPanel :can-write="canWrite" @booked="load()" />
 
     <template v-if="plan && plan.cards.length && !error">
       <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { CalendarDays, ChevronRight, Coins, PiggyBank, X } from 'lucide-vue-next'
-import { api, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertySummary } from '../services/api'
+import { api, type Account, type Category, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertySummary } from '../services/api'
 import { formatMinor } from '../services/format'
 
-defineProps<{ canWrite: boolean }>()
+const props = defineProps<{ canWrite: boolean }>()
+const emit = defineEmits<{ booked: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const properties = ref<PropertySummary[]>([])
 const summaryLoading = ref(true)
@@ -20,10 +21,15 @@ const confirmed = ref<(PropertyPrepayment & { loan: number; revision: number; co
 const busy = ref(false)
 const error = ref('')
 const today = ref('')
-const mode = ref<'create' | 'funds' | ''>('')
+const mode = ref<'create' | 'funds' | 'calibrate' | ''>('')
+const notice = ref('')
+const accounts = ref<Account[]>([])
+const categories = ref<Category[]>([])
+const booking = reactive({ account: '', category: '' })
+const calibration = reactive({ loan: 0, on: '', principal: '', payment: '' })
 const page = ref(1)
 const draft = reactive<PropertyInput>({ name: '', fund_as_of: '', funds: [], loans: [] })
-const prepayment = reactive({ loan: 0, on: '', amount: '', monthlyPayment: '', strategy: 'reduce_term' as PropertyPrepayment['strategy'] })
+const prepayment = reactive({ loan: 0, on: '', amount: '', monthlyPayment: '', strategy: 'reduce_term' as Exclude<PropertyPrepayment['strategy'], 'calibrate'> })
 const previewRows = computed(() => {
   const request = confirmed.value
   return request ? preview.value?.plan.filter(row => row.loan === request.loan) ?? [] : []
@@ -71,6 +77,7 @@ async function run(task: () => Promise<void>) {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  notice.value = ''
   try { await task() }
   catch (e) { error.value = e instanceof Error ? e.message : '操作失败' }
   finally { busy.value = false }
@@ -130,6 +137,7 @@ async function showDetails(id: string) {
   const version = ++detailVersion
   selectedId.value = id
   error.value = ''
+  notice.value = ''
   const cached = details.get(id)
   if (cached) choose(cached)
   else selected.value = undefined
@@ -191,31 +199,73 @@ function save() {
   })
 }
 
+function editCalibration() {
+  Object.assign(calibration, { loan: prepayment.loan, on: today.value, principal: '', payment: '' })
+  clearPreview()
+  mode.value = 'calibrate'
+}
+
+function saveCalibration() {
+  const item = selected.value?.property
+  if (!item) return
+  void run(async () => {
+    remember(await api.propertyPrepayment(item.id, {
+      loan: calibration.loan,
+      on: calibration.on,
+      revision: item.revision,
+      amount_minor: 0,
+      strategy: 'calibrate',
+      remaining_principal_minor: Math.round(Number(calibration.principal) * 100),
+      monthly_payment_minor: Math.round(Number(calibration.payment) * 100),
+      commit: true,
+    }))
+    notice.value = '已调整月供和剩余本金，还款计划已更新'
+  })
+}
+
+async function loadBookingOptions() {
+  const [accountResult, categoryResult] = await Promise.all([api.accounts(), api.categories()])
+  accounts.value = accountResult.items.filter(account => account.kind === 'cash' && account.status === 'active')
+  categories.value = categoryResult.items.filter(category => category.kind === 'expense' && Number(category.active) === 1)
+  if (!accounts.value.some(account => account.id === booking.account)) booking.account = ''
+  if (!categories.value.some(category => category.id === booking.category)) booking.category = ''
+}
+
 function simulate() {
   const item = selected.value?.property
   if (!item) return
   clearPreview()
   void run(async () => {
     const { loan, on, strategy, amount, monthlyPayment } = prepayment
+    const version = detailVersion
     // The inputs accept up to two decimal places. The API receives integer cents.
     const amount_minor = Math.round(Number(amount) * 100)
     const monthly_payment_minor = strategy === 'custom_payment' ? Math.round(Number(monthlyPayment) * 100) : undefined
     const request = { loan, on, strategy, amount_minor, monthly_payment_minor, revision: item.revision, commit: false }
     const result = await api.propertyPrepayment(item.id, request)
-    if (request.on === prepayment.on && request.loan === prepayment.loan &&
+    if (version === detailVersion && dialog.value?.open && request.on === prepayment.on && request.loan === prepayment.loan &&
         amount === prepayment.amount && monthlyPayment === prepayment.monthlyPayment && strategy === prepayment.strategy) {
       preview.value = result
       confirmed.value = request
+      if (canBook(request.on)) await loadBookingOptions()
     }
   })
+}
+
+function canBook(on: string) {
+  return props.canWrite && on <= today.value
 }
 
 function commit() {
   const id = selected.value?.property.id
   const request = confirmed.value
-  if (!id || !request) return
+  if (!id || !request || !booking.account || !booking.category) return
   void run(async () => {
-    remember(await api.propertyPrepayment(id, { ...request, commit: true }))
+    remember(await api.propertyPrepayment(id, {
+      ...request, commit: true, account_id: booking.account, category_id: booking.category,
+    }))
+    notice.value = '已记录提前还款、生成支出流水并更新还款计划'
+    emit('booked')
   })
 }
 </script>
@@ -245,6 +295,7 @@ function commit() {
     </p>
     <p v-if="summaryLoading && !today" role="status">正在加载房产摘要…</p>
     <p v-if="detailLoading" role="status">{{ selected ? '正在更新房产详情…' : '正在加载房产详情…' }}</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="busy" role="status">正在处理…</p>
     <div class="property-actions">
       <button v-for="item in properties" :key="item.id" class="btn-quiet" type="button" :disabled="busy"
@@ -253,7 +304,24 @@ function commit() {
     </div>
     <p v-if="!properties.length && !mode && !busy && !error">暂无房产</p>
 
-    <form v-if="mode" class="property-stack" @submit.prevent="save">
+    <form v-if="mode === 'calibrate' && selected" class="property-stack" @submit.prevent="saveCalibration">
+      <h3>调整月供与剩余本金</h3>
+      <div class="property-fields">
+        <label>贷款<select v-model.number="calibration.loan">
+          <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
+        </select></label>
+        <label>生效日期<input v-model="calibration.on" type="date" :max="today" required /></label>
+        <label>剩余应还本金（元）<input v-model="calibration.principal" type="number" min="0" step="0.01" required /></label>
+        <label>实际月供（元，本息合计）<input v-model="calibration.payment" type="number" min="0" step="0.01" required /></label>
+      </div>
+      <p>填写生效日的银行剩余本金。系统从该日及之后的首期开始重算还款计划。</p>
+      <div class="property-actions">
+        <button class="btn-primary" :disabled="busy">保存调整</button>
+        <button class="btn-quiet" type="button" :disabled="busy" @click="mode = ''">取消</button>
+      </div>
+    </form>
+
+    <form v-else-if="mode" class="property-stack" @submit.prevent="save">
       <label v-if="mode === 'create'">房产名称<input v-model.trim="draft.name" required maxlength="100" /></label>
       <label>公积金余额日期<input v-model="draft.fund_as_of" type="date" :max="today" required /></label>
       <fieldset v-for="(fund, index) in draft.funds" :key="index" class="property-fields">
@@ -299,10 +367,15 @@ function commit() {
       <p v-if="selected.property.funds?.length">余额日期 {{ selected.property.fund_as_of }}</p>
       <p v-if="!preview && firstCash">首次预计现金补款 {{ firstCash.on }} · {{ formatMinor(firstCash.cash_minor) }}</p>
       <template v-if="selected.property.loans?.length">
-        <h3>提前还款</h3>
+        <div class="property-actions">
+          <h3>提前还款</h3>
+          <button v-if="canWrite" class="btn-quiet" type="button" :disabled="busy || detailLoading" @click="editCalibration">调整月供与剩余本金</button>
+        </div>
         <template v-for="(loan, index) in selected.property.loans" :key="index">
-          <p v-for="event in loan.prepayments" :key="event.on">
-            {{ loan.name }} · {{ event.on }} · {{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'custom_payment' ? '自定义月供 ' + formatMinor(event.monthly_payment_minor ?? 0) : event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}
+          <p v-for="(event, eventIndex) in loan.prepayments" :key="eventIndex">
+            {{ loan.name }} · {{ event.on }} ·
+            <template v-if="event.strategy === 'calibrate'">调整剩余本金 {{ formatMinor(event.remaining_principal_minor ?? 0) }} · 月供 {{ formatMinor(event.monthly_payment_minor ?? 0) }}</template>
+            <template v-else>{{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'custom_payment' ? '自定义月供 ' + formatMinor(event.monthly_payment_minor ?? 0) : event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}</template>
           </p>
         </template>
         <div class="property-prepayment">
@@ -329,8 +402,19 @@ function commit() {
                 </div>
               </div>
             </dl>
+            <div v-if="canBook(confirmed.on)" class="property-fields property-booking">
+              <label>扣款账户<select v-model="booking.account" :disabled="busy">
+                <option value="" disabled>请选择现金账户</option>
+                <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
+              </select></label>
+              <label>支出分类<select v-model="booking.category" :disabled="busy">
+                <option value="" disabled>请选择已有支出分类</option>
+                <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
+              </select></label>
+              <button v-if="!busy && (!accounts.length || !categories.length)" type="button" class="btn-quiet" @click="run(loadBookingOptions)">重新加载记账选项</button>
+            </div>
             <div class="property-preview-actions">
-              <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
+              <button v-if="canBook(confirmed.on)" class="btn-primary" type="button" :disabled="busy || !booking.account || !booking.category" @click="commit">确认记录实际提前还款</button>
               <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
             </div>
           </section>
@@ -419,6 +503,7 @@ function commit() {
 .property-metric svg { flex: none; color: var(--primary-deep); }
 .property-metric dt { font-size: .875rem; }
 .property-metric dd { color: var(--primary-deep); font-size: 1.125rem; font-weight: 700; overflow-wrap: anywhere; }
+.property-booking { border: 0; padding: 0; }
 .property-preview-actions { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
 .property-preview-actions > :only-child { grid-column: 1 / -1; }
 @media (max-width: 560px) {
