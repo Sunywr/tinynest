@@ -1,0 +1,89 @@
+# 三站公共投资研究服务 · 接手进度
+
+更新于 2026-12-03（Asia/Shanghai）。[实施计划与发布门槛](shared-investment-research.md)。
+
+**总进度 1/4 正式完成。** 第二阶段代码在三仓工作区，尚未按阶段提交、推送、发布。生产研究服务现行版本只开放内部健康探针。现有业务行情仍沿用各站来源。阶段三、四未启动。
+
+## 换一个 Agent 后从这里开始
+
+可直接交给任意 Coding Agent：
+
+> 继续三站公共投资研究服务。先读 TinyNest 的 docs/plans/shared-investment-research.md 和 docs/plans/shared-investment-research-progress.md，再读各仓 AGENTS.md，核对三仓与生产的实际状态。从本文件首个未完成项继续。保留工作区改动。每阶段验收后，分别提交并推送三仓，再逐站发布与核验。生产只允许三个同机项目后端访问 Unix socket。每次结束汇报阶段、验证和发布状态。
+
+| 消费者 | 本机仓库目录示例 | 已发布阶段一提交 / 记录 |
+| --- | --- | --- |
+| PFM | D:/Code/personal_financial_management_rust | ba10ec4 |
+| invest_rogue | D:/Code/invest_rogue | c65414c |
+| TinyNest | D:/Code/tinynest | 351c74a / 验收记录 e6a12db |
+
+这些路径和短 SHA 仅作为定位线索。各仓执行 git rev-parse --show-toplevel、git status --short、git log -1 --oneline、git fetch origin --prune，再核对 HEAD 与 origin/main。若接手环境没有阶段二的未提交改动，先取得原工作区，核对下表文件内容。线上当前文件和 Git 提交是各自独立的状态，不能由其中一方推定另一方。不要把生产私钥、令牌、配置或业务数据写进交接文件。
+
+## 当前入口与运行身份
+
+| 项目 | 阶段二工作区落点 | 生产身份与注意点 |
+| --- | --- | --- |
+| 共享服务 | invest_rogue 的 app/research_service.py、app/research_quotes.py、app/research_probe.py、deploy/investment-research-* | investment-research.socket 与 investment-research.service。代码安装在 /opt/investment-research，socket 在 /run/investment-research/research.sock |
+| PFM | crates/pfm-core/src/jobs.rs 批量腾讯报价刷新 | ffs.service、ffs-task.service 都用 pfm-api-runtime。实际行情检查挂调度链，旧 sim_read 行情接口未注册。启用影子前仅给该 PFM 任务进程增加专用组及开关 |
+| invest_rogue | app/datafeed.py 腾讯报价分支与 app/research_probe.py | invest-rogue.service 使用 invest-rogue-api-runtime。作业模板已切运行身份，生产不应重新用共享 ubuntu 启动 |
+| TinyNest | apps/api/internal/api/stock_market.go、research_shadow.go、research_shadow_test.go | tinynest-api.service 用 tinynest-api DynamicUser。保留现有同源代理认证和上游 URL 白名单 |
+
+生产拓扑、构建和运维入口见各仓部署文档。此前已用授权 SSH 核验三站后端共置。重新连接时使用已授权的运维入口。Unix socket 属组 investment-research-clients，权限 0660。比较开启变量 RESEARCH_SHADOW_SOCKET。研究服务快照变量 RESEARCH_QUOTE_SNAPSHOT、RESEARCH_DAILY_SNAPSHOT，正式启用前先采集并做内部探测。
+
+## 从第一项未完成工作继续
+
+- [x] **PFM 和 TinyNest 生产主机隔离探针。** 用本地改动构建隔离候选或 stage 2 影子构建。PFM 可先用 Linux ffs-task --probe-research-quotes 直接验证调度器所用的报价适配器，此命令在加载生产配置和数据库前退出。TinyNest 可先用 Linux API 测试产物运行 -test.run ^TestMarketProxyResearchLiveCanary$ -test.v，并显式配置 RESEARCH_LIVE_CANARY=1。两者均配置 RESEARCH_SHADOW_SOCKET，并以实际后端身份运行。先使研究 socket 完成热启动。记录标的、快照 ID、上游时刻及 outcome。缺少授权的已登录会话时只验收隔离路径并标明生产日志未验证。勿为影子测试触发真实交易或写账。
+- [ ] **上线影子后确认正常入口。** 检查正式 PFM 调度触发和 TinyNest 登录后行情代理的实际日志。隔离探针未执行正常调度流程或登录中间件。
+- [ ] **完成三站日线消费口径比对。** PFM 区分实时读取与 stock_daily_bar 持久化表，补查落库范围与缺样原因。TinyNest 要覆盖实际 raw/qfq 选择；invest_rogue 需区分腾讯与东财分支。只按同日同口径比较，汇总重叠、缺行及价格差异。可转债只使用已验证的原始日线。
+- [ ] **落地可切换的消费路径并扩展标的。** 明确三站各自首批启用范围、政策及回退开关。用快照读出时的年龄、行情观测时间、交易时段和日线缺失字段判别可用性。上游失败保留旧快照，但盘中陈旧快照不得被当作当前行情。已知停牌需有来源证据。
+- [ ] **第二阶段发布。** 先跑各仓正常回归及异常样本，达到计划门槛后按阶段提交、推送和逐站部署。先上线共享能力再切读路径，三站真实后端 UID 验收。记录旧采集关闭范围及生产请求量、命中率和延迟。回滚时关新读取开关、恢复受影响站点的上版 unit/代码，保留数据。
+- [ ] 阶段三、四从计划中的第一项开始。不得把阶段二试点的阈值或数据覆盖当成策略上线证据。
+
+## 验证命令
+
+在对应仓库按实际环境运行。Linux 可使用系统 Python 跑定向测试，Windows 的 Python 环境应使用项目 venv。线上重启、写库和源切换走各仓部署入口。
+
+- invest_rogue：python -m unittest discover -s tests -p test_research_service.py；python -m unittest discover -s tests -p test_research_quotes.py。Windows venv 跑 tests/test_research_*.py 和 tests/test_etf.py 时用 PowerShell Get-ChildItem 展开文件列表后传给 pytest，Linux 专用 suite 另在 Linux 跑。
+- PFM：cargo zigbuild -p ffs-task --bin ffs-task --target x86_64-unknown-linux-musl。Windows 直接 cargo check 的 Unix 分支不构成 Linux 验证。未配置 musl C 编译器时采用仓库的 Zig 发布链。
+- TinyNest：在 apps/api 运行 go test ./internal/api 和发布所需完整检查。生产 Linux 产物用 Git 归档构建，防止 CRLF 改写内嵌迁移校验和。
+- 生产只读检查：systemctl is-active ffs.service ffs-task.service invest-rogue.service tinynest-api.service investment-research.socket investment-research.service。核对 PFM /healthz、invest_rogue 本机首页、TinyNest /api/v1/readyz；内部探针用三个服务身份分别执行，并核验未授权账号失败和无 TCP 监听。
+
+## 已验证证据
+
+### 阶段一 · 正式生产
+
+- 三仓提交已推送，三个正式后端 ExecStartPost 都为 0。带临时 socket 组的 ubuntu 登录账号仍被服务端拒绝。无研究 TCP 监听、公共 Nginx 代理。PFM 健康、调度器、invest_rogue 本机 HTTP 和 TinyNest MySQL 就绪均通过。
+- PFM 与 invest_rogue 曾共用 ubuntu，已通过隔离权限演练和正式身份切换。PFM 验证三项只读 schema 检查；invest_rogue 验证隔离 HTTP、调度器和约 1.2 GB SQLite 副本的完整性与回滚。正式迁移前备份在运维管理的 root 专用目录。
+- 研究接入的回滚与身份回滚分开。前者停研究 socket/service，移除三个 90-investment-research.conf drop-in，逐站重启；后者需要同时回退原 85-runtime-identity.conf 和写目录元数据，避免用旧账本覆盖新流水。
+
+### 阶段二 · 本地和生产隔离
+
+- 试点 600036（股票）、510300（ETF）、113052（可转债）。生产隔离采集时取得包含同一快照 ID 的报价，三个授权身份读到的字节相同，ubuntu 拒绝。股票/ETF 两种日线各 120 根，可转债只有原始 120 根。盘中没有纳入当日未完结日线。采集源 AkShare 新浪日历当时覆盖至 2026-12-31，超过覆盖不猜测交易日。
+- 市场响应现在携带读出时计算的快照年龄，并通过 no-store 避免缓存误用。缺失、无时区或未来时间戳返回 503；正常响应体仍可按快照 ID 和字节比对。模拟上游超时保留上一份好文件；缺日显式输出，不插值。Linux 最新定向测试共 13 项通过。
+- invest_rogue 研究和 ETF 回归曾通过 88 项及 3 项子测试；Windows 跳过 Linux suite。沪市转债 113052 前缀故障已先用测试复现再修复。其在生产隔离影子进程完成了三条报价比对（1 条同刻同价、2 条时点不同），股票和 ETF 的腾讯前复权各 120 条对照全部一致。
+- PFM ffs-task Linux musl 构建通过。在生产用 PFM 正常连接执行只读查询，600036 和 510300 的 stock_daily_bar 各 10 个重叠日与公共原始收盘价一致，样本最新 2026-11-03；113052 在该表无行。该结论不外推到实时入口。TinyNest API 回归及实际代理处理器测试通过，影子比对不改变原生响应字节。
+- 临时生产探测已清理。第一阶段正式服务健康，阶段二定时任务和影子开关尚未正式启用。
+- 2026-12-03 15:36，PFM 独立报价探针、TinyNest 原生行情处理器 canary 在生产后端以各自实际 UID 运行。600036、510300、113052 各得三条同刻同价，六条均引用同一快照 e55f41d0678180551c908368d986af725defebee1732451d16b80b34ffd9e040。ubuntu 被临时 socket 拒绝。探针未加载 PFM 业务数据库，也未触发交易或登录后业务写入。临时服务和上传目录已清理，六个正式 unit 健康。
+- 增加阶段二部署配置示例：market.conf 单独指定快照路径，callers.conf 仍负责调用白名单。可独立撤回行情层并保留健康探针。TinyNest API 回归通过，invest_rogue 研究和 ETF 回归 90 项、3 项子测试通过，Windows 跳过 Linux 专用模块。
+
+### 第二阶段 · 实时报价优先读取候选
+
+- 三仓增加受 RESEARCH_PREFER_PILOT=1 控制的实时报价路径。仅试点三只证券组成的完整批次可优先读共享，原生解析继续处理 Tencent GBK wire records。共享缺项、混合标的、超时、非当前报价或快照超过 90 秒时退回旧路径。盘中另复核每只报价距上游观测不超过 120 秒。不影响日线读源。
+- 生产临时 socket 用真实收盘报价验证，PFM、invest_rogue、TinyNest 的正式 UID 读取到完全相同的兼容响应，混合批次和 91 秒过期快照返回 503，共享登录账号 ubuntu 被拒绝。临时配置已清理；生产第二阶段开关未启用。
+- TinyNest API 回归和实时报价优先/回退用例通过；invest_rogue ETF 与报价测试 45 项及 3 项子测试通过，Linux service 测试 5 项通过，其中覆盖过期拒绝。PFM ffs-task Linux musl 构建通过。还须以三个原生生产入口确认优先开关命中和回退，再验收日线消费及试点扩展。
+
+### 第二阶段 · 日线优先读取候选
+
+- 三站增加独立开关 RESEARCH_PREFER_PILOT_DAILY=1。兼容接口仅供当天收盘确认后的试点数据使用，返回 Tencent 原始数组形状，保留成交量和 count+1 行为。日期区间请求、非试点标的、无对应复权类型、缺交易日、根数不足或盘中请求继续走旧源。TinyNest 的现有腾讯历史路径需要原始价；PFM 和 invest_rogue 的前复权试点仅接入股票和 ETF。
+- 生产隔离尝试遇腾讯 qfq 返回 HTTP 501。采集改为原始与复权分别标记可用性，复权缺失不再阻断可信原始数据，未用原始代替 qfq。复跑时三个正式 UID 读取的 ETF 510300 原始 76 根与生产上游全字段逐行相同，最后日期 2026-12-03。600036 qfq 明确 503；113052 qfq、非试点和未授权账号均被拒绝。临时服务已清理。
+- TinyNest API 回归、invest_rogue 报价与 ETF 47 项及 3 项子测试、Linux service 6 项测试通过。生产正式日线开关未启用，需在 qfq 可用时补同日同调整对照，并在三个实际生产入口验收命中与回退。
+
+### 第二阶段 · 沪深覆盖扩展与正式影子配置
+
+- 公共试点扩至六只，沪市 600036、510300、113052，深市 000001、159915、127045，覆盖两市股票、ETF、可转债。消费者仅校验大陆市场代码格式与批次上限，标的覆盖以共享快照为准；混合批次含未覆盖标的时整体回退。
+- 生产隔离采集实测六只实时报价均有效，原始日线各 121 根，全部覆盖当日已收盘交易日，日线快照约 135 KB。单标的原始日线失效会显式列入 unavailable_securities，其他标的继续发布；若全部原始日线失效，保留上一份文件。
+- 生产复测腾讯四个沪深股票/ETF 前复权请求仍返回 HTTP 501，四条替代东财前复权抽查出现远端断开。现有降级策略仍生效。没有用原始序列伪装复权，也没有把其他供应商数据包装成腾讯原始数值。
+- 准备了三站真实业务进程的 shadow-only drop-in 模板，两个优先读取开关均为 0。正式影子发布仍需按三个站点既有上线流程，验收完成后再开小范围优先读取。TinyNest API 回归、invest_rogue 48 项报价/ETF 测试及 PFM 调度器 Linux 构建通过。
+
+### 阶段二发布检查点 · 影子运行
+
+先发布仅影子观察的版本，三仓都提交和推送。正式调度和登录后路径需要此版本才能产生运行日志。此检查点不等于阶段二完成，实时报价和日线优先读取开关继续为 0。记录本次启用的配置、发布证据和各回滚点，收齐真实流量证据后才进入优先读取试验。

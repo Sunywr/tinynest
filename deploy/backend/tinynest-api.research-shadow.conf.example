@@ -1,0 +1,3 @@
+[Service]
+Environment=RESEARCH_SHADOW_SOCKET=/run/investment-research/research.sock
+Environment=RESEARCH_PREFER_PILOT=0 RESEARCH_PREFER_PILOT_DAILY=0

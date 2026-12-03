@@ -122,6 +122,16 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "market_busy", "行情请求繁忙，请稍后重试")
 		return
 	}
+	if target.Host == "qt.gtimg.cn" {
+		if body := readPilotQuotes(r.Context(), target.Path); len(body) != 0 {
+			writeStockMarketResponse(w, body)
+			return
+		}
+	}
+	if body := readPilotDaily(r.Context(), target); len(body) != 0 {
+		writeStockMarketResponse(w, body)
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_market_source", "行情来源无效")
@@ -144,6 +154,13 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "market_unavailable", "行情来源暂不可用")
 		return
 	}
+	if target.Host == "qt.gtimg.cn" {
+		compareResearchQuotes(r.Context(), target.Path, body)
+	}
+	writeStockMarketResponse(w, body)
+}
+
+func writeStockMarketResponse(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

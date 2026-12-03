@@ -1,0 +1,157 @@
+package api
+
+import (
+	"bytes"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+type researchTestTransport func(*http.Request) (*http.Response, error)
+
+func (transport researchTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return transport(r)
+}
+
+func TestMarketProxyShadowsQuoteWithoutChangingResponse(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	fields := make([]string, 31)
+	fields[3] = "41.50"
+	fields[30] = "20261203145000"
+	provider := "v_sh600036=\"" + strings.Join(fields, "~") + "\";"
+	previousMarket := marketClient
+	previousResearch := researchShadowHTTP
+	previousLogger := slog.Default()
+	t.Cleanup(func() {
+		marketClient = previousMarket
+		researchShadowHTTP = previousResearch
+		slog.SetDefault(previousLogger)
+	})
+	var logs bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	marketClient = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "qt.gtimg.cn" {
+			t.Fatalf("unexpected market host: %s", r.URL.Host)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(provider))}, nil
+	})}
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/market/quotes" {
+			t.Fatalf("unexpected internal route: %s", r.URL.Path)
+		}
+		body := `{"snapshot_id":"test-snapshot","quotes":[{"security_id":"sh600036","price":"41.500","observed_at":"2026-12-03T14:50:00+08:00"}]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/?source=https%3A%2F%2Fqt.gtimg.cn%2Fq%3Dsh600036", nil)
+	(&API{}).handleStockMarket(recorder, request)
+	if recorder.Code != 200 || recorder.Body.String() != provider {
+		t.Fatalf("unexpected proxy response: %d %q", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(logs.String(), "snapshot=test-snapshot outcome=match") {
+		t.Fatalf("missing shadow result: %s", logs.String())
+	}
+}
+
+func TestMarketProxyResearchLiveCanary(t *testing.T) {
+	if os.Getenv("RESEARCH_LIVE_CANARY") != "1" || os.Getenv("RESEARCH_SHADOW_SOCKET") == "" {
+		t.Skip("requires explicitly enabled production-host research socket canary")
+	}
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/?source=https%3A%2F%2Fqt.gtimg.cn%2Fq%3Dsh600036%2Csh510300%2Csh113052", nil)
+	(&API{}).handleStockMarket(recorder, request)
+	t.Log(logs.String())
+	if recorder.Code != http.StatusOK || strings.Count(logs.String(), "research_quote_shadow") != 3 {
+		t.Fatalf("unexpected canary response %d or missing shadow rows", recorder.Code)
+	}
+	if strings.Contains(logs.String(), "outcome=price_mismatch") {
+		t.Fatal("same-source prices diverged at the same observed time")
+	}
+}
+
+func TestMarketProxyPilotFallsBackOnUnavailableOrMixedBatch(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	t.Setenv("RESEARCH_PREFER_PILOT", "1")
+	previousMarket, previousResearch := marketClient, researchShadowHTTP
+	t.Cleanup(func() { marketClient, researchShadowHTTP = previousMarket, previousResearch })
+	upstreamCalls, pilotCalls := 0, 0
+	pilotStatus := http.StatusOK
+	marketClient = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		upstreamCalls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("legacy"))}, nil
+	})}
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/market/tencent-quotes" {
+			pilotCalls++
+			if symbols := r.URL.Query().Get("symbols"); symbols != "sh600036" && symbols != "sh600036,sz000002" {
+				t.Fatalf("unexpected shared market request: %s", r.URL)
+			}
+			return &http.Response{StatusCode: pilotStatus, Body: io.NopCloser(strings.NewReader("shared"))}, nil
+		}
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+	request := func(encoded string) string {
+		recorder := httptest.NewRecorder()
+		(&API{}).handleStockMarket(recorder, httptest.NewRequest(http.MethodGet,
+			"/?source=https%3A%2F%2Fqt.gtimg.cn%2Fq%3D"+encoded, nil))
+		if recorder.Code != 200 {
+			t.Fatalf("unexpected proxy status: %d", recorder.Code)
+		}
+		return recorder.Body.String()
+	}
+	if got := request("sh600036"); got != "shared" || upstreamCalls != 0 {
+		t.Fatalf("expected shared result without an upstream call, got %q", got)
+	}
+	pilotStatus = http.StatusServiceUnavailable
+	if got := request("sh600036"); got != "legacy" {
+		t.Fatalf("expected legacy fallback, got %q", got)
+	}
+	if got := request("sh600036%2Csz000002"); got != "legacy" || pilotCalls != 3 || upstreamCalls != 2 {
+		t.Fatalf("expected uncovered batch to fall back, got %q (pilot=%d upstream=%d)", got, pilotCalls, upstreamCalls)
+	}
+}
+
+func TestMarketProxyDailyPilotUsesRequestedRawShape(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	t.Setenv("RESEARCH_PREFER_PILOT_DAILY", "1")
+	previousMarket, previousResearch := marketClient, researchShadowHTTP
+	t.Cleanup(func() { marketClient, researchShadowHTTP = previousMarket, previousResearch })
+	upstreamCalls, sharedCalls := 0, 0
+	marketClient = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		upstreamCalls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("legacy"))}, nil
+	})}
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		sharedCalls++
+		if r.URL.Path != "/v1/market/tencent-daily" ||
+			r.URL.Query().Get("symbol") != "sh510300" ||
+			r.URL.Query().Get("adjustment") != "raw" ||
+			r.URL.Query().Get("count") != "75" {
+			t.Fatalf("unexpected shared daily request: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("shared"))}, nil
+	})}
+	read := func(encodedQuery string) string {
+		recorder := httptest.NewRecorder()
+		source := "https%3A%2F%2Fweb.ifzq.gtimg.cn%2Fappstock%2Fapp%2Fkline%2Fkline%3Fparam%3D" + encodedQuery
+		(&API{}).handleStockMarket(recorder, httptest.NewRequest(http.MethodGet, "/?source="+source, nil))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("unexpected proxy status: %d", recorder.Code)
+		}
+		return recorder.Body.String()
+	}
+	if got := read("sh510300%2Cday%2C%2C%2C75"); got != "shared" {
+		t.Fatalf("expected shared daily bars, got %q", got)
+	}
+	if got := read("sh510300%2Cday%2C2026-01-01%2C%2C75"); got != "legacy" || sharedCalls != 1 || upstreamCalls != 1 {
+		t.Fatalf("expected dated request to bypass the pilot, got %q", got)
+	}
+}
