@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 )
 
@@ -72,61 +71,61 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		detail.LastTradeOn = &value
 	}
 
-	items := []investmentHistoryEntry{}
-	rows, err := a.DB.QueryContext(r.Context(), `SELECT id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,sequence_no
-		FROM investment_operations WHERE household_id=? AND holding_id=? ORDER BY sequence_no DESC`,
-		p.HouseholdID, id)
+	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id
+		FROM (
+			SELECT o.id, o.action, 'local' AS source, o.occurred_on, o.cash_minor,
+			       o.quantity_micros, o.net_cost_minor, o.sequence_no AS sort_id,
+			       CASE WHEN o.sequence_no = (SELECT MAX(latest.sequence_no) FROM investment_operations latest
+			           WHERE latest.household_id=o.household_id AND latest.holding_id=o.holding_id)
+			           THEN 1 ELSE 0 END AS deletable
+			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
+			UNION ALL
+			SELECT '', 'dividend', 'pfm', occurred_on, amount_minor, 0, 0, source_id, 0
+			FROM investment_history WHERE household_id=? AND dividend_holding_id=?
+		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
+	args := []any{p.HouseholdID, id, p.HouseholdID, id}
+	pageSize := 0
+	if r.URL.Query().Has("page") {
+		page, err := strconv.Atoi(r.URL.Query().Get("page"))
+		pageSize = 5
+		var sizeErr error
+		if r.URL.Query().Has("page_size") {
+			pageSize, sizeErr = strconv.Atoi(r.URL.Query().Get("page_size"))
+		}
+		if err != nil || sizeErr != nil || page < 1 || page > 1000000 || pageSize < 1 || pageSize > 50 {
+			writeErr(w, 400, "invalid_page", "分页参数无效")
+			return
+		}
+		query += " LIMIT ? OFFSET ?"
+		args = append(args, pageSize+1, (page-1)*pageSize)
+	}
+	rows, err := a.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		internalErr(w, err)
 		return
 	}
+	defer rows.Close()
+	items := []investmentHistoryEntry{}
 	for rows.Next() {
 		var item investmentHistoryEntry
-		var sequence int64
-		item.Source = "local"
-		if err := rows.Scan(&item.ID, &item.Action, &item.OccurredOn, &item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &sequence); err != nil {
-			_ = rows.Close()
+		var sortID int64
+		if err := rows.Scan(&item.ID, &item.Action, &item.Source, &item.OccurredOn,
+			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID); err != nil {
 			internalErr(w, err)
 			return
 		}
-		item.Deletable = len(items) == 0
+		if item.Source == "pfm" {
+			item.ID = "pfm-" + strconv.FormatInt(sortID, 10)
+		}
 		items = append(items, item)
 	}
-	if err := rows.Close(); err != nil {
+	if err := rows.Err(); err != nil {
 		internalErr(w, err)
 		return
 	}
-
-	imported, err := a.DB.QueryContext(r.Context(), `SELECT source_id,occurred_on,amount_minor
-		FROM investment_history WHERE household_id=? AND dividend_holding_id=? ORDER BY occurred_on DESC,source_id DESC`,
-		p.HouseholdID, id)
-	if err != nil {
-		internalErr(w, err)
-		return
+	hasMore := pageSize > 0 && len(items) > pageSize
+	if hasMore {
+		items = items[:pageSize]
 	}
-	for imported.Next() {
-		var source, amount int64
-		var item investmentHistoryEntry
-		item.Action, item.Source = "dividend", "pfm"
-		if err := imported.Scan(&source, &item.OccurredOn, &amount); err != nil {
-			_ = imported.Close()
-			internalErr(w, err)
-			return
-		}
-		item.ID = "pfm-" + strconv.FormatInt(source, 10)
-		item.CashMinor = amount
-		items = append(items, item)
-	}
-	if err := imported.Close(); err != nil {
-		internalErr(w, err)
-		return
-	}
-
-	sort.SliceStable(items, func(i, j int) bool {
-		if items[i].OccurredOn != items[j].OccurredOn {
-			return items[i].OccurredOn > items[j].OccurredOn
-		}
-		return items[i].Source == "local" && items[j].Source != "local"
-	})
-	writeJSON(w, 200, map[string]any{"holding": detail, "items": items})
+	writeJSON(w, 200, map[string]any{"holding": detail, "items": items, "has_more": hasMore})
 }

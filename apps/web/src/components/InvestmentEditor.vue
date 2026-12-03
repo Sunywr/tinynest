@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { formatMinor } from '../services/format'
-import { idempotencyKey, request, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
+import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
 const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
@@ -11,6 +11,74 @@ const editor = ref<HTMLDialogElement>()
 const busy = ref(false)
 const issue = ref('')
 const editingHolding = ref<InvestmentHolding>()
+const history = ref<HoldingOperations>()
+const historyPage = ref(1)
+const historyBusy = ref(false)
+const historyIssue = ref('')
+const confirmDelete = ref('')
+let historyRequest = 0
+
+function resetHistory() {
+  historyRequest++
+  history.value = undefined
+  historyPage.value = 1
+  historyBusy.value = false
+  historyIssue.value = ''
+  confirmDelete.value = ''
+}
+
+async function loadHistory(page: number, afterDelete = false) {
+  const id = editingHolding.value?.id
+  if (!id) return
+  const requestId = ++historyRequest
+  historyBusy.value = true
+  historyIssue.value = ''
+  confirmDelete.value = ''
+  try {
+    const result = await api.holdingOperations(id, page)
+    if (requestId !== historyRequest) return
+    history.value = result
+    historyPage.value = page
+    if (afterDelete) {
+      const holding = result.holding
+      form.breakEven = holding.quantity_micros
+        ? (holding.net_cost_minor * 10000 / holding.quantity_micros).toFixed(6) : ''
+      if (!holding.quantity_micros) editor.value?.close()
+    }
+  } catch (error) {
+    if (requestId !== historyRequest) return
+    if (afterDelete && error instanceof ApiError && error.status === 404) {
+      editor.value?.close()
+      return
+    }
+    historyIssue.value = error instanceof Error ? error.message : '加载交易记录失败'
+  } finally {
+    if (requestId === historyRequest) historyBusy.value = false
+  }
+}
+
+async function removeOperation(item: HoldingOperationRecord) {
+  if (busy.value || historyBusy.value || !item.deletable) return
+  if (confirmDelete.value !== item.id) {
+    confirmDelete.value = item.id
+    return
+  }
+  busy.value = true
+  historyIssue.value = ''
+  try {
+    await api.deleteInvestmentOperation(item.id)
+    history.value = undefined
+    historyPage.value = 1
+    await loadHistory(1, true)
+    emit('saved')
+  } catch (error) {
+    historyIssue.value = error instanceof Error ? error.message : '删除失败'
+  } finally {
+    confirmDelete.value = ''
+    busy.value = false
+  }
+}
+
 function selectAction(action: string) {
   form.action = action
   form.cash = ''
@@ -71,6 +139,7 @@ function pickSuggestion(row: SecuritySuggestion) {
 onBeforeUnmount(clearSuggestions)
 
 function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
+  resetHistory()
   editingHolding.value = holding
   chooseAccount.value = !account
   dividendReminder.value = false
@@ -85,9 +154,11 @@ function edit(account?: InvestmentOverview['accounts'][number], holding?: Invest
   issue.value = ''
   clearSuggestions()
   editor.value?.showModal()
+  if (holding) void loadHistory(1)
 }
 
 function recordDividend(reminder: DividendReminder) {
+  resetHistory()
   editingHolding.value = undefined
   chooseAccount.value = false
   dividendReminder.value = true
@@ -148,7 +219,7 @@ defineExpose({ edit, recordDividend })
 </script>
 
 <template>
-  <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()">
+  <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()" @close="resetHistory">
     <form @submit.prevent="save">
       <header class="sheet-header"><h2 :id="titleId" class="sheet-title">{{ form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
       <div class="investment-fields">
@@ -186,20 +257,32 @@ defineExpose({ edit, recordDividend })
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>
       <p v-if="needsAmount && kind === 'security'">以证券账户现金结算。</p>
-      <details v-if="editingHolding?.recent_operations?.length">
-        <summary>最近记录（最多 12 笔）</summary>
-        <ul class="operation-history">
-          <li v-for="item in editingHolding.recent_operations" :key="item.id">
-            <span>{{ item.on }} · {{ actions[item.action] || '建仓' }}</span>
-            <strong v-if="item.cash_minor">{{ formatMinor(item.cash_minor) }}</strong>
-          </li>
-        </ul>
-      </details>
       <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
       <div class="investment-actions">
       <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">取消</button>
       <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
+      <section v-if="editingHolding" class="editor-history" aria-label="交易记录">
+        <h3>交易记录</h3>
+        <p v-if="historyBusy" role="status">正在加载交易记录…</p>
+        <p v-if="historyIssue" class="inline-error" role="alert">{{ historyIssue }}</p>
+        <button v-if="historyIssue && !history" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="loadHistory(historyPage)">重试</button>
+        <p v-if="history && !history.items.length">暂无交易记录</p>
+        <ul v-if="history?.items.length" class="operation-history">
+          <li v-for="item in history.items" :key="item.source + ':' + item.id">
+            <span>{{ item.occurred_on }} · {{ item.source === 'pfm' ? '分红（pfm 导入）' : actions[item.action] ?? (item.action === 'open' ? '建仓' : item.action) }}</span>
+            <strong v-if="item.cash_minor">{{ formatMinor(item.cash_minor) }}</strong>
+            <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="removeOperation(item)">
+              {{ confirmDelete === item.id ? '确认删除' : '删除' }}
+            </button>
+          </li>
+        </ul>
+        <div v-if="history && (historyPage > 1 || history.has_more)" class="history-pages">
+          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || historyPage === 1" @click="loadHistory(historyPage - 1)">上一页</button>
+          <span>第 {{ historyPage }} 页</span>
+          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || !history.has_more" @click="loadHistory(historyPage + 1)">下一页</button>
+        </div>
+      </section>
       </div>
     </form>
   </dialog>
@@ -210,8 +293,11 @@ defineExpose({ edit, recordDividend })
 .investment-fields { display: grid; gap: 12px; padding: 16px; }
 .investment-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .investment-shortcuts { display: flex; flex-wrap: wrap; gap: 6px; }
+.editor-history { border-top: 1px solid var(--border); padding-top: 12px; }
+.editor-history h3 { font-size: 15px; margin: 0; }
+.history-pages { display: flex; align-items: center; justify-content: space-between; }
 .operation-history { list-style: none; padding: 0; }
-.operation-history li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; }
+.operation-history li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 5px 0; }
 .investment-editor label { display: grid; gap: 6px; }
 .investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
 .investment-suggest { list-style: none; margin: -6px 0 0; padding: 0; display: grid; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strconv"
 	"testing"
 )
 
@@ -49,6 +50,15 @@ func TestInvestmentOperationHistoryAndDelete(t *testing.T) {
 		}
 		if deletable, _ := item["deletable"].(bool); deletable != (index == 0) {
 			t.Fatalf("item %d deletable %v", index, item["deletable"])
+		}
+	}
+
+	for page, want := range []string{"op-dividend", "op-buy", "op-open"} {
+		history := c.mustOK("GET", "/api/v1/investment-holdings/"+holdingID+"/operations?page="+strconv.Itoa(page+1)+"&page_size=1", nil)
+		items := history["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["id"] != want ||
+			items[0].(map[string]any)["deletable"] != (page == 0) || history["has_more"] != (page < 2) {
+			t.Fatalf("unexpected page %d: %v", page+1, history)
 		}
 	}
 

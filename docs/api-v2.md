@@ -370,7 +370,7 @@
 
 ## 持有浮窗：操作历史、删除与投资搜索
 
-- `GET /investment-holdings/{id}/operations` 返回 `{holding, items}`：`items` 是该持仓的本地操作，按 `sequence_no` 倒序；pfm 导入的分红以 `source:"pfm"` 合并，只展示不可删除。只有**最新一条本地操作**标记 `deletable=true`。
+- `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，只有最新写入的本地操作标记 `deletable=true`。
 - `DELETE /investment-operations/{id}` 在同一事务内删除一条本地操作：按操作类型还原持仓份额、净成本、累计股息与券商现金，冲正主分录与手续费分录（迁移 `025` 记录 `fee_entry_id` / `fee_transaction_id`，更早的操作按遗留规则找回），并复位对应分红提醒。非最新操作、已冲正、手续费结构缺失或遗留结构不满足时统一返回 409 `investment_conflict`，消息分别对应 `investment_operation_not_latest` / `investment_operation_reversed` / `investment_operation_fee` / `investment_operation_legacy`；跨家庭 ID 返回 404。
 - `GET /accounts?include=investments` 支持 `investment_q`：按持仓名称、代码或投资账户名做大小写不敏感过滤，`investment_page` / `investment_history_page` / `investment_order` 照常生效；搜索词去空格后超过 50 个字符返回 400 `invalid_request`「投资搜索词过长」。
 - 证券/理财名称搜索建议复用 `GET /stock-market` 同源代理，新增允许上游 `https://searchapi.eastmoney.com/api/suggest/get`：只接受恰好 `input`、`type=14`、`token`、`count` 四个参数，`input` 限 1–20 个汉字/字母/数字或 `.*_-`，`count` 限 1–10；其余来源与多余参数一律 400 `invalid_market_source`。

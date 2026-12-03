@@ -410,7 +410,7 @@ export type InvestmentHoldingDetail = {
   dividends_minor: number
   last_trade_on?: string | null
 }
-export type HoldingOperations = { holding: InvestmentHoldingDetail; items: HoldingOperationRecord[] }
+export type HoldingOperations = { holding: InvestmentHoldingDetail; items: HoldingOperationRecord[]; has_more: boolean }
 export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
 export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment' | 'calibrate'; monthly_payment_minor?: number; remaining_principal_minor?: number }
 export type PropertyLoan = {
@@ -643,7 +643,8 @@ export const api = {
   investments: (historyPage?: number, investmentQuery = '') => get<AccountsWithInvestments>('/accounts?include=investments' +
     (historyPage ? '&investment_history_page=' + historyPage : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
-  holdingOperations: (id: string) => get<HoldingOperations>('/investment-holdings/' + encodeURIComponent(id) + '/operations'),
+  holdingOperations: (id: string, page?: number) => get<HoldingOperations>(
+    '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? '?page=' + page : '')),
   deleteInvestmentOperation: (id: string) => del<{ deleted: boolean }>('/investment-operations/' + encodeURIComponent(id)),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {
