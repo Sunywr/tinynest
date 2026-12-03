@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -181,5 +182,33 @@ func TestMarketProxyMixedQuoteFetchesOnlyMissing(t *testing.T) {
 	(&API{}).handleStockMarket(recorder, request)
 	if got := recorder.Body.String(); recorder.Code != 200 || got != "v_sh600000=\"legacy\";\nv_sh600036=\"shared\";\n" {
 		t.Fatalf("unexpected merged response %d %q", recorder.Code, got)
+	}
+}
+
+func TestMarketProxyResearchPreferredLiveCanary(t *testing.T) {
+	if os.Getenv("RESEARCH_LIVE_CANARY") != "1" ||
+		os.Getenv("RESEARCH_PREFER_PILOT") != "1" ||
+		os.Getenv("RESEARCH_PREFER_PILOT_DAILY") != "1" {
+		t.Skip("requires explicitly enabled production-host research pilot")
+	}
+	var logs bytes.Buffer
+	previousLogger := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	for _, source := range []string{
+		"https://qt.gtimg.cn/q=sh600000,sh600036",
+		"https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=sh510300,day,,,75",
+	} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/?source="+url.QueryEscape(source), nil)
+		(&API{}).handleStockMarket(recorder, request)
+		if recorder.Code != http.StatusOK || recorder.Body.Len() == 0 {
+			t.Fatalf("unexpected canary status %d", recorder.Code)
+		}
+	}
+	t.Log(logs.String())
+	if !strings.Contains(logs.String(), "research_quote_pilot source=shared count=1 upstream_count=1") ||
+		!strings.Contains(logs.String(), "research_daily_pilot source=shared") {
+		t.Fatal("expected a real partial quote hit and a real closed daily hit")
 	}
 }
