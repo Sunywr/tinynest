@@ -102,3 +102,9 @@
 - 真实运行日志先确认 invest_rogue 的影子钩子产生了报价记录。再以线上实际账号运行正式已安装的行情函数：六只试点在新快照下命中共享，直接上游请求计数为 0；模拟 socket 不可用，六只全部成功回退且直接上游请求计数为 1。
 - 生产只给 invest-rogue.service 安装 92-research-pilot.conf，实际进程 RESEARCH_PREFER_PILOT=1、RESEARCH_PREFER_PILOT_DAILY=0。重启后本机 HTTP 200 和公网匿名 302 均正常。回到影子版时移除该 92 drop-in，daemon-reload 后重启 invest-rogue.service，保留 91 drop-in。
 - PFM 调度和 TinyNest 真实登录后日志尚无新增证据，两个站维持影子配置。三个采集定时器的首次自然触发仍在下个交易日。本次试点不等于全站行情切换；大批次与超出六只试点的批次仍按已有规则退回原源。
+
+### 第二阶段 · invest_rogue 混合报价批次已发布
+
+- invest_rogue 提交 01e4730c88d5073088f1b7627963f5eb12aa5837 已推送并部署。公共服务新增显式 partial=1 兼容模式，只返回符合覆盖与时效条件的标的。invest_rogue 使用命中子集并批量查询剩余代码，保持输入顺序；PFM 和 TinyNest 仍用原整批模式。
+- 线上使用正式 Python 环境、实际服务 UID 和已安装代码验证混合 600000、600036、159915。日志显示共享命中 2，只向腾讯请求 600000。模拟 socket 不可用时仅发起一次原三标的批量请求。严格模式向 TinyNest 请求混合未覆盖批次仍返回 503。
+- Windows 回归 95 项通过、3 项子测试通过，Linux socket 6 项通过。共享服务及三站现有正式 unit 均 active。增量回滚文件和 SQLite Backup API 备份保存在 /var/backups/investment-research-mixed-01e4730。阶段二完成条件仍以本文件清单为准。
