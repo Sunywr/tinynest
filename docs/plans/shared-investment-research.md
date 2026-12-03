@@ -56,3 +56,11 @@
 - 三仓已分别加入 HTTP 后端专用 systemd drop-in 模板。探针失败可在服务日志中看到，既有网站启动不依赖研究服务可用性。下一道验收为两个业务账号的应用启动、调度和回滚演练。
 - 以 pfm-api-runtime 运行 PFM 的 check-runtime、check-page-snapshots、check-cockpit，三项均通过。invest_rogue 以新账号在隔离网络中启动实际 HTTP、SQLite 和调度器，均通过。
 - 已完成 PFM API/调度器和 invest_rogue API/后台 job 模板的生产身份切换。PFM 健康接口 200，调度器新 UID 已核验。invest_rogue 本机首页 200，公网匿名入口返回登录重定向，五个定时器已恢复。生产 SQLite 和 PFM 配置回滚备份保存在 root 管理目录。正式 socket 与三站接入配置待发布验证。
+
+### 阶段一完成 · 2026-12-03
+
+- 三仓 main 已推送。PFM ba10ec4，invest_rogue c65414c，TinyNest 351c74a。发布内容是研究服务、运行身份与三个后端的内部探针。
+- 正式 socket 已启用，权限 0660，属组为专用客户端组。三个正式后端的 ExecStartPost 探针退出码均为 0。给共享登录账号 ubuntu 临时附加 socket 组仍被拒绝。生产未发现研究进程的 TCP 监听，也未发现公网 Nginx 到该 socket 的代理。
+- PFM 健康 200，调度器 active。invest_rogue 本机 HTTP 200，公网登录重定向符合既有行为。TinyNest 本机 MySQL 和迁移就绪检查通过。
+- 回滚服务接入时停用 research socket 和 service，移除三个 90-investment-research.conf drop-in，daemon-reload 后逐站重启。账号迁移可独立回退，依据两个 root 专用回滚目录中的备份及既有 85-runtime-identity.conf 配置。账号回退不以覆盖上线后的账本为常规手段。
+- 第二阶段尚未发布。阶段一的 API 仅提供内部健康和版本检查。
