@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
-import { formatMinor } from '../services/format'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
@@ -16,9 +15,12 @@ const historyPage = ref(1)
 const historyBusy = ref(false)
 const historyIssue = ref('')
 const confirmDelete = ref('')
+const replacement = ref('')
+const editorHeading = ref<HTMLElement>()
 let historyRequest = 0
 
 function resetHistory() {
+  replacement.value = ''
   historyRequest++
   history.value = undefined
   historyPage.value = 1
@@ -172,6 +174,27 @@ function recordDividend(reminder: DividendReminder) {
   editor.value?.showModal()
 }
 
+function historyAction(item: HoldingOperationRecord) {
+  if (item.source === 'pfm') return item.action === 'dividend' ? '分红' : '交易'
+  return item.action === 'open' ? '建仓' : actions[item.action] ?? item.action
+}
+
+function modifyOperation(item: HoldingOperationRecord) {
+  if (busy.value || historyBusy.value || !item.editable) return
+  replacement.value = item.id
+  confirmDelete.value = ''
+  issue.value = ''
+  Object.assign(form, {
+    id: idempotencyKey(), action: item.action, date: item.occurred_on,
+    amount: item.gross_amount_minor || item.action === 'close' ? (item.gross_amount_minor / 100).toFixed(2) : '',
+    quantity: item.trade_quantity_micros ? (item.trade_quantity_micros / 1000000).toFixed(6) : '',
+    breakEven: item.quantity_micros ? (item.net_cost_minor * 10000 / item.quantity_micros).toFixed(6) : '',
+    cash: item.cash_account_id ?? '',
+  })
+  editorHeading.value?.focus()
+}
+
+
 function scaled(text: string, places: number): number {
   if (!/^-?\d+(\.\d+)?$/.test(text)) throw new Error('请输入有效数字')
   const [whole, fraction = ''] = text.replace(/^-/, '').split('.')
@@ -199,7 +222,7 @@ async function save() {
   busy.value = true
   try {
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
-      id: form.id, dividend_reminder: dividendReminder.value, account_id: form.account, holding_id: form.holding,
+      id: form.id, replaces_id: replacement.value, dividend_reminder: dividendReminder.value, account_id: form.account, holding_id: form.holding,
       action: form.action, symbol: form.symbol, name: form.name, occurred_on: form.date,
       amount_minor: needsAmount.value ? scaled(form.amount, 2) : 0,
       quantity_micros: needsQuantity.value ? scaled(form.quantity, 6) : 0,
@@ -221,9 +244,9 @@ defineExpose({ edit, recordDividend })
 <template>
   <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()" @close="resetHistory">
     <form @submit.prevent="save">
-      <header class="sheet-header"><h2 :id="titleId" class="sheet-title">{{ form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
+      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ replacement ? '修改交易记录' : form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
       <div class="investment-fields">
-      <div v-if="editingHolding && !dividendReminder" class="investment-shortcuts">
+      <div v-if="editingHolding && !dividendReminder && !replacement" class="investment-shortcuts">
         <button type="button" class="btn-quiet" @click="selectAction('break_even')">修改保本价</button>
         <button type="button" class="btn-quiet" @click="selectAction('dividend')">添加分红</button>
         <button type="button" class="btn-quiet" @click="selectAction('buy')">添加交易</button>
@@ -244,7 +267,8 @@ defineExpose({ edit, recordDividend })
           </li>
         </ul>
       </template>
-      <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
+      <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder || !!replacement" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
+        <option v-if="replacement && form.action === 'open'" value="open">建仓</option>
         <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
       </select></label>
       <label class="field-label">日期<input v-model="form.date" type="date" required></label>
@@ -268,16 +292,24 @@ defineExpose({ edit, recordDividend })
         <p v-if="historyIssue" class="inline-error" role="alert">{{ historyIssue }}</p>
         <button v-if="historyIssue && !history" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="loadHistory(historyPage)">重试</button>
         <p v-if="history && !history.items.length">暂无交易记录</p>
-        <ul v-if="history?.items.length" class="operation-history">
-          <li v-for="item in history.items" :key="item.source + ':' + item.id">
-            <span>{{ item.occurred_on }} · {{ item.source === 'pfm' ? (item.action === 'dividend' ? '分红（PFM 导入）' : '交易（PFM 导入）') : actions[item.action] ?? (item.action === 'open' ? '建仓' : item.action) }}</span>
-            <span v-if="item.note">{{ item.note }}</span>
-            <strong v-if="item.cash_minor">{{ formatMinor(item.cash_minor) }}</strong>
-            <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="removeOperation(item)">
-              {{ confirmDelete === item.id ? '确认删除' : '删除' }}
-            </button>
-          </li>
-        </ul>
+        <table v-if="history?.items.length" class="operation-history" aria-label="交易记录表">
+          <thead><tr><th scope="col">时间</th><th scope="col">交易类型</th><th scope="col">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="item in history.items" :key="item.source + ':' + item.id">
+              <td><time :datetime="item.occurred_on">{{ item.occurred_on }}</time></td>
+              <td>{{ historyAction(item) }}</td>
+              <td>
+                <div v-if="item.editable || item.deletable" class="history-row-actions">
+                  <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="modifyOperation(item)">修改</button>
+                  <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement" @click="removeOperation(item)">
+                    {{ confirmDelete === item.id ? '确认删除' : '删除' }}
+                  </button>
+                </div>
+                <span v-else class="history-readonly">只读</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
         <div v-if="history && (historyPage > 1 || history.has_more)" class="history-pages">
           <button type="button" class="btn-quiet" :disabled="busy || historyBusy || historyPage === 1" @click="loadHistory(historyPage - 1)">上一页</button>
           <span>第 {{ historyPage }} 页</span>
@@ -297,8 +329,12 @@ defineExpose({ edit, recordDividend })
 .editor-history { border-top: 1px solid var(--border); padding-top: 12px; }
 .editor-history h3 { font-size: 15px; margin: 0; }
 .history-pages { display: flex; align-items: center; justify-content: space-between; }
-.operation-history { list-style: none; padding: 0; }
-.operation-history li { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 5px 0; }
+.operation-history { width: 100%; border-collapse: collapse; font-size: 13px; margin-block: 6px; }
+.operation-history th, .operation-history td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--border); }
+.operation-history time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.history-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.history-row-actions button { padding-inline: 8px; font-size: inherit; }
+.history-readonly { color: var(--muted); }
 .investment-editor label { display: grid; gap: 6px; }
 .investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
 .investment-suggest { list-style: none; margin: -6px 0 0; padding: 0; display: grid; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }

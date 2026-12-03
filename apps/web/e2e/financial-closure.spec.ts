@@ -1238,6 +1238,38 @@ test.describe('E 资产', () => {
     await expect(panel).toContainText('没有匹配「不存在」的持仓。')
     await panel.getByRole('button', { name: '清除持仓搜索' }).click()
     await expect(panel).toContainText('长江电力')
+    const historyRequests: string[] = []
+    await page.route(/\/api\/v1\/investment-holdings\/h1\/operations\?/, route => {
+      const pageNumber = new URL(route.request().url()).searchParams.get('page') ?? ''
+      historyRequests.push(pageNumber)
+      return route.fulfill({ json: { holding, has_more: pageNumber === '1', items: pageNumber === '1' ? [{
+        id: 'pfm-123', source: 'pfm', action: 'wealth_trade', occurred_on: '2026-11-20', cash_minor: -12345,
+        note: '内部同步摘要', deletable: false, editable: false,
+      }] : [{
+        id: 'op-edit', source: 'local', action: 'dividend', occurred_on: '2026-11-15', cash_minor: 1200,
+        gross_amount_minor: 1200, deletable: true, editable: true,
+      }] } })
+    })
+    const editHolding = panel.getByRole('button', { name: '修改 长江电力 600900' })
+    if (!(await editHolding.isVisible())) await panel.locator('summary').first().click()
+    await editHolding.click()
+    const editor = page.getByRole('dialog', { name: '编辑 长江电力' })
+    const operations = editor.getByRole('table', { name: '交易记录表' })
+    await expect(operations.getByRole('columnheader')).toHaveText(['时间', '交易类型', '操作'])
+    await expect(operations).toContainText('只读')
+    await expect(operations).not.toContainText('内部同步摘要')
+    await expect(operations).not.toContainText('123.45')
+    await editor.getByRole('button', { name: '下一页' }).click()
+    await expect(operations).toContainText('分红')
+    expect(historyRequests).toEqual(['1', '2'])
+    await operations.getByRole('button', { name: '修改' }).click()
+    const correction = page.getByRole('dialog', { name: '修改交易记录' })
+    await expect(correction.getByLabel('实收或实付金额（元）')).toHaveValue('12.00')
+    await correction.getByLabel('实收或实付金额（元）').fill('15.00')
+    await correction.getByRole('button', { name: '保存' }).click()
+    await expect(correction).not.toBeVisible()
+    expect(posted.body?.replaces_id).toBe('op-edit')
+    expect(posted.body?.amount_minor).toBe(1500)
   })
 
   test('E08e 建仓时自动搜索证券名称并填入代码与名称', async ({ page }) => {

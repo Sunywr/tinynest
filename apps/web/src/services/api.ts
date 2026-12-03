@@ -388,6 +388,10 @@ export type HoldingOperationRecord = {
   action: string
   source: 'local' | 'pfm'
   note?: string
+  editable: boolean
+  trade_quantity_micros: number
+  gross_amount_minor: number
+  cash_account_id?: string
   occurred_on: string
   cash_minor: number
   quantity_micros: number

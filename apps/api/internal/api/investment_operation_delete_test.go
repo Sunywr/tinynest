@@ -65,7 +65,25 @@ func TestInvestmentOperationHistoryAndDelete(t *testing.T) {
 	if status, body := c.do("DELETE", "/api/v1/investment-operations/op-open", nil); status != 409 {
 		t.Fatalf("delete non-latest = %d %v", status, body)
 	}
-	c.mustOK("DELETE", "/api/v1/investment-operations/op-dividend", nil)
+	correction := map[string]any{
+		"id": "op-corrected", "replaces_id": "op-dividend", "account_id": "inv-security",
+		"holding_id": holdingID, "action": "dividend", "occurred_on": "2026-11-15", "amount_minor": 0,
+	}
+	if status, body := c.do("POST", "/api/v1/investment-operations", correction); status != 400 {
+		t.Fatalf("invalid replacement = %d %v", status, body)
+	}
+	correction["amount_minor"] = 1400
+	c.mustOK("POST", "/api/v1/investment-operations", correction)
+	c.mustOK("POST", "/api/v1/investment-operations", correction)
+	if status, _ := c.do("DELETE", "/api/v1/investment-operations/op-dividend", nil); status != 404 {
+		t.Fatalf("original operation still exists: %d", status)
+	}
+	var correctedDividends int64
+	if err := database.QueryRowContext(ctx, "SELECT dividends_minor FROM investment_holdings WHERE household_id=? AND id=?", household, holdingID).Scan(&correctedDividends); err != nil || correctedDividends != 1400 {
+		t.Fatalf("corrected dividends = %d, err=%v", correctedDividends, err)
+	}
+
+	c.mustOK("DELETE", "/api/v1/investment-operations/op-corrected", nil)
 	var dividends, cash int64
 	if err := database.QueryRowContext(ctx,
 		"SELECT dividends_minor FROM investment_holdings WHERE household_id=? AND id=?", household, holdingID).Scan(&dividends); err != nil || dividends != 0 {

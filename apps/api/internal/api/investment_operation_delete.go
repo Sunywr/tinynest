@@ -49,222 +49,7 @@ func (a *API) handleDeleteInvestmentOperation(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	id := r.PathValue("id")
 	err := a.DB.WithTx(ctx, func(tx *sql.Tx) error {
-		var accountID string
-		if err := tx.QueryRowContext(ctx,
-			`SELECT account_id FROM investment_operations WHERE household_id=? AND id=?`,
-			p.HouseholdID, id).Scan(&accountID); err != nil {
-			return err
-		}
-		// Serialize against investment writes on the same account.
-		result, err := tx.ExecContext(ctx,
-			`UPDATE investment_accounts SET updated_at=updated_at WHERE household_id=? AND id=? AND status='active'`,
-			p.HouseholdID, accountID)
-		if err != nil {
-			return err
-		}
-		if affected, err := result.RowsAffected(); err != nil {
-			return err
-		} else if affected != 1 {
-			return sql.ErrNoRows
-		}
-
-		var op storedInvestmentOperation
-		if err := tx.QueryRowContext(ctx, `SELECT o.id,o.account_id,o.holding_id,o.action,o.occurred_on,
-			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,
-			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind
-			FROM investment_operations o
-			JOIN investment_accounts ia ON ia.id=o.account_id AND ia.household_id=o.household_id
-			WHERE o.household_id=? AND o.id=?`, p.HouseholdID, id).
-			Scan(&op.id, &op.accountID, &op.holdingID, &op.action, &op.occurredOn, &op.cash, &op.quantity,
-				&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.entryID, &op.feeEntryID,
-				&op.feeTransactionID, &op.sequence, &op.kind); err != nil {
-			return err
-		}
-
-		var maxSequence int64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(sequence_no),0) FROM investment_operations WHERE household_id=? AND holding_id=?`,
-			p.HouseholdID, op.holdingID).Scan(&maxSequence); err != nil {
-			return err
-		}
-		if op.sequence != maxSequence {
-			return errInvestmentOperationLatest
-		}
-
-		var holdingPrice, holdingDividends int64
-		if err := tx.QueryRowContext(ctx,
-			`SELECT price_micros,dividends_minor FROM investment_holdings
-			 WHERE household_id=? AND account_id=? AND id=?`,
-			p.HouseholdID, op.accountID, op.holdingID).Scan(&holdingPrice, &holdingDividends); err != nil {
-			return err
-		}
-
-		var prevAction, prevOn string
-		var prevQuantity, prevNetCost int64
-		hasPrev := true
-		err = tx.QueryRowContext(ctx, `SELECT action,occurred_on,quantity_micros,net_cost_minor
-			FROM investment_operations WHERE household_id=? AND holding_id=? AND sequence_no<?
-			ORDER BY sequence_no DESC LIMIT 1`,
-			p.HouseholdID, op.holdingID, op.sequence).Scan(&prevAction, &prevOn, &prevQuantity, &prevNetCost)
-		if errors.Is(err, sql.ErrNoRows) {
-			hasPrev = false
-		} else if err != nil {
-			return err
-		}
-
-		priorDividends := holdingDividends
-		if op.action == "dividend" || op.action == "dividend_tax" {
-			priorDividends -= op.cash
-		}
-		var priorNetCost, priorQuantity int64
-		switch op.action {
-		case "dividend", "dividend_tax":
-			priorNetCost = op.netCost - op.cash
-		case "break_even":
-			if hasPrev {
-				priorNetCost = prevNetCost
-			} else if op.openingInvestment.Valid {
-				priorNetCost = op.openingInvestment.Int64 - priorDividends
-			} else {
-				return errInvestmentOperationLegacy
-			}
-		default:
-			// Every trade (open/buy/sell/close) satisfies priorNet = net_cost + cash.
-			priorNetCost = op.netCost + op.cash
-		}
-		switch {
-		case hasPrev:
-			priorQuantity = prevQuantity
-		case op.action == "open":
-			priorQuantity = 0
-		case op.openingQuantity.Valid:
-			priorQuantity = op.openingQuantity.Int64
-		case op.action == "dividend" || op.action == "dividend_tax" || op.action == "break_even":
-			priorQuantity = op.quantity
-		default:
-			return errInvestmentOperationLegacy
-		}
-
-		if op.kind == "security" && !op.entryID.Valid {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE investment_accounts SET cash_minor=cash_minor-? WHERE household_id=? AND id=?`,
-				op.cash, p.HouseholdID, op.accountID); err != nil {
-				return err
-			}
-		}
-		if op.action == "dividend" || op.action == "dividend_tax" {
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE investment_accounts SET dividends_minor=dividends_minor-? WHERE household_id=? AND id=?`,
-				op.cash, p.HouseholdID, op.accountID); err != nil {
-				return err
-			}
-		}
-
-		if op.entryID.Valid {
-			if err := a.reverseInvestmentEntry(ctx, tx, p, op.entryID.String); err != nil {
-				return err
-			}
-		}
-		if op.feeEntryID.Valid {
-			if err := a.reverseInvestmentEntry(ctx, tx, p, op.feeEntryID.String); err != nil {
-				return err
-			}
-			if op.feeTransactionID.Valid {
-				if err := a.markFeeTransactionReversed(ctx, tx, p, op.feeTransactionID.String); err != nil {
-					return err
-				}
-			}
-		} else if tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
-			feeEntry, feeTransaction, err := a.legacyInvestmentFee(ctx, tx, p, op)
-			if err != nil {
-				return err
-			}
-			if feeEntry != "" {
-				if err := a.reverseInvestmentEntry(ctx, tx, p, feeEntry); err != nil {
-					return err
-				}
-				if feeTransaction != "" {
-					if err := a.markFeeTransactionReversed(ctx, tx, p, feeTransaction); err != nil {
-						return err
-					}
-				}
-			}
-		}
-
-		if op.action == "open" && !hasPrev {
-			var dependencies int64
-			if err := tx.QueryRowContext(ctx, `SELECT
-				(SELECT COUNT(*) FROM investment_history WHERE household_id=? AND dividend_holding_id=?) +
-				(SELECT COUNT(*) FROM investment_annual_returns WHERE holding_id=?) +
-				(SELECT COUNT(*) FROM investment_manual_yields WHERE household_id=? AND holding_id=?) +
-				(SELECT COUNT(*) FROM investment_dividend_reminders WHERE household_id=? AND holding_id=?)`,
-				p.HouseholdID, op.holdingID, op.holdingID, p.HouseholdID, op.holdingID,
-				p.HouseholdID, op.holdingID).Scan(&dependencies); err != nil {
-				return err
-			}
-			if dependencies > 0 {
-				pnl := new(big.Int).Sub(big.NewInt(-priorNetCost), big.NewInt(priorDividends))
-				if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
-					status='closed',quantity_micros=0,cost_minor=?,market_value_minor=0,
-					unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=NULL
-					WHERE household_id=? AND id=?`,
-					priorNetCost, pnl.Int64(), priorDividends, p.HouseholdID, op.holdingID); err != nil {
-					return err
-				}
-			} else {
-				for _, statement := range []string{
-					`DELETE FROM investment_annual_returns WHERE holding_id=?`,
-					`DELETE FROM investment_manual_yields WHERE household_id=? AND holding_id=?`,
-					`DELETE FROM investment_dividend_reminders WHERE household_id=? AND holding_id=?`,
-				} {
-					var args []any
-					if statement == `DELETE FROM investment_annual_returns WHERE holding_id=?` {
-						args = []any{op.holdingID}
-					} else {
-						args = []any{p.HouseholdID, op.holdingID}
-					}
-					if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
-						return err
-					}
-				}
-				if _, err := tx.ExecContext(ctx,
-					`DELETE FROM investment_holdings WHERE household_id=? AND id=?`,
-					p.HouseholdID, op.holdingID); err != nil {
-					return err
-				}
-			}
-		} else {
-			status := "active"
-			if hasPrev && prevAction == "close" {
-				status = "closed"
-			}
-			market := new(big.Int).Mul(big.NewInt(priorQuantity), big.NewInt(holdingPrice))
-			market.Quo(market, big.NewInt(10_000_000_000))
-			pnl := new(big.Int).Sub(market, big.NewInt(priorNetCost))
-			pnl.Sub(pnl, big.NewInt(priorDividends))
-			var lastTrade any
-			if hasPrev {
-				lastTrade = prevOn
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
-				status=?,quantity_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,
-				dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
-				status, priorQuantity, priorNetCost, market.Int64(), pnl.Int64(),
-				priorDividends, lastTrade, p.HouseholdID, op.holdingID); err != nil {
-				return err
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx,
-			`DELETE FROM investment_operations WHERE household_id=? AND id=?`, p.HouseholdID, op.id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE investment_dividend_reminders SET resolution=NULL WHERE household_id=? AND id=? AND resolution='confirmed'`,
-			p.HouseholdID, op.id); err != nil {
-			return err
-		}
-		return audit(ctx, tx, p, "investment_delete", "investment_holding", op.holdingID, "{}")
+		return a.undoInvestmentOperation(ctx, tx, p, id, false)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -277,6 +62,220 @@ func (a *API) handleDeleteInvestmentOperation(w http.ResponseWriter, r *http.Req
 	default:
 		writeJSON(w, 200, map[string]bool{"deleted": true})
 	}
+}
+
+// undoInvestmentOperation also supports replacement within the caller's transaction.
+func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Principal, id string, keepHolding bool) error {
+	// Acquire the account lock before reading the operation or taking a snapshot.
+	_, err := tx.ExecContext(ctx, `UPDATE investment_accounts SET updated_at=updated_at
+		WHERE household_id=? AND status='active' AND id=(
+			SELECT account_id FROM investment_operations WHERE household_id=? AND id=?
+		)`, p.HouseholdID, p.HouseholdID, id)
+	if err != nil {
+		return err
+	}
+
+	var op storedInvestmentOperation
+	if err := tx.QueryRowContext(ctx, `SELECT o.id,o.account_id,o.holding_id,o.action,o.occurred_on,
+			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,
+			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind
+			FROM investment_operations o
+			JOIN investment_accounts ia ON ia.id=o.account_id AND ia.household_id=o.household_id
+			WHERE o.household_id=? AND o.id=? AND ia.status='active'`, p.HouseholdID, id).
+		Scan(&op.id, &op.accountID, &op.holdingID, &op.action, &op.occurredOn, &op.cash, &op.quantity,
+			&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.entryID, &op.feeEntryID,
+			&op.feeTransactionID, &op.sequence, &op.kind); err != nil {
+		return err
+	}
+
+	var maxSequence int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(sequence_no),0) FROM investment_operations WHERE household_id=? AND holding_id=?`,
+		p.HouseholdID, op.holdingID).Scan(&maxSequence); err != nil {
+		return err
+	}
+	if op.sequence != maxSequence {
+		return errInvestmentOperationLatest
+	}
+
+	var holdingPrice, holdingDividends int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT price_micros,dividends_minor FROM investment_holdings
+			 WHERE household_id=? AND account_id=? AND id=?`,
+		p.HouseholdID, op.accountID, op.holdingID).Scan(&holdingPrice, &holdingDividends); err != nil {
+		return err
+	}
+
+	var prevAction, prevOn string
+	var prevQuantity, prevNetCost int64
+	hasPrev := true
+	err = tx.QueryRowContext(ctx, `SELECT action,occurred_on,quantity_micros,net_cost_minor
+			FROM investment_operations WHERE household_id=? AND holding_id=? AND sequence_no<?
+			ORDER BY sequence_no DESC LIMIT 1`,
+		p.HouseholdID, op.holdingID, op.sequence).Scan(&prevAction, &prevOn, &prevQuantity, &prevNetCost)
+	if errors.Is(err, sql.ErrNoRows) {
+		hasPrev = false
+	} else if err != nil {
+		return err
+	}
+
+	priorDividends := holdingDividends
+	if op.action == "dividend" || op.action == "dividend_tax" {
+		priorDividends -= op.cash
+	}
+	var priorNetCost, priorQuantity int64
+	switch op.action {
+	case "dividend", "dividend_tax":
+		priorNetCost = op.netCost - op.cash
+	case "break_even":
+		if hasPrev {
+			priorNetCost = prevNetCost
+		} else if op.openingInvestment.Valid {
+			priorNetCost = op.openingInvestment.Int64 - priorDividends
+		} else {
+			return errInvestmentOperationLegacy
+		}
+	default:
+		// Every trade (open/buy/sell/close) satisfies priorNet = net_cost + cash.
+		priorNetCost = op.netCost + op.cash
+	}
+	switch {
+	case hasPrev:
+		priorQuantity = prevQuantity
+	case op.action == "open":
+		priorQuantity = 0
+	case op.openingQuantity.Valid:
+		priorQuantity = op.openingQuantity.Int64
+	case op.action == "dividend" || op.action == "dividend_tax" || op.action == "break_even":
+		priorQuantity = op.quantity
+	default:
+		return errInvestmentOperationLegacy
+	}
+
+	if op.kind == "security" && !op.entryID.Valid {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE investment_accounts SET cash_minor=cash_minor-? WHERE household_id=? AND id=?`,
+			op.cash, p.HouseholdID, op.accountID); err != nil {
+			return err
+		}
+	}
+	if op.action == "dividend" || op.action == "dividend_tax" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE investment_accounts SET dividends_minor=dividends_minor-? WHERE household_id=? AND id=?`,
+			op.cash, p.HouseholdID, op.accountID); err != nil {
+			return err
+		}
+	}
+
+	if op.entryID.Valid {
+		if err := a.reverseInvestmentEntry(ctx, tx, p, op.entryID.String); err != nil {
+			return err
+		}
+	}
+	if op.feeEntryID.Valid {
+		if err := a.reverseInvestmentEntry(ctx, tx, p, op.feeEntryID.String); err != nil {
+			return err
+		}
+		if op.feeTransactionID.Valid {
+			if err := a.markFeeTransactionReversed(ctx, tx, p, op.feeTransactionID.String); err != nil {
+				return err
+			}
+		}
+	} else if tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
+		feeEntry, feeTransaction, err := a.legacyInvestmentFee(ctx, tx, p, op)
+		if err != nil {
+			return err
+		}
+		if feeEntry != "" {
+			if err := a.reverseInvestmentEntry(ctx, tx, p, feeEntry); err != nil {
+				return err
+			}
+			if feeTransaction != "" {
+				if err := a.markFeeTransactionReversed(ctx, tx, p, feeTransaction); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if op.action == "open" && !hasPrev {
+		var dependencies int64
+		if err := tx.QueryRowContext(ctx, `SELECT
+				(SELECT COUNT(*) FROM investment_history WHERE household_id=? AND dividend_holding_id=?) +
+				(SELECT COUNT(*) FROM investment_annual_returns WHERE holding_id=?) +
+				(SELECT COUNT(*) FROM investment_manual_yields WHERE household_id=? AND holding_id=?) +
+				(SELECT COUNT(*) FROM investment_dividend_reminders WHERE household_id=? AND holding_id=?)`,
+			p.HouseholdID, op.holdingID, op.holdingID, p.HouseholdID, op.holdingID,
+			p.HouseholdID, op.holdingID).Scan(&dependencies); err != nil {
+			return err
+		}
+		if keepHolding || dependencies > 0 {
+			pnl := new(big.Int).Sub(big.NewInt(-priorNetCost), big.NewInt(priorDividends))
+			if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
+					status='closed',quantity_micros=0,cost_minor=?,market_value_minor=0,
+					unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=NULL
+					WHERE household_id=? AND id=?`,
+				priorNetCost, pnl.Int64(), priorDividends, p.HouseholdID, op.holdingID); err != nil {
+				return err
+			}
+		} else {
+			for _, statement := range []string{
+				`DELETE FROM investment_annual_returns WHERE holding_id=?`,
+				`DELETE FROM investment_manual_yields WHERE household_id=? AND holding_id=?`,
+				`DELETE FROM investment_dividend_reminders WHERE household_id=? AND holding_id=?`,
+			} {
+				var args []any
+				if statement == `DELETE FROM investment_annual_returns WHERE holding_id=?` {
+					args = []any{op.holdingID}
+				} else {
+					args = []any{p.HouseholdID, op.holdingID}
+				}
+				if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM investment_holdings WHERE household_id=? AND id=?`,
+				p.HouseholdID, op.holdingID); err != nil {
+				return err
+			}
+		}
+	} else {
+		status := "active"
+		if hasPrev && prevAction == "close" {
+			status = "closed"
+		}
+		market := new(big.Int).Mul(big.NewInt(priorQuantity), big.NewInt(holdingPrice))
+		market.Quo(market, big.NewInt(10_000_000_000))
+		pnl := new(big.Int).Sub(market, big.NewInt(priorNetCost))
+		pnl.Sub(pnl, big.NewInt(priorDividends))
+		var lastTrade any
+		if hasPrev {
+			lastTrade = prevOn
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
+				status=?,quantity_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,
+				dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
+			status, priorQuantity, priorNetCost, market.Int64(), pnl.Int64(),
+			priorDividends, lastTrade, p.HouseholdID, op.holdingID); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM investment_operations WHERE household_id=? AND id=?`, p.HouseholdID, op.id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE investment_dividend_reminders SET resolution=NULL WHERE household_id=? AND id=? AND resolution='confirmed'`,
+		p.HouseholdID, op.id); err != nil {
+		return err
+	}
+	action := "investment_delete"
+	if keepHolding {
+		action = "investment_replace"
+	}
+	return audit(ctx, tx, p, action, "investment_holding", op.holdingID, "{}")
 }
 
 // reverseInvestmentEntry books the compensating entry for an investment-linked

@@ -15,6 +15,10 @@ type investmentHistoryEntry struct {
 	CashMinor      int64  `json:"cash_minor"`
 	QuantityMicros int64  `json:"quantity_micros"`
 	NetCostMinor   int64  `json:"net_cost_minor"`
+	Editable       bool   `json:"editable"`
+	TradeQuantity  int64  `json:"trade_quantity_micros"`
+	GrossAmount    int64  `json:"gross_amount_minor"`
+	CashAccountID  string `json:"cash_account_id,omitempty"`
 	Note           string `json:"note,omitempty"`
 	Deletable      bool   `json:"deletable"`
 }
@@ -72,17 +76,27 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		detail.LastTradeOn = &value
 	}
 
-	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note
+	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note, has_reminder, prior_quantity, cash_account_id
 		FROM (
 			SELECT o.id, o.action, 'local' AS source, o.occurred_on, o.cash_minor,
 			       o.quantity_micros, o.net_cost_minor, o.sequence_no AS sort_id,
 			       CASE WHEN o.sequence_no = (SELECT MAX(latest.sequence_no) FROM investment_operations latest
 			           WHERE latest.household_id=o.household_id AND latest.holding_id=o.holding_id)
-			           THEN 1 ELSE 0 END AS deletable, '' AS note
+			           THEN 1 ELSE 0 END AS deletable, '' AS note,
+			       CASE WHEN EXISTS (SELECT 1 FROM investment_dividend_reminders d
+			           WHERE d.household_id=o.household_id AND d.id=o.id) THEN 1 ELSE 0 END AS has_reminder,
+			       COALESCE(o.opening_quantity_micros,
+			         (SELECT prior.quantity_micros FROM investment_operations prior
+			          WHERE prior.household_id=o.household_id AND prior.holding_id=o.holding_id
+			            AND prior.sequence_no<o.sequence_no ORDER BY prior.sequence_no DESC LIMIT 1)) AS prior_quantity,
+			       COALESCE((SELECT a.id FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
+			           JOIN accounts a ON a.ledger_code=l.account_code
+			           AND a.household_id=o.household_id AND a.kind='cash'
+			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
 			SELECT '', CASE WHEN dividend_holding_id IS NOT NULL THEN 'dividend' ELSE 'wealth_trade' END,
-			       'pfm', occurred_on, amount_minor, 0, 0, source_id, 0, note
+			       'pfm', occurred_on, amount_minor, 0, 0, source_id, 0, note, 0, NULL, ''
 			FROM investment_history WHERE household_id=? AND account_id=?
 			  AND (dividend_holding_id=? OR wealth_holding_id=?)
 		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
@@ -112,13 +126,31 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item investmentHistoryEntry
 		var sortID int64
+		var hasReminder bool
+		var priorQuantity sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.Action, &item.Source, &item.OccurredOn,
-			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note); err != nil {
+			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note, &hasReminder, &priorQuantity, &item.CashAccountID); err != nil {
 			internalErr(w, err)
 			return
 		}
 		if item.Source == "pfm" {
 			item.ID = "pfm-" + strconv.FormatInt(sortID, 10)
+		}
+		item.Editable = item.Deletable && !hasReminder
+		if item.Editable {
+			item.GrossAmount = grossInvestmentAmount(item.Action, item.CashMinor)
+			switch item.Action {
+			case "open":
+				item.TradeQuantity = item.QuantityMicros
+			case "buy":
+				if priorQuantity.Valid {
+					item.TradeQuantity = item.QuantityMicros - priorQuantity.Int64
+				}
+			case "sell":
+				if priorQuantity.Valid {
+					item.TradeQuantity = priorQuantity.Int64 - item.QuantityMicros
+				}
+			}
 		}
 		items = append(items, item)
 	}
@@ -131,4 +163,51 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		items = items[:pageSize]
 	}
 	writeJSON(w, 200, map[string]any{"holding": detail, "items": items, "has_more": hasMore})
+}
+
+// grossInvestmentAmount recovers the original amount from cash after fees.
+// A sell can have two adjacent gross candidates when the rounded fee increases.
+func grossInvestmentAmount(action string, cash int64) int64 {
+	if !tradeInvestmentAction(action) {
+		if cash < 0 {
+			return -cash
+		}
+		return cash
+	}
+	if action != "sell" {
+		cash = -cash
+	}
+	// Recover the amount exactly when the fee can be reversed unambiguously.
+	low, high := int64(1), int64(1<<63-1)
+	for low <= high {
+		guess := low + (high-low)/2
+		fee := investmentTradeFee(action, guess)
+		var target int64
+		if action == "sell" {
+			target = guess - fee
+		} else {
+			// Compare without adding a fee to an amount near MaxInt64.
+			if fee > cash || guess > cash-fee {
+				high = guess - 1
+				continue
+			}
+			target = guess + fee
+		}
+		switch {
+		case target < cash:
+			if guess == high {
+				return 0
+			}
+			low = guess + 1
+		case target > cash:
+			high = guess - 1
+		default:
+			if action == "sell" && ((guess < high && guess+1-investmentTradeFee(action, guess+1) == cash) ||
+				(guess > 1 && guess-1-investmentTradeFee(action, guess-1) == cash)) {
+				return 0
+			}
+			return guess
+		}
+	}
+	return 0
 }

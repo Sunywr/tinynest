@@ -15,6 +15,7 @@ import (
 )
 
 type investmentOperationInput struct {
+	ReplacesID       string `json:"replaces_id"`
 	DividendReminder bool   `json:"dividend_reminder"`
 	ID               string `json:"id"`
 	AccountID        string `json:"account_id"`
@@ -62,6 +63,29 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if in.ReplacesID != "" {
+			var originalAction, originalSymbol, originalName string
+			var hasReminder bool
+			err := tx.QueryRowContext(ctx, `SELECT o.action,h.symbol,h.name,
+				EXISTS (SELECT 1 FROM investment_dividend_reminders d WHERE d.household_id=o.household_id AND d.id=o.id)
+				FROM investment_operations o JOIN investment_holdings h
+				ON h.household_id=o.household_id AND h.id=o.holding_id
+				WHERE o.household_id=? AND o.id=? AND o.account_id=? AND o.holding_id=?`,
+				p.HouseholdID, in.ReplacesID, in.AccountID, in.HoldingID).Scan(&originalAction, &originalSymbol, &originalName, &hasReminder)
+			if err != nil {
+				return err
+			}
+			if in.Action != originalAction || hasReminder || in.DividendReminder {
+				return errInvestmentOperation
+			}
+			if err := a.undoInvestmentOperation(ctx, tx, p, in.ReplacesID, true); err != nil {
+				return err
+			}
+			if in.Action == "open" {
+				in.Symbol, in.Name, in.HoldingID = originalSymbol, originalName, ""
+			}
+		}
+
 		if in.DividendReminder {
 			if in.Action != "dividend" {
 				return errInvestmentOperation
@@ -212,7 +236,8 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, 404, "not_found", "投资账户或持仓不存在")
-	case errors.Is(err, errInvestmentConflict):
+	case errors.Is(err, errInvestmentConflict), errors.Is(err, errInvestmentOperationLatest),
+		errors.Is(err, errInvestmentOperationLegacy), errors.Is(err, errInvestmentOperationFee), errors.Is(err, errInvestmentOperationReversed):
 		writeErr(w, 409, "investment_conflict", err.Error())
 	case errors.Is(err, errInvestmentOperation):
 		writeErr(w, 400, "invalid_request", err.Error())
