@@ -188,6 +188,8 @@
 
 `GET /api/v1/stock-market?source=<URL 编码后的公开数据源>` 需要登录。接口只读取固定白名单中的行情、日线、财务分红、指数估值及政策新闻路径。成功返回二进制数据供页面按来源解析，响应使用 `Cache-Control: no-store`。URL 校验失败返回 400 `invalid_market_source`，繁忙返回 429 `market_busy`，上游请求失败返回 502 `market_unavailable`。
 
+同一已登录接口也支持 `GET /api/v1/stock-market?research_symbol=sh600036`，返回公共研究信号 JSON。快照包含策略版本、证据、复核日期和研究用途标记。数据缺失或服务不可用返回 503 `research_unavailable`，响应不缓存。
+
 ## 8. 流水（5 条）
 
 鉴权：会话；`viewer` 只允许 GET。

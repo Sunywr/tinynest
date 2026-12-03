@@ -276,3 +276,22 @@ func TestMarketProxyLiveDisclosureEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestStockMarketResearchSignalsAreReadOnly(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	t.Setenv("RESEARCH_ENABLE_SIGNALS", "1")
+	previous := researchShadowHTTP
+	t.Cleanup(func() { researchShadowHTTP = previous })
+	expected := `{"snapshot_id":"test","security":{"security_id":"sh600036","signals":[{"order_enabled":false}]}}`
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/research/signals" || r.URL.Query().Get("symbol") != "sh600036" {
+			t.Fatalf("unexpected signal source: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(expected))}, nil
+	})}
+	recorder := httptest.NewRecorder()
+	(&API{}).handleStockMarket(recorder, httptest.NewRequest(http.MethodGet, "/?research_symbol=sh600036", nil))
+	if recorder.Code != 200 || recorder.Body.String() != expected || recorder.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("unexpected response %d %q", recorder.Code, recorder.Body.String())
+	}
+}

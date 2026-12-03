@@ -1,0 +1,2 @@
+[Service]
+Environment=RESEARCH_ENABLE_SIGNALS=1

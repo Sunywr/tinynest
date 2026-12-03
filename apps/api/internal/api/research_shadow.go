@@ -210,3 +210,20 @@ func compareResearchQuotes(ctx context.Context, path string, original []byte) {
 		}
 	}
 }
+
+func (a *API) handleStockResearchSignals(w http.ResponseWriter, r *http.Request) {
+	symbol := r.URL.Query().Get("research_symbol")
+	if !pilotSecurity(symbol) {
+		writeErr(w, http.StatusBadRequest, "invalid_research_symbol", "证券代码无效")
+		return
+	}
+	if os.Getenv("RESEARCH_ENABLE_SIGNALS") == "1" {
+		if body := readResearchMarket(r.Context(), "/v1/research/signals?symbol="+symbol); len(body) != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(body)
+			return
+		}
+	}
+	writeErr(w, http.StatusServiceUnavailable, "research_unavailable", "暂无共享研究证据")
+}

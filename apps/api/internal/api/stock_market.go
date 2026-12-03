@@ -111,6 +111,10 @@ func allowedMarketURL(raw string) (*url.URL, marketSource, bool) {
 }
 
 func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("research_symbol") {
+		a.handleStockResearchSignals(w, r)
+		return
+	}
 	target, source, ok := allowedMarketURL(r.URL.Query().Get("source"))
 	if !ok {
 		writeErr(w, http.StatusBadRequest, "invalid_market_source", "行情来源无效")
