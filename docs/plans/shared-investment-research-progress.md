@@ -2,7 +2,7 @@
 
 更新于 2026-12-03（Asia/Shanghai）。[实施计划与发布门槛](shared-investment-research.md)。
 
-**总进度 3/4 已发布验收。** 第三阶段已在沪深各一只股票上线共享财务指标、分红和可回放的研究证据。第二阶段六标的行情继续运行。阶段四尚未启动。
+**第四阶段研究版已部署，三站接入完成。** 第一至第三阶段已发布验收。第四阶段已上线统一策略规则与只读接口，真实历史样本外验证仍待累积数据，执行门槛未达。
 
 ## 换一个 Agent 后从这里开始
 
@@ -16,7 +16,7 @@
 | invest_rogue | D:/Code/invest_rogue | c65414c |
 | TinyNest | D:/Code/tinynest | 351c74a / 验收记录 e6a12db |
 
-这些路径和短 SHA 仅作为定位线索。各仓执行 git rev-parse --show-toplevel、git status --short、git log -1 --oneline、git fetch origin --prune，再核对 HEAD 与 origin/main。若接手环境没有阶段二的未提交改动，先取得原工作区，核对下表文件内容。线上当前文件和 Git 提交是各自独立的状态，不能由其中一方推定另一方。不要把生产私钥、令牌、配置或业务数据写进交接文件。
+这些路径和短 SHA 仅作为定位线索。各仓执行 git rev-parse --show-toplevel、git status --short、git log -1 --oneline、git fetch origin --prune，再核对 HEAD 与 origin/main。按最新阶段的生产证据核对代码、运行身份和部署差异。线上当前文件和 Git 提交是各自独立的状态，不能由其中一方推定另一方。不要把生产私钥、令牌、配置或业务数据写进交接文件。
 
 ## 当前入口与运行身份
 
@@ -37,7 +37,7 @@
 - [x] **落地可切换的消费路径并扩展标的。** 明确三站各自首批启用范围、政策及回退开关。用快照读出时的年龄、行情观测时间、交易时段和日线缺失字段判别可用性。上游失败保留旧快照，但盘中陈旧快照不得被当作当前行情。已知停牌需有来源证据。
 - [x] **第二阶段首批安全范围发布。** 先跑各仓正常回归及异常样本，达到计划门槛后按阶段提交、推送和逐站部署。先上线共享能力再切读路径，三站真实后端 UID 验收。记录旧采集关闭范围及生产请求量、命中率和延迟。回滚时关新读取开关、恢复受影响站点的上版 unit/代码，保留数据。
 - [x] 阶段三首批财报、分红和研究证据接入与生产验收。详见文末第三阶段记录。
-- [ ] **下一项：阶段四。** 先冻结中期波段、长期波段、永久红利、价值投资四类输出契约，建立按当时可见信息的样本外基线。不得把阶段二或三的试点覆盖当成策略上线证据。
+- [x] **第四阶段研究版上线。** 四类规则、快照留档、样本外评估工具及三站生产接入已完成。详见文末验收记录。
 
 ## 验证命令
 
@@ -129,3 +129,22 @@
 - 三个正式 UID 分别读取两个股票并取得相同快照 ID。PFM 和 invest_rogue 以生产实际账号调用原生适配器，TinyNest 以实际 UID 调用行情代理处理器，三站分别命中两股的财务和分红（各四次）。未以 canary 代称真实登录页面点击。正式进程均启用 RESEARCH_PREFER_DISCLOSURES=1，TinyNest 就绪和匿名边界验证通过，未授权 ubuntu 无法读 Unix socket。首轮采集已运行，定时器首次自然触发预计 2026-12-03 21:45。
 - Windows 研究和 ETF 回归 98 项通过，Linux socket 6 项通过，TinyNest Go 全量与 Linux 生产构建、PFM 调度器 musl 构建通过。生产前两次采集分别发现财务接口页数限制、个别调用超时，最终以较小的最近报告窗口和有界重试验证两股各四组证据完整。存在交易所披露与供应商输入不一致时，以官方来源核对，不由分析自动修改数据。
 - 回滚点：共享服务 /var/backups/investment-research-disclosures-f9513d1，invest_rogue /var/backups/invest-rogue-disclosures-f9513d1（含 SQLite Backup API 备份），PFM /var/backups/pfm-research-disclosures-81916ca，TinyNest /projects/tinynest/api/releases/v2-d9a5393。按站移除 93-research-disclosures.conf 并重启即可停用共享披露读取；不要删除已积累的证据数据库。正式更正的公告级覆盖和其他标的扩面为后续研究增强，不等同于已经验证了供应商提供的整个历史。
+
+### 阶段四 · 研究版正式生产
+
+| 项目 | 已推送并部署的代码 | 受认证后端入口 | 回滚位置 |
+| --- | --- | --- | --- |
+| 共享服务 | invest_rogue 的 2b2c31c | Unix socket 上的 GET /v1/research/signals?symbol=sh600036 | /var/backups/investment-research-signals-2b2c31c |
+| PFM | bca5211b67d29d8b908d91758a5fdf3abeb62ed1 | GET /api/account/invests/research-signals?symbol=sh600036 | /var/backups/pfm-research-signals-bca5211 |
+| invest_rogue | 58b3680b7fa333418dc5ae510e81d9527f763e31 | GET /api/paper/research-signals?symbol=sh600036 | /var/backups/invest-rogue-signals-58b3680 |
+| TinyNest | 09fb097f264b7a855ff040875b31c4b98ac1e848 | GET /api/v1/stock-market?research_symbol=sh600036 | /projects/tinynest/api/releases/v2-15d5e66 |
+
+- 四类规则版本为 research-strategies-v1。中期与长期分别使用前复权 20/60 和 60/120 日窗口。永久红利使用可验证的上一财年派息、4% 初筛门槛和正利润。价值规则以市净率不高于 1、报告期 ROE 不低于 10% 和正利润初筛。这些阈值是当前规则的设计参数，后续改动需升版本并单独评估。银行保留资产质量复核，ETF 只评估趋势，可转债保留独立转换、赎回和信用研究要求。每项返回状态、依据、复核期限和失效条件。
+- 三个实际服务身份读取六个试点标的均返回同一批次 5e0e876900a9c4b36016653044b8cb0977d6649bdd0180cf2797e71ae7eede06。24 项评估中，12 项不适用，9 项证据不足，2 项研究候选，1 项观察。所有结果的 order_enabled 为 false。普通 ubuntu 账号访问共享入口被拒，研究进程无 TCP 监听。
+- PFM 健康和调度、TinyNest 就绪与 Invest Rogue 首页通过。三个应用的匿名访问被拒。Invest Rogue 使用生产可信代理鉴权链取得 200；PFM 与 TinyNest 的接入证据为路由测试、生产匿名拒绝和真实服务身份探针，用户浏览器登录态未实测。
+- PFM API SHA-256 为 3f13154747f4accae27cbbb36d123adcaea2a87cc6a7161fb4721ba20b98f6ba。TinyNest API SHA-256 为 eb318bf97e314b804acf523023fc6e344690468f286c405936b32ae149c169a5。初次共享发布因缺少查询解析导入已回滚，补 Unix socket 集成测试后重新部署。Invest Rogue 生产纸面交易模块与主干有版本差异，全文件替换已回滚，最终仅安装独立研究路由并在生产原模块末尾挂载。回滚站点可移除该阶段的 94-research-signals.conf 并恢复对应代码/二进制，保留数据库和归档。
+- investment-research-signals.timer 已启用，上海时区工作日 15:35 和每日 22:00 刷新；已有手动生产快照。版本留档在 /var/lib/investment-research/signal-history。
+
+### 后续研究验证
+
+- [ ] **真实历史样本外评估仍待数据。** 继续累积按当时可见口径记录的复权行情、披露更正、派息和可交易性历史。用 invest_rogue 的 research_signals.py 样本外评估工具在独立留出窗口测试，记录下一可交易开盘、成本、股息、基准、换手和回撤。合成数据已用于检验时间边界与成本机制。当前真实样本不足，尚无策略绩效结论，保持只读研究状态。
