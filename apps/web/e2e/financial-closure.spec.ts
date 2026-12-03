@@ -1085,6 +1085,14 @@ test.describe('E 资产', () => {
 
   test('E08 投资资产卡片展示归属、市值和持仓明细', async ({ page }) => {
     const overview = sampleInvestmentOverview()
+    Object.assign(overview.accounts[0].holdings[0], {
+      recorded_dividend_yield_bp: 400,
+      manual_dividend_yield_bp: 300,
+      dividend_years: [
+        { year: '2026', dividends_minor: 1200, invested_minor: 50000, yield_bp: 240 },
+        { year: '2025', dividends_minor: 800, invested_minor: 50000, yield_bp: 160 },
+      ],
+    })
     overview.accounts.push({
       ...overview.accounts[0], id: 'inv_2', kind: 'wealth', name: 'pfm 理财',
       holdings: [], holding_count: 0,
@@ -1121,7 +1129,7 @@ test.describe('E 资产', () => {
     await expect(holding).toContainText('24%')
     const yieldButton = holding.getByRole('button', { name: '查看 长江电力 股息率' })
     await expect(yieldButton.getByText('累计分红 · 总股息率')).toBeHidden()
-    await expect(yieldButton).toContainText('¥20.00')
+    await expect(yieldButton).toHaveText('¥12.00 · 2.40%', { useInnerText: true })
     await holding.getByRole('button', { name: /编辑 长江电力 600900/ }).click()
     const editor = page.getByRole('dialog', { name: '编辑 长江电力' })
     await expect(editor).toBeVisible()
