@@ -194,12 +194,25 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("unexpected history: %v", items)
 	}
-	for index, want := range []string{"dividend", "wealth_trade"} {
+	for index, want := range []string{"dividend", "open"} {
 		item := items[index].(map[string]any)
 		if item["source"] != "pfm" || item["action"] != want || item["deletable"] != false || item["note"] == "" {
 			t.Fatalf("unexpected imported record: %v", item)
 		}
 	}
+	if _, err := database.Exec(`INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id,source_action)
+		SELECT id,4,'wealth','2026-11-01','wealth',-150,'Recurring buy','pfm-holding-8',NULL FROM households
+		UNION ALL SELECT id,5,'wealth','2026-11-02','wealth',40,'Partial redemption','pfm-holding-8',NULL FROM households
+		UNION ALL SELECT id,6,'wealth','2026-11-02','wealth',300,'Full redemption','pfm-holding-8','close' FROM households`); err != nil {
+		t.Fatal(err)
+	}
+	for page, want := range []string{"close", "sell", "dividend", "buy", "open"} {
+		result := c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page="+strconv.Itoa(page+1)+"&page_size=1", nil)
+		if got := result["items"].([]any)[0].(map[string]any)["action"]; got != want {
+			t.Fatalf("page %d action = %v, want %s", page+1, got, want)
+		}
+	}
+
 	if _, err := database.Exec("UPDATE users SET role='viewer'"); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +234,7 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 
 	data = c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page=1", nil)
 	first := data["items"].([]any)[0].(map[string]any)
-	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["note"] != "Corrected" || first["editable"] != true {
+	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["note"] != "Corrected" || first["action"] != "open" || first["editable"] != true {
 		t.Fatalf("missing correction: %v", first)
 	}
 	var original, entries int

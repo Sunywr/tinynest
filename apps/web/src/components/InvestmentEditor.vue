@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatMinor } from '../services/format'
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
@@ -178,7 +179,7 @@ function recordDividend(reminder: DividendReminder) {
 }
 
 function historyAction(item: HoldingOperationRecord) {
-  if (item.source === 'pfm') return item.action === 'dividend' ? '分红' : '交易'
+  if (item.action === 'fee') return '手续费'
   return item.action === 'open' ? '建仓' : actions[item.action] ?? item.action
 }
 
@@ -329,11 +330,12 @@ defineExpose({ edit, recordDividend })
         <button v-if="historyIssue && !history" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="loadHistory(historyPage)">重试</button>
         <p v-if="history && !history.items.length">暂无交易记录</p>
         <table v-if="history?.items.length" class="operation-history" aria-label="交易记录表">
-          <thead><tr><th scope="col">时间</th><th scope="col">交易类型</th><th scope="col">操作</th></tr></thead>
+          <thead><tr><th scope="col">时间</th><th scope="col">交易类型</th><th scope="col" class="history-amount">金额</th><th scope="col">操作</th></tr></thead>
           <tbody>
             <tr v-for="item in history.items" :key="item.source + ':' + item.id">
               <td><time :datetime="item.occurred_on">{{ item.occurred_on }}</time></td>
               <td>{{ historyAction(item) }}</td>
+              <td class="history-amount">{{ item.action === 'break_even' ? '—' : formatMinor(item.cash_minor) }}</td>
               <td>
                 <div v-if="item.editable || item.deletable" class="history-row-actions">
                   <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="modifyOperation(item)">修改</button>
@@ -367,6 +369,7 @@ defineExpose({ edit, recordDividend })
 .history-pages { display: flex; align-items: center; justify-content: space-between; }
 .operation-history { width: 100%; border-collapse: collapse; font-size: 13px; margin-block: 6px; }
 .operation-history th, .operation-history td { text-align: left; padding: 5px 4px; border-bottom: 1px solid var(--border); }
+.operation-history .history-amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .operation-history time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .history-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .history-row-actions button { padding-inline: 8px; font-size: inherit; }

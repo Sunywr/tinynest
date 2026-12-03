@@ -95,7 +95,18 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
-			SELECT '', CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE 'wealth_trade' END,
+			SELECT '', CASE
+			       WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend'
+			       WHEN h.source_action IS NOT NULL THEN h.source_action
+			       WHEN h.amount_minor>0 THEN 'sell'
+			       WHEN EXISTS (SELECT 1 FROM investment_history prior
+			            WHERE prior.household_id=h.household_id AND prior.account_id=h.account_id
+			              AND prior.wealth_holding_id=h.wealth_holding_id AND prior.amount_minor<0
+			              AND COALESCE(prior.source_action,'')<>'fee'
+			              AND (prior.occurred_on<h.occurred_on OR
+			                   (prior.occurred_on=h.occurred_on AND prior.source_id<h.source_id))) THEN 'buy'
+			       ELSE 'open'
+			       END,
 			       'pfm', COALESCE(c.occurred_on,h.occurred_on), COALESCE(c.amount_minor,h.amount_minor),
 			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, ''
 			FROM investment_history h

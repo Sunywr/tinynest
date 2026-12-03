@@ -135,7 +135,7 @@ async function remove(item: HoldingOperationRecord) {
 }
 
 function actionLabel(item: HoldingOperationRecord): string {
-  if (item.source === 'pfm') return item.action === 'dividend' ? '分红（PFM 导入）' : '交易（PFM 导入）'
+  if (item.action === 'fee') return '手续费'
   return actionLabels[item.action] ?? item.action
 }
 

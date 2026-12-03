@@ -1243,7 +1243,7 @@ test.describe('E 资产', () => {
       const pageNumber = new URL(route.request().url()).searchParams.get('page') ?? ''
       historyRequests.push(pageNumber)
       return route.fulfill({ json: { holding, has_more: pageNumber === '1', items: pageNumber === '1' ? [{
-        id: 'pfm-123', source: 'pfm', action: 'wealth_trade', occurred_on: '2026-11-20', cash_minor: -12345,
+        id: 'pfm-123', source: 'pfm', action: 'buy', occurred_on: '2026-11-20', cash_minor: -12345,
         note: '内部同步摘要', deletable: false, editable: true,
       }] : [{
         id: 'op-edit', source: 'local', action: 'dividend', occurred_on: '2026-11-15', cash_minor: 1200,
@@ -1255,9 +1255,9 @@ test.describe('E 资产', () => {
     await editHolding.click()
     const editor = page.getByRole('dialog', { name: '编辑 长江电力' })
     const operations = editor.getByRole('table', { name: '交易记录表' })
-    await expect(operations.getByRole('columnheader')).toHaveText(['时间', '交易类型', '操作'])
+    await expect(operations.getByRole('columnheader')).toHaveText(['时间', '交易类型', '金额', '操作'])
     await expect(operations).not.toContainText('内部同步摘要')
-    await expect(operations).not.toContainText('123.45')
+    await expect(operations).toContainText('-¥123.45')
     let importCorrection: Record<string, unknown> | undefined
     await page.route('**/investment-holdings/h1/imported-operations/pfm-123', route => {
       expect(route.request().method()).toBe('PATCH')
@@ -1273,7 +1273,7 @@ test.describe('E 资产', () => {
     await expect(importedForm).not.toBeVisible()
     expect(importCorrection).toEqual({ occurred_on: '2026-11-20', amount_minor: -12345, note: '家庭更正' })
     await expect.poll(() => historyRequests).toEqual(['1', '1'])
-    await expect(operations).toContainText('交易')
+    await expect(operations).toContainText('加仓')
     await editor.getByRole('button', { name: '下一页' }).click()
     await expect(operations).toContainText('分红')
     expect(historyRequests).toEqual(['1', '1', '2'])
