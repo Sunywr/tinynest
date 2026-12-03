@@ -1190,15 +1190,15 @@ test.describe('E 资产', () => {
     ]
     await page.route(/\/api\/v1\/investment-holdings\/h1\/operations/, route =>
       route.fulfill({ json: { holding, items } }))
-    let posted: Record<string, any> | null = null
+    const posted: { body: Record<string, any> | null } = { body: null }
     await page.route('**/api/v1/investment-operations**', async route => {
       if (route.request().method() === 'DELETE') {
         const id = route.request().url().split('/').pop()
         items = items.filter(item => item.id !== id).map((item, index) => ({ ...item, deletable: index === 0 }))
         return route.fulfill({ json: { deleted: true } })
       }
-      posted = route.request().postDataJSON()
-      items = [{ id: String(posted?.id), action: String(posted?.action), source: 'local', occurred_on: String(posted?.occurred_on), cash_minor: Number(posted?.amount_minor), quantity_micros: Number(posted?.quantity_micros), net_cost_minor: 43800, deletable: true },
+      posted.body = route.request().postDataJSON()
+      items = [{ id: String(posted.body?.id), action: String(posted.body?.action), source: 'local', occurred_on: String(posted.body?.occurred_on), cash_minor: Number(posted.body?.amount_minor), quantity_micros: Number(posted.body?.quantity_micros), net_cost_minor: 43800, deletable: true },
         ...items.map(item => ({ ...item, deletable: false }))]
       return route.fulfill({ json: { saved: true } })
     })
@@ -1222,11 +1222,11 @@ test.describe('E 资产', () => {
     await sheet.getByLabel('成交金额（元，不含手续费）').fill('3000')
     await sheet.getByRole('button', { name: '保存' }).click()
     await expect(history.getByRole('row', { name: /加仓/ })).toContainText('¥3,000.00')
-    expect(posted?.account_id).toBe('inv_1')
-    expect(posted?.holding_id).toBe('h1')
-    expect(posted?.action).toBe('buy')
-    expect(posted?.quantity_micros).toBe(50000000)
-    expect(posted?.amount_minor).toBe(300000)
+    expect(posted.body?.account_id).toBe('inv_1')
+    expect(posted.body?.holding_id).toBe('h1')
+    expect(posted.body?.action).toBe('buy')
+    expect(posted.body?.quantity_micros).toBe(50000000)
+    expect(posted.body?.amount_minor).toBe(300000)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await sheet.getByRole('button', { name: '关闭持仓详情' }).click()
