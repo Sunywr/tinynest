@@ -95,10 +95,13 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
-			SELECT '', CASE WHEN dividend_holding_id IS NOT NULL THEN 'dividend' ELSE 'wealth_trade' END,
-			       'pfm', occurred_on, amount_minor, 0, 0, source_id, 0, note, 0, NULL, ''
-			FROM investment_history WHERE household_id=? AND account_id=?
-			  AND (dividend_holding_id=? OR wealth_holding_id=?)
+			SELECT '', CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE 'wealth_trade' END,
+			       'pfm', COALESCE(c.occurred_on,h.occurred_on), COALESCE(c.amount_minor,h.amount_minor),
+			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, ''
+			FROM investment_history h
+			LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
+			WHERE h.household_id=? AND h.account_id=?
+			  AND (h.dividend_holding_id=? OR h.wealth_holding_id=?)
 		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
 	args := []any{p.HouseholdID, id, p.HouseholdID, detail.AccountID, id, id}
 	pageSize := 0
@@ -136,8 +139,9 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		if item.Source == "pfm" {
 			item.ID = "pfm-" + strconv.FormatInt(sortID, 10)
 		}
-		item.Editable = item.Deletable && !hasReminder
-		if item.Editable {
+		item.Editable = item.Source == "pfm" || (p.Role != "viewer" && item.Deletable && !hasReminder)
+		item.Deletable = p.Role != "viewer" && item.Deletable
+		if item.Editable && item.Source == "local" {
 			item.GrossAmount = grossInvestmentAmount(item.Action, item.CashMinor)
 			switch item.Action {
 			case "open":

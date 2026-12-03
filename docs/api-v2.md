@@ -1,7 +1,7 @@
 # TinyNest V2 · API 契约
 
 > 依据：`apps/api/internal/api/setup.go` 的 `Register` 路由注册、各 handler 实现与 `internal/api/*_test.go`。
-> 契约范围为 **85 条业务路由**（按「方法 + 路径」计，`TestRouteBudget` 实测 `Register wired 85 routes (budget 85)`）。`internal/server` 另注册 `/api/v1/healthz` 与 `/api/v1/readyz`。
+> 契约范围为 **86 条业务路由**（按「方法 + 路径」计，`TestRouteBudget` 实测 `Register wired 86 routes (budget 86)`）。`internal/server` 另注册 `/api/v1/healthz` 与 `/api/v1/readyz`。
 > 信用卡还款计划与投资估值不是新路由，而是 `GET /accounts?include=credit_debt,investments` 的可选投影；`include` 接受空值、`credit_debt`、`investments` 或逗号组合。
 > 账单邮箱、绑卡、预览、同步、只读对账、待补明细占位与账单明细补录共 13 条路由见 §11：其中 11 条只读账本、不写分录，只有 `POST /accounts/{id}/credit-statement-placeholder`（生成「待补明细」占位流水）与 `POST /accounts/{id}/statement-detail-import`（把银行明细里的消费行入账）会写入账本。
 
@@ -370,8 +370,9 @@
 
 ## 持有浮窗：操作历史、删除与投资搜索
 
-- `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，只有最新写入的本地操作标记 `deletable=true`。
-- `POST /investment-operations` 可传 `replaces_id` 修改同一持仓最新一条本地操作，保留操作类型且使用新的请求 ID。旧分录冲正和新记录入账在同一事务中完成。历史查询通过 `editable` 标识可修改记录，PFM 投影及从分红提醒确认的记录不提供修改。
+- `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，只有具备账本写权限的成员可删除最新写入的本地操作。家庭成员可修改 PFM 导入记录的历史展示。
+- `POST /investment-operations` 可传 `replaces_id` 修改同一持仓最新一条本地操作，保留操作类型且使用新的请求 ID。旧分录冲正和新记录入账在同一事务中完成。历史查询通过 `editable` 标识可修改记录，从分红提醒确认的本地记录不提供修改。
+- `PATCH /investment-holdings/{id}/imported-operations/{operation}` 接受 `occurred_on`、有符号整数 `amount_minor` 和 `note`。同一家庭所有成员均可更正属于该标的的 PFM 历史行，含只读成员。更正随 PFM 源 ID 保留，适用于标的历史展示，原始投影、分录和统计口径不变。
 - `DELETE /investment-operations/{id}` 在同一事务内删除一条本地操作：按操作类型还原持仓份额、净成本、累计股息与券商现金，冲正主分录与手续费分录（迁移 `025` 记录 `fee_entry_id` / `fee_transaction_id`，更早的操作按遗留规则找回），并复位对应分红提醒。非最新操作、已冲正、手续费结构缺失或遗留结构不满足时统一返回 409 `investment_conflict`，消息分别对应 `investment_operation_not_latest` / `investment_operation_reversed` / `investment_operation_fee` / `investment_operation_legacy`；跨家庭 ID 返回 404。
 - `GET /accounts?include=investments` 支持 `investment_q`：按持仓名称、代码或投资账户名做大小写不敏感过滤，`investment_page` / `investment_history_page` / `investment_order` 照常生效；搜索词去空格后超过 50 个字符返回 400 `invalid_request`「投资搜索词过长」。
 - 证券/理财名称搜索建议复用 `GET /stock-market` 同源代理，新增允许上游 `https://searchapi.eastmoney.com/api/suggest/get`：只接受恰好 `input`、`type=14`、`token`、`count` 四个参数，`input` 限 1–20 个汉字/字母/数字或 `.*_-`，`count` 限 1–10；其余来源与多余参数一律 400 `invalid_market_source`。

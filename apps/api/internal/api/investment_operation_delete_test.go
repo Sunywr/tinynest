@@ -168,7 +168,7 @@ func TestInvestmentOperationHistoryAndDelete(t *testing.T) {
 	}
 }
 
-func TestHoldingHistoryIncludesReadOnlyPFMWealthActivity(t *testing.T) {
+func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
 	defer database.Close()
 	defer ts.Close()
@@ -200,6 +200,35 @@ func TestHoldingHistoryIncludesReadOnlyPFMWealthActivity(t *testing.T) {
 			t.Fatalf("unexpected imported record: %v", item)
 		}
 	}
+	if _, err := database.Exec("UPDATE users SET role='viewer'"); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-1"
+	c.mustOK("PATCH", path, map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500, "note": "Corrected"})
+	if status, _ := c.do("PATCH", "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-3",
+		map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500}); status != 404 {
+		t.Fatalf("out-of-holding edit returned %d", status)
+	}
+	if status, _ := c.do("POST", "/api/v1/investment-operations", map[string]any{}); status != 403 {
+		t.Fatalf("viewer ledger write returned %d", status)
+	}
+	// A refresh replaces raw source data. Corrections remain associated by source ID.
+	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1;
+		INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
+		SELECT id,1,'wealth','2026-11-01','wealth',-10000,'Refreshed','pfm-holding-8' FROM households`); err != nil {
+		t.Fatal(err)
+	}
+
+	data = c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page=1", nil)
+	first := data["items"].([]any)[0].(map[string]any)
+	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["note"] != "Corrected" || first["editable"] != true {
+		t.Fatalf("missing correction: %v", first)
+	}
+	var original, entries int
+	if err := database.QueryRow("SELECT amount_minor, (SELECT COUNT(*) FROM journal_entries) FROM investment_history WHERE source_id=1").Scan(&original, &entries); err != nil || original != -10000 || entries != 0 {
+		t.Fatalf("source or ledger changed: original=%d, entries=%d, err=%v", original, entries, err)
+	}
+
 }
 
 func TestInvestmentOperationDeleteLegacyFirstTradeRefused(t *testing.T) {

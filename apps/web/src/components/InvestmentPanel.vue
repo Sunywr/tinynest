@@ -126,8 +126,8 @@ function tone(value: number): string {
               <div class="holding-main">
                 <button type="button" class="holding-name" :aria-label="`查看 ${holding.name} 交易记录`" @click="emit('detail', holding.id)">{{ holding.name }}</button>
                 <span class="holding-symbol">{{ holding.symbol }} · {{ holding.asset_label }}</span>
-                <button v-if="canWrite" type="button" class="btn-quiet holding-edit"
-                  :aria-label="`修改 ${holding.name} ${holding.symbol}`" @click="editor?.edit(account, holding)">修改</button>
+                <button type="button" class="btn-quiet holding-edit"
+                  :aria-label="`${canWrite ? '修改' : '查看交易记录'} ${holding.name} ${holding.symbol}`" @click="editor?.edit(account, holding)">{{ canWrite ? '修改' : '交易记录' }}</button>
               </div>
               <div class="holding-value">
                 <strong>{{ formatMinor(holding.market_value_minor) }}</strong>
@@ -156,7 +156,7 @@ function tone(value: number): string {
     <p v-else class="investment-empty">{{ query.trim() ? `没有匹配「${query.trim()}」的持仓。` : '还没有证券或理财账户。' }}</p>
 
     <p v-if="!hasHoldings" class="investment-empty">暂无持仓。</p>
-    <InvestmentEditor ref="editor" :cash-accounts="cashAccounts" @saved="emit('saved')" />
+    <InvestmentEditor ref="editor" :cash-accounts="cashAccounts" :can-write="canWrite" @saved="emit('saved')" />
   </section>
 </template>
 

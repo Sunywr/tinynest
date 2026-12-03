@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
-const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
+const props = withDefaults(defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts']; canWrite?: boolean }>(), { canWrite: true })
 const emit = defineEmits<{ saved: [] }>()
 const titleId = useId()
 const editor = ref<HTMLDialogElement>()
@@ -16,11 +16,14 @@ const historyBusy = ref(false)
 const historyIssue = ref('')
 const confirmDelete = ref('')
 const replacement = ref('')
+const importedEdit = ref<HoldingOperationRecord>()
+const importedNote = ref('')
 const editorHeading = ref<HTMLElement>()
 let historyRequest = 0
 
 function resetHistory() {
   replacement.value = ''
+  importedEdit.value = undefined
   historyRequest++
   history.value = undefined
   historyPage.value = 1
@@ -181,9 +184,19 @@ function historyAction(item: HoldingOperationRecord) {
 
 function modifyOperation(item: HoldingOperationRecord) {
   if (busy.value || historyBusy.value || !item.editable) return
-  replacement.value = item.id
   confirmDelete.value = ''
   issue.value = ''
+  if (item.source === 'pfm') {
+    replacement.value = ''
+    importedEdit.value = item
+    importedNote.value = item.note ?? ''
+    form.date = item.occurred_on
+    form.amount = (item.cash_minor / 100).toFixed(2)
+    editorHeading.value?.focus()
+    return
+  }
+  importedEdit.value = undefined
+  replacement.value = item.id
   Object.assign(form, {
     id: idempotencyKey(), action: item.action, date: item.occurred_on,
     amount: item.gross_amount_minor || item.action === 'close' ? (item.gross_amount_minor / 100).toFixed(2) : '',
@@ -217,10 +230,25 @@ const tradeFee = computed(() => {
 })
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || (!importedEdit.value && !props.canWrite)) return
   issue.value = ''
   busy.value = true
   try {
+    if (importedEdit.value) {
+      const holding = encodeURIComponent(form.holding)
+      const id = encodeURIComponent(importedEdit.value.id)
+      await request('/investment-holdings/' + holding + '/imported-operations/' + id, {
+        method: 'PATCH', body: JSON.stringify({
+          occurred_on: form.date, amount_minor: scaled(form.amount, 2), note: importedNote.value,
+        }),
+      })
+      importedEdit.value = undefined
+      selectAction('break_even')
+      form.id = idempotencyKey()
+      form.date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+      await loadHistory(1)
+      return
+    }
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
       id: form.id, replaces_id: replacement.value, dividend_reminder: dividendReminder.value, account_id: form.account, holding_id: form.holding,
       action: form.action, symbol: form.symbol, name: form.name, occurred_on: form.date,
@@ -244,8 +272,15 @@ defineExpose({ edit, recordDividend })
 <template>
   <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()" @close="resetHistory">
     <form @submit.prevent="save">
-      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ replacement ? '修改交易记录' : form.holding ? `编辑 ${form.name}` : '建仓' }}</h2></header>
+      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ importedEdit || replacement ? '修改交易记录' : form.holding ? (canWrite ? `编辑 ${form.name}` : form.name) : '建仓' }}</h2></header>
       <div class="investment-fields">
+      <template v-if="importedEdit">
+        <label class="field-label">日期<input v-model="form.date" type="date" required></label>
+        <label class="field-label">金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
+        <label class="field-label">备注<textarea v-model="importedNote" maxlength="2000" rows="3"></textarea></label>
+        <p class="form-hint">修改适用于小家的交易历史。</p>
+      </template>
+      <template v-else-if="canWrite">
       <div v-if="editingHolding && !dividendReminder && !replacement" class="investment-shortcuts">
         <button type="button" class="btn-quiet" @click="selectAction('break_even')">修改保本价</button>
         <button type="button" class="btn-quiet" @click="selectAction('dividend')">添加分红</button>
@@ -281,10 +316,11 @@ defineExpose({ edit, recordDividend })
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>
       <p v-if="needsAmount && kind === 'security'">以证券账户现金结算。</p>
+      </template>
       <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
       <div class="investment-actions">
-      <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">取消</button>
-      <button type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
+      <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
+      <button v-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
       <section v-if="editingHolding" class="editor-history" aria-label="交易记录">
         <h3>交易记录</h3>
@@ -301,7 +337,7 @@ defineExpose({ edit, recordDividend })
               <td>
                 <div v-if="item.editable || item.deletable" class="history-row-actions">
                   <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="modifyOperation(item)">修改</button>
-                  <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement" @click="removeOperation(item)">
+                  <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement || !!importedEdit" @click="removeOperation(item)">
                     {{ confirmDelete === item.id ? '确认删除' : '删除' }}
                   </button>
                 </div>
@@ -336,7 +372,7 @@ defineExpose({ edit, recordDividend })
 .history-row-actions button { padding-inline: 8px; font-size: inherit; }
 .history-readonly { color: var(--muted); }
 .investment-editor label { display: grid; gap: 6px; }
-.investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
+.investment-editor input, .investment-editor textarea, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
 .investment-suggest { list-style: none; margin: -6px 0 0; padding: 0; display: grid; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .investment-suggest li + li { border-top: 1px solid var(--border); }
 .investment-suggest button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 12px; border: 0; background: var(--card); color: var(--text); font-size: 14px; text-align: start; }

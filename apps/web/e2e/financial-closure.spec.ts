@@ -1244,7 +1244,7 @@ test.describe('E 资产', () => {
       historyRequests.push(pageNumber)
       return route.fulfill({ json: { holding, has_more: pageNumber === '1', items: pageNumber === '1' ? [{
         id: 'pfm-123', source: 'pfm', action: 'wealth_trade', occurred_on: '2026-11-20', cash_minor: -12345,
-        note: '内部同步摘要', deletable: false, editable: false,
+        note: '内部同步摘要', deletable: false, editable: true,
       }] : [{
         id: 'op-edit', source: 'local', action: 'dividend', occurred_on: '2026-11-15', cash_minor: 1200,
         gross_amount_minor: 1200, deletable: true, editable: true,
@@ -1256,17 +1256,33 @@ test.describe('E 资产', () => {
     const editor = page.getByRole('dialog', { name: '编辑 长江电力' })
     const operations = editor.getByRole('table', { name: '交易记录表' })
     await expect(operations.getByRole('columnheader')).toHaveText(['时间', '交易类型', '操作'])
-    await expect(operations).toContainText('只读')
     await expect(operations).not.toContainText('内部同步摘要')
     await expect(operations).not.toContainText('123.45')
+    let importCorrection: Record<string, unknown> | undefined
+    await page.route('**/investment-holdings/h1/imported-operations/pfm-123', route => {
+      expect(route.request().method()).toBe('PATCH')
+      importCorrection = route.request().postDataJSON()
+      return route.fulfill({ json: { saved: true } })
+    })
+    await expect(operations.getByRole('button', { name: '删除' })).toHaveCount(0)
+    await operations.getByRole('button', { name: '修改' }).click()
+    const importedForm = page.getByRole('dialog', { name: '修改交易记录' })
+    await expect(importedForm.getByLabel('金额（元）')).toHaveValue('-123.45')
+    await importedForm.getByLabel('备注').fill('家庭更正')
+    await importedForm.getByRole('button', { name: '保存' }).click()
+    await expect(importedForm).not.toBeVisible()
+    expect(importCorrection).toEqual({ occurred_on: '2026-11-20', amount_minor: -12345, note: '家庭更正' })
+    await expect.poll(() => historyRequests).toEqual(['1', '1'])
+    await expect(operations).toContainText('交易')
     await editor.getByRole('button', { name: '下一页' }).click()
     await expect(operations).toContainText('分红')
-    expect(historyRequests).toEqual(['1', '2'])
+    expect(historyRequests).toEqual(['1', '1', '2'])
     await operations.getByRole('button', { name: '修改' }).click()
     const correction = page.getByRole('dialog', { name: '修改交易记录' })
     await expect(correction.getByLabel('实收或实付金额（元）')).toHaveValue('12.00')
     await correction.getByLabel('实收或实付金额（元）').fill('15.00')
-    await correction.getByRole('button', { name: '保存' }).click()
+    // Let the global repeated-submit debounce expire before the next intentional save.
+    await correction.getByRole('button', { name: '保存' }).click({ delay: 500 })
     await expect(correction).not.toBeVisible()
     expect(posted.body?.replaces_id).toBe('op-edit')
     expect(posted.body?.amount_minor).toBe(1500)

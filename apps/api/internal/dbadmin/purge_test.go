@@ -61,6 +61,8 @@ func seedAll(t *testing.T, admin *Admin) fixture {
 		VALUES (?,'reminder','inv-a','inv-h','2026-11-01','2026-11-02',50)`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note)
 		VALUES (?,1,'inv-a','2026-11-01','security',50,'test')`, f.household)
+	mustExec(t, admin, `INSERT INTO investment_history_corrections(household_id,source_id,occurred_on,amount_minor,note)
+		VALUES (?,1,'2026-11-02',60,'corrected')`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_month_end(household_id,account_id,observed_on,total_minor)
 		VALUES (?,'inv-a','2026-11-01',50)`, f.household)
 	mustExec(t, admin, `INSERT INTO investment_return_estimates VALUES (?,'inv-a','2026-01-01','2026-11-01',100,50)`, f.household)

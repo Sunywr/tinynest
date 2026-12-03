@@ -302,7 +302,7 @@ onMounted(() => void load())
           <span><span>股息</span><strong>{{ formatMinor(investments.total_dividends_minor) }}</strong></span>
         </span>
         </button>
-        <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
+        <button v-if="investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
         <div class="investment-search-row">
           <label class="investment-search">
