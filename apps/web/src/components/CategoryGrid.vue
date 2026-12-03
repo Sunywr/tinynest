@@ -123,4 +123,7 @@ function selectionRing(category: Category, index: number): string {
     to { opacity: 1; transform: none; }
   }
 }
+@media (max-width: 700px) {
+  .category-name { font-size: 12px; }
+}
 </style>

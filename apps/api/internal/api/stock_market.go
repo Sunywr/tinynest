@@ -19,6 +19,7 @@ var marketSources = map[string]marketSource{
 	"https://push2.eastmoney.com/api/qt/ulist.np/get":                                           {"https://quote.eastmoney.com/", "fltt invt secids fields ut"},
 	"https://push2his.eastmoney.com/api/qt/stock/kline/get":                                     {"https://quote.eastmoney.com/", "secid klt fqt beg end lmt fields1 fields2 ut"},
 	"https://datacenter-web.eastmoney.com/api/data/v1/get":                                      {"https://quote.eastmoney.com/", "reportName columns filter sortColumns sortTypes pageSize pageNumber source client"},
+	"https://searchapi.eastmoney.com/api/suggest/get":                                           {"https://quote.eastmoney.com/", "input type token count"},
 	"https://web.ifzq.gtimg.cn/appstock/app/kline/kline":                                        {"https://gu.qq.com/", "param"},
 	"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get":                                        {"https://gu.qq.com/", "param"},
 	"https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20kline=/CN_MarketDataService.getKLineData": {"https://finance.sina.com.cn/", "symbol scale ma datalen"},
@@ -45,6 +46,9 @@ var (
 	marketUniverseSince = regexp.MustCompile(`^\(TRADE_DATE>='[0-9]{4}-[0-9]{2}-[0-9]{2}'\)$`)
 	marketUniversePage  = regexp.MustCompile(`^(?:[1-9]|[12][0-9]|30)$`)
 	marketPage          = regexp.MustCompile(`^(?:[1-9][0-9]?|1[0-9]{2}|200)$`)
+	marketSuggestInput  = regexp.MustCompile(`^[\p{Han}A-Za-z0-9.*_-]{1,20}$`)
+	marketSuggestCount  = regexp.MustCompile(`^(?:[1-9]|10)$`)
+	marketSuggestToken  = "D43BF722C8E33BDC906FB84D85E326E8"
 	marketSlots         = make(chan struct{}, 32)
 	marketClient        = &http.Client{
 		Timeout: 12 * time.Second,
@@ -81,7 +85,16 @@ func allowedMarketURL(raw string) (*url.URL, marketSource, bool) {
 		if target.Host == "datacenter-web.eastmoney.com" && query.Get("reportName") == "RPT_VALUEANALYSIS_DET" && key == "filter" {
 			continue // Checked against the report-specific date grammar below.
 		}
+		if target.Host == "searchapi.eastmoney.com" && key == "input" {
+			continue // Chinese security names are checked by marketSuggestInput below.
+		}
 		if !marketValue.MatchString(values[0]) {
+			return nil, marketSource{}, false
+		}
+	}
+	if target.Host == "searchapi.eastmoney.com" {
+		if query.Get("type") != "14" || query.Get("token") != marketSuggestToken ||
+			!marketSuggestCount.MatchString(query.Get("count")) || !marketSuggestInput.MatchString(query.Get("input")) {
 			return nil, marketSource{}, false
 		}
 	}

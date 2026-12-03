@@ -607,7 +607,7 @@ CREATE TABLE schema_meta (
 ### 6.3 表数目标
 
 V2 目标表数为 27（55 → 27，运行时 28）。逐表清单：`001_core.sql` 21 张（身份 14 张、审计 1 张、邮件/元数据 2 张、复式内核 4 张，其中 `schema_meta` 为基线元数据）＋ `002_bookkeeping.sql` 4 张（`categories` / `accounts` / `transactions` / `budgets`）＋ `005_investments.sql` 2 张（`investment_accounts` / `investment_holdings`），另加代码创建的 `schema_migrations` 版本账本。`003` 与 `004` 是列级迁移，不新增表。
-> 本段是冻结时的目标值，**不得用于验收**：2026-11-26 实测当前基线为空库 39 张、MySQL 运行时 40 张、SQLite 41 张，逐项见 §6.1 末的「当前口径（2026-11-26）」与本文件 §8 的「逐表清单」行，以及 `docs/er-v2.md` §1。
+> 本段是冻结时的目标值，**不得用于验收**：2026-12-03 实测当前基线（迁移 `001`–`025`）为空库 55 张、MySQL 运行时 56 张、SQLite 57 张，逐项见 `docs/er-v2.md` §1。
 
 ### 6.3.1 2026-11-22 扩展：只读投资估值快照
 

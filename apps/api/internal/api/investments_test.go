@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -327,5 +329,45 @@ func TestInvestmentOverviewSortByDividendYield(t *testing.T) {
 	items := *overview.PageItems
 	if items[0].Holding.ID != "high" || items[1].Holding.ID != "low" || items[2].Holding.ID != "missing" {
 		t.Fatalf("unexpected dividend order: %+v", items)
+	}
+}
+
+func TestInvestmentOverviewSearchFilter(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	for _, query := range []string{
+		`INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'search-sec',id,'security','证券账户' FROM households`,
+		`INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'search-wealth',id,'wealth','理财账户' FROM households`,
+		`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,asset_class,asset_label,quantity_micros,price_micros,cost_minor,market_value_minor,unrealized_pnl_minor)
+		 SELECT 'search-h1',id,'search-sec','600900','长江电力','stock','股票',1000000,100000,100000,100000,0 FROM households`,
+		`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,asset_class,asset_label,quantity_micros,price_micros,cost_minor,market_value_minor,unrealized_pnl_minor)
+		 SELECT 'search-h2',id,'search-wealth','133042A','招银理财','wealth','理财',0,0,50000,50000,0 FROM households`,
+	} {
+		if _, err := database.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overview := func(search string) map[string]any {
+		return c.mustOK("GET", "/api/v1/accounts?include=investments&investment_page=1&investment_q="+url.QueryEscape(search), nil)["investments"].(map[string]any)
+	}
+	for _, search := range []string{"长江", "6009"} {
+		inv := overview(search)
+		items := inv["page_items"].([]any)
+		if len(items) != 1 || number(inv["holding_count"]) != 1 ||
+			items[0].(map[string]any)["holding"].(map[string]any)["id"] != "search-h1" {
+			t.Fatalf("search %q => %v", search, inv)
+		}
+	}
+	inv := overview("理财")
+	if len(inv["accounts"].([]any)) != 1 || len(inv["page_items"].([]any)) != 1 {
+		t.Fatalf("account/holding name search => %v", inv)
+	}
+	if code, _ := c.do("GET", "/api/v1/accounts?include=investments&investment_q="+url.QueryEscape("不存在"), nil); code != 200 {
+		t.Fatalf("empty search failed: %d", code)
+	}
+	code, out := c.do("GET", "/api/v1/accounts?include=investments&investment_q="+url.QueryEscape(strings.Repeat("长", 51)), nil)
+	if code != 400 || out["error"].(map[string]any)["message"] != "投资搜索词过长" {
+		t.Fatalf("long search => %d %v", code, out)
 	}
 }

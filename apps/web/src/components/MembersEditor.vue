@@ -393,4 +393,8 @@ onMounted(load)
   .member-row { flex-wrap: wrap; }
   .member-row .editor-actions { margin-inline-start: 0; flex-basis: 100%; padding-inline-start: 40px; }
 }
+@media (max-width: 700px) {
+  .member-meta { font-size: 12px; }
+  .invite-link { font-size: 11px; }
+}
 </style>

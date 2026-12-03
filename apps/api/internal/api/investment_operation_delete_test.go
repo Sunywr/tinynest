@@ -1,0 +1,170 @@
+package api
+
+import (
+	"context"
+	"testing"
+)
+
+func TestInvestmentOperationHistoryAndDelete(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	ctx := context.Background()
+	var household string
+	if err := database.QueryRowContext(ctx, "SELECT id FROM households").Scan(&household); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_accounts(id,household_id,kind,name,cash_minor) VALUES('inv-security',?,?,?,?)",
+		household, "security", "券商账户", 1_000_000); err != nil {
+		t.Fatal(err)
+	}
+	c.mustOK("POST", "/api/v1/investment-operations", map[string]any{
+		"id": "op-open", "account_id": "inv-security", "action": "open", "symbol": "600900", "name": "长江电力",
+		"occurred_on": "2026-11-01", "quantity_micros": 1_000_000_000, "amount_minor": 100_000,
+	})
+	var holdingID string
+	if err := database.QueryRowContext(ctx,
+		"SELECT id FROM investment_holdings WHERE household_id=? AND symbol='600900'", household).Scan(&holdingID); err != nil {
+		t.Fatal(err)
+	}
+	c.mustOK("POST", "/api/v1/investment-operations", map[string]any{
+		"id": "op-buy", "account_id": "inv-security", "holding_id": holdingID, "action": "buy",
+		"occurred_on": "2026-11-10", "quantity_micros": 500_000_000, "amount_minor": 60_000,
+	})
+	c.mustOK("POST", "/api/v1/investment-operations", map[string]any{
+		"id": "op-dividend", "account_id": "inv-security", "holding_id": holdingID, "action": "dividend",
+		"occurred_on": "2026-11-15", "amount_minor": 1_200,
+	})
+
+	history := c.mustOK("GET", "/api/v1/investment-holdings/"+holdingID+"/operations", nil)
+	items, _ := history["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("history items %d: %v", len(items), history)
+	}
+	for index, action := range []string{"dividend", "buy", "open"} {
+		item, _ := items[index].(map[string]any)
+		if item["action"] != action {
+			t.Fatalf("item %d action %v, want %s", index, item["action"], action)
+		}
+		if deletable, _ := item["deletable"].(bool); deletable != (index == 0) {
+			t.Fatalf("item %d deletable %v", index, item["deletable"])
+		}
+	}
+
+	if status, body := c.do("DELETE", "/api/v1/investment-operations/op-open", nil); status != 409 {
+		t.Fatalf("delete non-latest = %d %v", status, body)
+	}
+	c.mustOK("DELETE", "/api/v1/investment-operations/op-dividend", nil)
+	var dividends, cash int64
+	if err := database.QueryRowContext(ctx,
+		"SELECT dividends_minor FROM investment_holdings WHERE household_id=? AND id=?", household, holdingID).Scan(&dividends); err != nil || dividends != 0 {
+		t.Fatalf("holding dividends %d: %v", dividends, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT cash_minor FROM investment_accounts WHERE household_id=? AND id='inv-security'", household).Scan(&cash); err != nil || cash != 839_000 {
+		t.Fatalf("broker cash after dividend delete %d: %v", cash, err)
+	}
+
+	c.mustOK("DELETE", "/api/v1/investment-operations/op-buy", nil)
+	var quantity, cost int64
+	if err := database.QueryRowContext(ctx,
+		"SELECT quantity_micros,cost_minor FROM investment_holdings WHERE household_id=? AND id=?", household, holdingID).
+		Scan(&quantity, &cost); err != nil || quantity != 1_000_000_000 || cost != 100_500 {
+		t.Fatalf("holding after buy delete qty=%d cost=%d: %v", quantity, cost, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT cash_minor FROM investment_accounts WHERE household_id=? AND id='inv-security'", household).Scan(&cash); err != nil || cash != 899_500 {
+		t.Fatalf("broker cash after buy delete %d: %v", cash, err)
+	}
+
+	c.mustOK("DELETE", "/api/v1/investment-operations/op-open", nil)
+	var holdings, operations, reversedFees int
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM investment_holdings WHERE household_id=? AND id=?", household, holdingID).Scan(&holdings); err != nil || holdings != 0 {
+		t.Fatalf("holding rows after open delete %d: %v", holdings, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM investment_operations WHERE household_id=?", household).Scan(&operations); err != nil || operations != 0 {
+		t.Fatalf("operation rows after open delete %d: %v", operations, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM transactions WHERE household_id=? AND type='expense' AND amount_minor=500 AND status='reversed'",
+		household).Scan(&reversedFees); err != nil || reversedFees != 2 {
+		t.Fatalf("reversed fee transactions %d: %v", reversedFees, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT cash_minor FROM investment_accounts WHERE household_id=? AND id='inv-security'", household).Scan(&cash); err != nil || cash != 1_000_000 {
+		t.Fatalf("broker cash after open delete %d: %v", cash, err)
+	}
+	var reversedEntries, reversalEntries int
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM journal_entries WHERE household_id=? AND biz_type='investment_fee' AND status='reversed'",
+		household).Scan(&reversedEntries); err != nil || reversedEntries != 2 {
+		t.Fatalf("reversed fee entries %d: %v", reversedEntries, err)
+	}
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM journal_entries WHERE household_id=? AND biz_type='reversal' AND reversal_of IS NOT NULL",
+		household).Scan(&reversalEntries); err != nil || reversalEntries != 2 {
+		t.Fatalf("reversal entries %d: %v", reversalEntries, err)
+	}
+	if status, _ := c.do("GET", "/api/v1/investment-holdings/"+holdingID+"/operations", nil); status != 404 {
+		t.Fatalf("history after delete = %d", status)
+	}
+	var audits int
+	if err := database.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM audit_logs WHERE household_id=? AND action='investment_delete'", household).Scan(&audits); err != nil || audits != 3 {
+		t.Fatalf("delete audits %d: %v", audits, err)
+	}
+
+	if _, err := database.ExecContext(ctx, "INSERT INTO households(id,name) VALUES('h-other','另一家')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_accounts(id,household_id,kind,name) VALUES('inv-other','h-other','security','其他')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_holdings(id,household_id,account_id,symbol,name) VALUES('ih-other','h-other','inv-other','X','其他')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,sequence_no) VALUES('h-other','op-other','inv-other','ih-other','open','2026-11-01',-100,1,100,1)"); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := c.do("GET", "/api/v1/investment-holdings/ih-other/operations", nil); status != 404 {
+		t.Fatalf("cross-household history = %d", status)
+	}
+	if status, _ := c.do("DELETE", "/api/v1/investment-operations/op-other", nil); status != 404 {
+		t.Fatalf("cross-household delete = %d", status)
+	}
+}
+
+func TestInvestmentOperationDeleteLegacyFirstTradeRefused(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	ctx := context.Background()
+	var household string
+	if err := database.QueryRowContext(ctx, "SELECT id FROM households").Scan(&household); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_accounts(id,household_id,kind,name) VALUES('inv-legacy',?,?,?)",
+		household, "security", "旧券商"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,quantity_micros) VALUES('ih-legacy',?,'inv-legacy','000001','旧持仓',500000000)",
+		household); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		"INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,sequence_no) VALUES(?,'op-legacy','inv-legacy','ih-legacy','buy','2026-11-05',-50000,800000000,150000,1)",
+		household); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := c.do("DELETE", "/api/v1/investment-operations/op-legacy", nil); status != 409 {
+		t.Fatalf("legacy delete = %d %v", status, body)
+	}
+}

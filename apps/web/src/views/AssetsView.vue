@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import SurfaceTransition from "../components/SurfaceTransition.vue"
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
-import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Plus, X } from 'lucide-vue-next'
+import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
@@ -10,6 +10,7 @@ import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import DividendYieldDialog from '../components/DividendYieldDialog.vue'
+import HoldingDetailDialog from '../components/HoldingDetailDialog.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
@@ -49,6 +50,10 @@ const investmentHistoryError = ref('')
 const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易', dividend: '股息' }
 const investmentPage = ref(1)
 const investmentOrder = ref<'asc' | 'desc' | 'dividend_desc'>('desc')
+const investmentQuery = ref('')
+const holdingDialog = ref<InstanceType<typeof HoldingDetailDialog>>()
+let investmentSearchTimer: number | undefined
+let loadSeq = 0
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
@@ -103,11 +108,13 @@ async function loadStatements(hasCards: boolean) {
   }
 }
 
-async function load(page = investmentPage.value, order = investmentOrder.value) {
+async function load(page = investmentPage.value, order = investmentOrder.value, query = investmentQuery.value) {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ''
   try {
-    const body = await api.accountsOverview(page, order)
+    const body = await api.accountsOverview(page, order, query)
+    if (seq !== loadSeq) return
     accounts.value = body.items
     plan.value = body.credit_debt
     investments.value = body.investments
@@ -116,10 +123,15 @@ async function load(page = investmentPage.value, order = investmentOrder.value) 
     if (investmentOpen.value && body.investments.page_items) await loadInvestmentDetails()
     await loadStatements(body.credit_debt.cards.length > 0)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '账户加载失败'
+    if (seq === loadSeq) error.value = e instanceof Error ? e.message : '账户加载失败'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
+}
+
+function onInvestmentSearch() {
+  window.clearTimeout(investmentSearchTimer)
+  investmentSearchTimer = window.setTimeout(() => void load(1), 300)
 }
 
 function openCreate() {
@@ -132,7 +144,7 @@ async function loadInvestmentDetails(page = investmentDetails.value?.history_pag
   investmentHistoryBusy.value = true
   investmentHistoryError.value = ''
   try {
-    investmentDetails.value = (await api.investments(page)).investments
+    investmentDetails.value = (await api.investments(page, investmentQuery.value)).investments
   } catch (e) {
     investmentHistoryError.value = e instanceof Error ? e.message : '投资详情加载失败'
   } finally {
@@ -292,6 +304,16 @@ onMounted(() => void load())
         </button>
         <button v-if="canWrite && investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
+        <div class="investment-search-row">
+          <label class="investment-search">
+            <Search :size="16" aria-hidden="true" />
+            <input v-model="investmentQuery" type="search" maxlength="50" placeholder="按名称或代码搜索"
+              aria-label="按名称或代码搜索投资" @input="onInvestmentSearch" @search="onInvestmentSearch" />
+          </label>
+          <span v-if="investmentQuery" class="investment-search-count" role="status">{{ investments.holding_count }} 项匹配</span>
+          <button v-if="investmentQuery" type="button" class="icon-btn" aria-label="清除投资搜索"
+            @click="investmentQuery = ''; load(1)"><X :size="16" aria-hidden="true" /></button>
+        </div>
         <div v-if="investments.dividend_reminders?.length" class="dividend-reminders">
           <strong>待确认分红</strong>
           <div class="record-table-scroll"><table class="record-table" aria-label="待确认分红">
@@ -327,11 +349,14 @@ onMounted(() => void load())
               @click="load(investmentPage + 1)"><ChevronRight :size="20" aria-hidden="true" /></button>
           </nav>
         </div>
+        <p v-if="investmentQuery && !investmentHoldings.length && investments.page_items && !loading" class="group-empty">
+          没有匹配「{{ investmentQuery }}」的持仓。</p>
         <div v-if="investmentHoldings.length" class="record-table-scroll">
           <table class="record-table" aria-label="投资持仓明细">
             <thead><tr><th>标的</th><th>市值 / 净值</th><th>收益</th><th>数量</th><th>分红 / 股息率</th><th v-if="canWrite">操作</th></tr></thead>
             <tbody><tr v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="investment-holding">
-              <th scope="row">{{ holding.name }}<small>{{ holding.symbol }}</small></th>
+              <th scope="row"><button type="button" class="record-link holding-detail-link"
+                :aria-label="`查看 ${holding.name} 交易记录`" @click="holdingDialog?.open(holding.id)">{{ holding.name }}</button><small>{{ holding.symbol }}</small></th>
               <td class="record-number">{{ formatMinor(holding.market_value_minor) }}</td>
               <td class="record-number" :class="returnTone(holding.total_return_minor)">
                 {{ formatMinor(holding.total_return_minor) }}<small>{{ formatBasisPoints(holding.total_return_bp) }}</small>
@@ -355,6 +380,7 @@ onMounted(() => void load())
       </section>
       <DividendYieldDialog ref="yieldDialog" :can-write="canWrite" @saved="load()" />
       <InvestmentEditor ref="investmentEditor" :accounts="investmentAccounts" :cash-accounts="cashAccounts" @saved="load" />
+      <HoldingDetailDialog ref="holdingDialog" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
         <header class="investment-dialog-head">
           <h2 class="section-title">投资详情</h2>
@@ -368,7 +394,7 @@ onMounted(() => void load())
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
-        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" :stock-details="stockMonitor?.details" @saved="load" />
+        <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" :stock-details="stockMonitor?.details" @saved="load" @detail="holdingDialog?.open($event)" />
         <section v-if="investmentTab === 'overview' && investments.page_items" class="investment-history" aria-label="投资流水">
           <h3 class="section-title">投资流水</h3>
           <p v-if="investmentHistoryError" role="alert">{{ investmentHistoryError }}
@@ -577,6 +603,12 @@ onMounted(() => void load())
   .holding-yield .holding-yield-unavailable { display: block; }
 }
 .investment-open { justify-self: start; }
+.investment-search-row { display: flex; align-items: center; gap: 4px; }
+.investment-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--muted); }
+.investment-search input { flex: 1; min-width: 0; min-height: 38px; padding: 4px 0; border: 0; background: transparent; }
+.investment-search input:focus-visible { outline: none; }
+.investment-search-count { flex: none; color: var(--muted); font-size: 12px; }
+.holding-detail-link { font-weight: 650; }
 .holding-edit { min-height: var(--touch-min); padding-inline: 6px; white-space: nowrap; }
 .investment-history { padding: 12px; }
 .investment-history-row {
@@ -671,6 +703,13 @@ onMounted(() => void load())
 }
 .asset-detail-dialog .info-line { margin: 0; padding: 12px 16px; }
 .asset-detail-dialog::backdrop { background: rgb(45 32 24 / 45%); }
+@media (max-width: 700px) {
+  .asset-detail-metrics > span > span { font-size: 13px; }
+  .asset-detail-item { font-size: 14px; }
+  .asset-detail-item small { font-size: 12px; }
+  .investment-search-count { font-size: 13px; }
+  .investment-search input { font-size: 16px; }
+}
 .asset-detail-controls {
   position: sticky;
   top: 0;

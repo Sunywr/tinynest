@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive, ref, useId } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { formatMinor } from '../services/format'
 import { idempotencyKey, request, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
+import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
 const props = defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts'] }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -23,6 +24,51 @@ const chooseAccount = ref(false)
 const dividendReminder = ref(false)
 const kind = computed(() => chooseAccount.value ? props.accounts?.find(account => account.id === form.account)?.kind : form.kind)
 const needsAmount = computed(() => form.action !== 'break_even')
+const suggestions = ref<SecuritySuggestion[]>([])
+const suggestBusy = ref(false)
+let suggestTimer: number | undefined
+let suggestSeq = 0
+
+function clearSuggestions() {
+  window.clearTimeout(suggestTimer)
+  suggestSeq++
+  suggestions.value = []
+  suggestBusy.value = false
+}
+
+function queueSuggest(fromCode: boolean) {
+  window.clearTimeout(suggestTimer)
+  const keyword = (fromCode ? form.symbol : form.name).trim()
+  if (!keyword || form.holding) {
+    clearSuggestions()
+    return
+  }
+  suggestTimer = window.setTimeout(async () => {
+    const seq = ++suggestSeq
+    suggestBusy.value = true
+    try {
+      const rows = await suggestSecurities(keyword)
+      if (seq !== suggestSeq) return
+      suggestions.value = rows
+      if (fromCode && /^\d{6}$/.test(keyword) && !form.name.trim()) {
+        const exact = rows.find(row => row.code === keyword)
+        if (exact) form.name = exact.name
+      }
+    } catch {
+      if (seq === suggestSeq) suggestions.value = []
+    } finally {
+      if (seq === suggestSeq) suggestBusy.value = false
+    }
+  }, 250)
+}
+
+function pickSuggestion(row: SecuritySuggestion) {
+  form.symbol = row.code
+  form.name = row.name
+  clearSuggestions()
+}
+
+onBeforeUnmount(clearSuggestions)
 
 function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
   editingHolding.value = holding
@@ -37,6 +83,7 @@ function edit(account?: InvestmentOverview['accounts'][number], holding?: Invest
       ? ((holding.net_cost_minor ?? holding.cost_minor) * 10000 / holding.quantity_micros).toFixed(6) : '',
   })
   issue.value = ''
+  clearSuggestions()
   editor.value?.showModal()
 }
 
@@ -50,6 +97,7 @@ function recordDividend(reminder: DividendReminder) {
     quantity: '', breakEven: '', cash: '', date: reminder.payable_on,
   })
   issue.value = ''
+  clearSuggestions()
   editor.value?.showModal()
 }
 
@@ -114,8 +162,16 @@ defineExpose({ edit, recordDividend })
         <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
       </select></label>
       <template v-if="!form.holding">
-        <label class="field-label">代码<input v-model="form.symbol" maxlength="64" required></label>
-        <label class="field-label">名称<input v-model="form.name" maxlength="191" required></label>
+        <label class="field-label">代码<input v-model="form.symbol" maxlength="64" required @input="queueSuggest(true)"></label>
+        <label class="field-label">名称<input v-model="form.name" maxlength="191" required @input="queueSuggest(false)"></label>
+        <ul v-if="suggestBusy || suggestions.length" class="investment-suggest" aria-label="证券与理财搜索建议">
+          <li v-if="suggestBusy && !suggestions.length" class="investment-suggest-empty">正在搜索…</li>
+          <li v-for="row in suggestions" :key="row.code">
+            <button type="button" @click="pickSuggestion(row)">
+              <strong>{{ row.name }}</strong><span>{{ row.code }}</span>
+            </button>
+          </li>
+        </ul>
       </template>
       <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
         <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
@@ -158,4 +214,14 @@ defineExpose({ edit, recordDividend })
 .operation-history li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; }
 .investment-editor label { display: grid; gap: 6px; }
 .investment-editor input, .investment-editor select, .investment-editor button { min-height: var(--touch-min); }
+.investment-suggest { list-style: none; margin: -6px 0 0; padding: 0; display: grid; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.investment-suggest li + li { border-top: 1px solid var(--border); }
+.investment-suggest button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 8px 12px; border: 0; background: var(--card); color: var(--text); font-size: 14px; text-align: start; }
+.investment-suggest button strong { font-weight: 650; overflow-wrap: anywhere; }
+.investment-suggest button span { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.investment-suggest-empty { padding: 8px 12px; color: var(--muted); font-size: 13px; }
+@media (max-width: 700px) {
+  .investment-suggest button { font-size: 15px; }
+  .investment-suggest-empty { font-size: 14px; }
+}
 </style>

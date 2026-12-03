@@ -119,4 +119,9 @@ function compactTotal(minor: number): string {
 .cell-total.none { color: var(--border); }
 .calendar-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--muted); }
 .calendar-clear { min-height: var(--touch-min); border: 0; background: transparent; color: var(--primary-deep); font-size: 12px; font-weight: 650; }
+@media (max-width: 700px) {
+  .calendar-weekdays { font-size: 12px; }
+  .cell-total { font-size: 10px; }
+  .calendar-footer { font-size: 12px; }
+}
 </style>

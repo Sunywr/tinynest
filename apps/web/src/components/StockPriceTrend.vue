@@ -57,4 +57,8 @@ const format = (change: number) => percentage.format(Math.abs(change) < 0.00005 
 .trend-bars > span::before { content: ''; position: absolute; inset-inline: 0; bottom: 50%; height: max(1px, var(--bar-size)); background: currentColor; }
 .trend-bars > .down::before { top: 50%; bottom: auto; }
 p { margin: 4px 0 0; }
+@media (max-width: 700px) {
+  .stock-price-trend { font-size: 12px; }
+  .trend-head > strong { font-size: 13px; }
+}
 </style>

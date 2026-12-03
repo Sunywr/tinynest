@@ -267,4 +267,8 @@ function tailMismatch(item: StatementDetailItem): boolean {
 @media (min-width: 560px) {
   .detail-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
 }
+@media (max-width: 700px) {
+  .detail-meta, .detail-reason { font-size: 12px; }
+  .detail-amount em { font-size: 11px; }
+}
 </style>

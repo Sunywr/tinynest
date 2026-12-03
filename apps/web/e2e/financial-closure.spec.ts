@@ -1170,6 +1170,104 @@ test.describe('E 资产', () => {
     expect(overflow).toBeLessThanOrEqual(1)
   })
 
+  test('E08d 持仓浮窗展示历史，可新增、删除并联动刷新', async ({ page }) => {
+    const overview = sampleInvestmentOverview()
+    await signIn(page)
+    let lastAccountsRequest = ''
+    await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route => {
+      lastAccountsRequest = route.request().url()
+      return route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: overview } })
+    })
+    const holding = {
+      id: 'h1', account_id: 'inv_1', account_name: '证券账户 · 测试证券', account_kind: 'security',
+      symbol: '600900', name: '长江电力', status: 'active', quantity_micros: 1000000,
+      price_micros: 60000, cost_minor: 50000, net_cost_minor: 48800, market_value_minor: 60000,
+      unrealized_pnl_minor: 11200, dividends_minor: 1200, last_trade_on: '2026-11-15',
+    }
+    let items = [
+      { id: 'op-open', action: 'open', source: 'local', occurred_on: '2026-11-01', cash_minor: -50000, quantity_micros: 1000000, net_cost_minor: 50000, deletable: false },
+      { id: 'op-div', action: 'dividend', source: 'local', occurred_on: '2026-11-15', cash_minor: 1200, quantity_micros: 0, net_cost_minor: 48800, deletable: true },
+    ]
+    await page.route(/\/api\/v1\/investment-holdings\/h1\/operations/, route =>
+      route.fulfill({ json: { holding, items } }))
+    let posted: Record<string, any> | null = null
+    await page.route('**/api/v1/investment-operations**', async route => {
+      if (route.request().method() === 'DELETE') {
+        const id = route.request().url().split('/').pop()
+        items = items.filter(item => item.id !== id).map((item, index) => ({ ...item, deletable: index === 0 }))
+        return route.fulfill({ json: { deleted: true } })
+      }
+      posted = route.request().postDataJSON()
+      items = [{ id: String(posted?.id), action: String(posted?.action), source: 'local', occurred_on: String(posted?.occurred_on), cash_minor: Number(posted?.amount_minor), quantity_micros: Number(posted?.quantity_micros), net_cost_minor: 43800, deletable: true },
+        ...items.map(item => ({ ...item, deletable: false }))]
+      return route.fulfill({ json: { saved: true } })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    await page.getByLabel('按名称或代码搜索投资').fill('长江')
+    await expect.poll(() => lastAccountsRequest).toContain('investment_q=%E9%95%BF%E6%B1%9F')
+    const table = page.getByRole('table', { name: '投资持仓明细' })
+    await table.getByRole('button', { name: '查看 长江电力 交易记录' }).click()
+    const sheet = page.getByRole('dialog', { name: '长江电力' })
+    await expect(sheet).toBeVisible()
+    await expect(sheet.getByRole('region', { name: '历史交易与分红' })).toContainText('历史交易与分红')
+    const history = sheet.getByRole('table', { name: '持仓历史记录' })
+    const dividendRow = history.getByRole('row', { name: /分红/ })
+    await expect(dividendRow).toContainText('¥12.00')
+    await dividendRow.getByRole('button', { name: '删除' }).click()
+    await dividendRow.getByRole('button', { name: '确认删除' }).click()
+    await expect(history.getByRole('row', { name: /分红/ })).toHaveCount(0)
+    await sheet.getByRole('button', { name: '加仓' }).click()
+    await sheet.getByLabel('份额').fill('50')
+    await sheet.getByLabel('成交金额（元，不含手续费）').fill('3000')
+    await sheet.getByRole('button', { name: '保存' }).click()
+    await expect(history.getByRole('row', { name: /加仓/ })).toContainText('¥3,000.00')
+    expect(posted?.account_id).toBe('inv_1')
+    expect(posted?.holding_id).toBe('h1')
+    expect(posted?.action).toBe('buy')
+    expect(posted?.quantity_micros).toBe(50000000)
+    expect(posted?.amount_minor).toBe(300000)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+    await sheet.getByRole('button', { name: '关闭持仓详情' }).click()
+
+    await page.getByRole('button', { name: '查看投资详情' }).click()
+    const panel = page.getByRole('region', { name: '证券与理财资产' })
+    await expect(panel).toBeVisible()
+    await panel.getByLabel('搜索持仓名称或代码').fill('不存在')
+    await expect(panel).toContainText('没有匹配「不存在」的持仓。')
+    await panel.getByRole('button', { name: '清除持仓搜索' }).click()
+    await expect(panel).toContainText('长江电力')
+  })
+
+  test('E08e 建仓时自动搜索证券名称并填入代码与名称', async ({ page }) => {
+    const overview = sampleInvestmentOverview()
+    await signIn(page)
+    await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
+      route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: overview } }))
+    await page.route('**/api/v1/stock-market?source=*', route => {
+      const source = decodeURIComponent(route.request().url())
+      if (!source.includes('searchapi.eastmoney.com')) return route.fulfill({ status: 502 })
+      return route.fulfill({ json: { QuotationCodeTable: { Data: [
+        { Code: '600900', Name: '长江电力', SecurityTypeName: '沪A' },
+        { Code: '600036', Name: '招商银行', SecurityTypeName: '沪A' },
+      ] } } })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    await page.getByRole('button', { name: '＋ 建仓' }).click()
+    const editor = page.getByRole('dialog', { name: '建仓' })
+    await expect(editor).toBeVisible()
+    await editor.getByLabel('代码').fill('600900')
+    const suggestions = editor.getByRole('list', { name: '证券与理财搜索建议' })
+    await expect(suggestions.getByRole('button', { name: /长江电力/ })).toBeVisible()
+    await suggestions.getByRole('button', { name: /长江电力/ }).click()
+    await expect(editor.getByLabel('名称')).toHaveValue('长江电力')
+    await expect(suggestions).toBeHidden()
+    await editor.getByLabel('名称').fill('招商')
+    await expect(editor.getByRole('list', { name: '证券与理财搜索建议' }).getByRole('button', { name: /招商银行/ })).toBeVisible()
+  })
+
   const statementDueOn = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
   test('手动扫描标出初筛失败并保留观察仓和持仓', async ({ page }) => {

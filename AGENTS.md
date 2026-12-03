@@ -33,7 +33,7 @@
 
 1. `README.md`（产品定位与当前状态）、`docs/project-status.md`（进度与实测数字）、`docs/DEVELOPMENT.md`（启动与验证）。
 2. `docs/plans/v2-bookkeeping-reset.md`（P0–P5 总计划）、`docs/plans/v2-bookkeeping-module-spec.md`（模块与 API 契约冻结稿）、`docs/plans/v2-platform-optimization.md`（三端优化计划）。
-3. `docs/accounting-rules-v2.md`（V2 账务规则与统计口径）、`docs/api-v2.md`（**76 条**业务路由契约）、`docs/er-v2.md`（表结构与冲正不变量）。
+3. `docs/accounting-rules-v2.md`（V2 账务规则与统计口径）、`docs/api-v2.md`（**85 条**业务路由契约）、`docs/er-v2.md`（表结构与冲正不变量）。
 4. `docs/plans/v2-prod-purge-runbook.md`（生产清理）、`docs/plans/v2-cutover-runbook.md`（新库切换）；执行前逐条核对。
 5. `docs/architecture.md`（双服务器边界）、`docs/security.md`（安全底线）、`docs/deployment.md`（部署与迁移）、`docs/acceptance.md`（验收清单）。
 6. 仍然有效：`docs/design-system.md`（**A · 奶油团子**，唯一主题，不得提供其他风格）、`assets/brand/README.md`（唯一批准原图 SHA-256，严禁改绘/重新生成图标）、`docs/reviews/v2-baseline.md`（V2 基线与 P5 结果）。
@@ -79,15 +79,15 @@
 
 - V2 是一次**基线重置**：不支持 V1 旧库原地升级。数据库必须由 V2 二进制在空库上建立 `schema_meta.baseline=v2`；旧库按切换手册新建库 + 导入身份数据，禁止把 V2 二进制指向旧库。
 - **不得绕过 baseline 守卫**：`internal/db/migrate.go` 在 `schema_meta.baseline` 缺失或不为 `v2`、出现不认识的迁移版本、校验和不一致时拒绝启动。不要通过改守卫、改 `schema_meta`、删迁移账本等方式强行启动。
-- 两个方言当前各有 **14 个迁移文件**（`internal/db/migrations/` SQLite 与 `internal/db/mysql/` MySQL 同名）：`001_core.sql`（21 张表）、`002_bookkeeping.sql`（4 张）、`003_category_style.sql`（分类颜色）、`004_credit_cycle.sql`（信用卡账单日/还款日）、`005_investments.sql`（证券/理财估值快照 2 张）、`006_auth_login_locks.sql`（登录风控）、`007_project_budgets.sql`（项目预算 2 张）、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`（按服务商隔离，含从 009/010 复制）、`012_card_statements.sql`（银行账单汇总 2 张）、`013_statement_placeholders.sql`（待补明细占位关联 1 张）、`014_statement_details.sql`（账单明细逐行登记 1 张）。
-- 数据库只在后端 B 机；V2 空库迁移后共 **39 张表**（含基线标记 `schema_meta`），加迁移账本 `schema_migrations` 后 MySQL 运行时 **40 张**，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 **41 张**（2026-11-26 在两方言隔离库上逐张清点）。009/010 的旧表 011 只复制不删除，因此新旧两组并存，新代码只读写 011 的两张表。
+- 两个方言当前各有 **25 个迁移文件**（`internal/db/migrations/` SQLite 与 `internal/db/mysql/` MySQL 同名）：`001_core.sql`（21 张表）、`002_bookkeeping.sql`（4 张）、`003_category_style.sql`（分类颜色）、`004_credit_cycle.sql`（信用卡账单日/还款日）、`005_investments.sql`（证券/理财估值快照 2 张）、`006_auth_login_locks.sql`（登录风控）、`007_project_budgets.sql`（项目预算 2 张）、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`（按服务商隔离，含从 009/010 复制）、`012_card_statements.sql`（银行账单汇总 2 张）、`013_statement_placeholders.sql`（待补明细占位关联 1 张）、`014_statement_details.sql`（账单明细逐行登记 1 张）、`015_investment_annual_returns.sql`（年化观测）、`016_statement_subject_keyword.sql`（绑卡主题关键字）、`017_investment_operations.sql`（投资操作）、`018_pfm_sync_outbox.sql`（pfm 同步 7 张投影表）、`019_properties.sql`（房产与房贷）、`020_investment_dividend_reminders.sql`（分红提醒）、`021_investment_manual_yields.sql`（手填股息率）、`022_investment_yield_history.sql`（操作/历史扩展列）、`023_investment_wealth_values.sql`（理财估值）、`024_investment_return_estimates.sql`（收益估算）、`025_investment_operation_links.sql`（操作手续费分录关联与期初份额）。
+- 数据库只在后端 B 机；V2 空库迁移后共 **55 张表**（含基线标记 `schema_meta`），加迁移账本 `schema_migrations` 后 MySQL 运行时 **56 张**，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 **57 张**（2026-12-03 在 E2E 全量迁移后的 SQLite 库上逐张清点，迁移版本 `[1..25]`）。009/010 的旧表 011 只复制不删除，因此新旧两组并存，新代码只读写 011 的两张表。
 - SQLite 迁移文件与账本行在同一事务执行；MySQL DDL 隐式提交，因此 **MySQL 迁移文件必须可重复执行**。新表用 `CREATE TABLE IF NOT EXISTS` 与内联索引；确需 `ALTER TABLE` 时用 `information_schema.columns` + `PREPARE/EXECUTE` 做幂等保护（003/004 的写法），不能裸写会重复失败的 ALTER。
 - 默认分类来自 Go 常量 `db.DefaultCategories` + `db.SeedForHousehold()`，不要再加 SQL 种子文件或启动期 `UPDATE`。「待补明细」不在默认分类里：由 `internal/api/credit_statement_placeholder.go` 的 `placeholderCategory()` 在写事务内按需 ensure（缺失则插入，被软删除则重新激活），不得改成种子文件或启动期 `UPDATE`。「账单补录」同理，由 `internal/api/statement_details.go` 的 `statementDetailCategory()` 在确认入账的写事务内按需 ensure。
 
 ### 生产清理 CLI（`tinynest-admin`）安全规则
 
 - `tinynest-admin` 是**只能在服务器本地、服务停止时由人工执行**的运维工具，**绝不能通过 HTTP 暴露**，也不得被 `cmd/server` 引用。
-- `purge` 只删数据行（DML），在**单事务**内按子表→父表顺序删除清理清单：`PurgeTableSet()` 与 `DeleteOrder()` 均为 **56 个表名**，其中在当前 V2 schema 中存在的只有 **24 张**，其余 32 个是 V1 遗留名（`projects`、`credit_*`、`installment_*`、`debt_*`、`investment_*`（快照除外）、`stock_*`、`schedule_*`、`statement_import_*`、`credit_mail*`），遇到按 `Missing` 跳过；事务内断言「业务表全空 + 11 张身份表 + 2 张保留的个人配置表计数不变 + `users` 摘要不变」后才提交，任一失败整体回滚。
+- `purge` 只删数据行（DML），在**单事务**内按子表→父表顺序删除清理清单：`PurgeTableSet()` 与 `DeleteOrder()` 均为 **72 个表名**，其中在当前 V2 schema 中存在的有 **40 张**，其余 32 个是 V1 遗留名（`projects`、`credit_*`、`installment_*`、`debt_*`、V1 `investment_*`、`stock_*`、`schedule_*`、`statement_import_*`、`credit_mail*`），遇到按 `Missing` 跳过；事务内断言「业务表全空 + 11 张身份表 + 2 张保留的个人配置表计数不变 + `users` 摘要不变」后才提交，任一失败整体回滚。
 - 账单表（`card_statements` / `card_statement_sources`）、占位关联（`statement_placeholders`，删除顺序排在 `card_statements` 与 `transactions` 之前）、明细登记（`statement_details`，同样排在 `card_statements` 与 `transactions` 之前，因为它同时引用账单、卡与流水）、绑卡关系（`statement_mailbox_card_links` / `credit_statement_bindings`）与投资估值快照按**业务数据清空**；含加密授权码的 `statement_mailbox_configs` / `credit_statement_mailboxes` 属个人凭据，列在 `PreservedConfigTables` 随身份保留、但不进入身份导出/导入。`auth_login_locks` 是安全状态，同样不清空。
 - 任何新迁移加的表必须显式归类，否则 `Snapshot.Unclassified` 会在清点后列出它并让 `verify` 失败——「业务表全空」这句断言只覆盖已分类的表，正是这个守卫在防止漏清。
 - 身份表白名单（11 张）不得进入删除清单：`households`、`users`、`sessions`、`pending_registrations`、`site_administrators`、`email_identities`、`email_challenges`、`mail_configuration`、`mail_preferences`、`mail_daily_usage`、`mail_recipient_daily_usage`。

@@ -1952,7 +1952,34 @@ export function signalRules(prefs, getETFResult) {
   }
 }
 
+// Listed-security search for the investment create form. Eastmoney returns
+// stocks, funds and bonds; only rows with a usable code and name are kept.
+const suggestToken = 'D43BF722C8E33BDC906FB84D85E326E8'
+async function suggestSecurities(keyword) {
+  const input = String(keyword ?? '').trim()
+  if (!input || input.length > 20 || /\s/.test(input)) return []
+  const u = new URL('https://searchapi.eastmoney.com/api/suggest/get')
+  u.searchParams.set('input', input)
+  u.searchParams.set('type', '14')
+  u.searchParams.set('token', suggestToken)
+  u.searchParams.set('count', '8')
+  const r = await marketFetch(u.toString(), { timeout: 8000 })
+  if (!r.ok) throw Error('上游 HTTP ' + r.status)
+  const body = await r.json()
+  const rows = body?.QuotationCodeTable?.Data
+  if (!Array.isArray(rows)) return []
+  return rows
+    .filter(
+      row =>
+        row &&
+        /^[0-9A-Za-z.]{4,12}$/.test(String(row.Code ?? '')) &&
+        String(row.Name ?? '').trim(),
+    )
+    .map(row => ({ code: String(row.Code), name: String(row.Name).trim() }))
+}
+
 export {
+  suggestSecurities,
   valid as isStockCode,
   etf as isETF,
   dateCN as marketDate,

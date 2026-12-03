@@ -13,6 +13,8 @@ func TestStockMarketSourceAllowlist(t *testing.T) {
 		"https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20kline=/CN_MarketDataService.getKLineData?symbol=sh600900&scale=240&ma=no&datalen=75",
 		"https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET&columns=ALL&filter=%28SECURITY_CODE%3D%22600900%22%29&sortColumns=EX_DIVIDEND_DATE&sortTypes=-1&pageSize=80&pageNumber=1&source=WEB&client=WEB",
 		"https://ec.europa.eu/commission/presscorner/api/rss?language=en",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=%E9%95%BF%E6%B1%9F%E7%94%B5%E5%8A%9B&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=5",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=600900&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=10",
 	} {
 		if _, _, ok := allowedMarketURL(source); !ok {
 			t.Errorf("rejected configured market source %s", source)
@@ -28,6 +30,10 @@ func TestStockMarketSourceAllowlist(t *testing.T) {
 		"https://qt.gtimg.cn/q=sh000001#tag",
 		"https://ec.europa.eu/commission/presscorner/api/rss?language=en&language=fr",
 		"https://www.miit.gov.cn/other/path",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=600900&type=14&token=wrong&count=5",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=600900&type=13&token=D43BF722C8E33BDC906FB84D85E326E8&count=5",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=600900&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=11",
+		"https://searchapi.eastmoney.com/api/suggest/get?input=600900%20OR%201%3D1&type=14&token=D43BF722C8E33BDC906FB84D85E326E8&count=5",
 	} {
 		if _, _, ok := allowedMarketURL(source); ok {
 			t.Errorf("accepted unconfigured market source %s", source)

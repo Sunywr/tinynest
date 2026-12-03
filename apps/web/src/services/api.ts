@@ -383,6 +383,34 @@ export type InvestmentTopHolding = {
   total_return_bp: number
   dividend_yield_bp: number
 }
+export type HoldingOperationRecord = {
+  id: string
+  action: string
+  source: 'local' | 'pfm'
+  occurred_on: string
+  cash_minor: number
+  quantity_micros: number
+  net_cost_minor: number
+  deletable: boolean
+}
+export type InvestmentHoldingDetail = {
+  id: string
+  account_id: string
+  account_name: string
+  account_kind: 'security' | 'wealth' | string
+  symbol: string
+  name: string
+  status: string
+  quantity_micros: number
+  price_micros: number
+  cost_minor: number
+  net_cost_minor: number
+  market_value_minor: number
+  unrealized_pnl_minor: number
+  dividends_minor: number
+  last_trade_on?: string | null
+}
+export type HoldingOperations = { holding: InvestmentHoldingDetail; items: HoldingOperationRecord[] }
 export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
 export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment' | 'calibrate'; monthly_payment_minor?: number; remaining_principal_minor?: number }
 export type PropertyLoan = {
@@ -602,8 +630,9 @@ export const api = {
   propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean; account_id?: string; category_id?: string }) =>
     post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
-  accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc') => get<AccountsOverview>(
-    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '')).then(normalizeInvestmentNames),
+  accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc', investmentQuery = '') => get<AccountsOverview>(
+    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '') +
+    (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   cardStatements: () => get<{ items: CardStatement[] }>('/credit-statements'),
   createStatementPlaceholder: (accountId: string, statementId: string) =>
     post<StatementPlaceholder>(`/accounts/${encodeURIComponent(accountId)}/credit-statement-placeholder`, { statement_id: statementId }),
@@ -611,8 +640,11 @@ export const api = {
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-preview`, body),
   importStatementDetails: (accountId: string, body: StatementDetailInput) =>
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-import`, body),
-  investments: (historyPage?: number) => get<AccountsWithInvestments>('/accounts?include=investments' +
-    (historyPage ? '&investment_history_page=' + historyPage : '')).then(normalizeInvestmentNames),
+  investments: (historyPage?: number, investmentQuery = '') => get<AccountsWithInvestments>('/accounts?include=investments' +
+    (historyPage ? '&investment_history_page=' + historyPage : '') +
+    (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
+  holdingOperations: (id: string) => get<HoldingOperations>('/investment-holdings/' + encodeURIComponent(id) + '/operations'),
+  deleteInvestmentOperation: (id: string) => del<{ deleted: boolean }>('/investment-operations/' + encodeURIComponent(id)),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {
     kind: 'cash' | 'credit'

@@ -1,12 +1,15 @@
 # TinyNest V2 · 数据模型与 ER
 
-> 依据：`apps/api/internal/db/migrations/`（SQLite）与 `apps/api/internal/db/mysql/`（MySQL）下同名 `001`–`014` 共 **14 个迁移文件**：
+> 依据：`apps/api/internal/db/migrations/`（SQLite）与 `apps/api/internal/db/mysql/`（MySQL）下同名 `001`–`025` 共 **25 个迁移文件**：
 > `001_core.sql`（身份、审计与内核）、`002_bookkeeping.sql`（记账 4 张表）、`003_category_style.sql`（分类颜色）、`004_credit_cycle.sql`（信用卡账单日/还款日）、
 > `005_investments.sql`（证券/理财估值快照 2 张表）、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、
 > `009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`、`012_card_statements.sql`、
-> `013_statement_placeholders.sql`（待补明细占位 1 张表）、`014_statement_details.sql`（账单明细逐行登记 1 张表），
+> `013_statement_placeholders.sql`（待补明细占位 1 张表）、`014_statement_details.sql`（账单明细逐行登记 1 张表）、
+> `015_investment_annual_returns.sql`、`016_statement_subject_keyword.sql`、`017_investment_operations.sql`、`018_pfm_sync_outbox.sql`（pfm 同步 7 张表）、
+> `019_properties.sql`、`020_investment_dividend_reminders.sql`（3 张表）、`021_investment_manual_yields.sql`、`022_investment_yield_history.sql`（扩展列）、
+> `023_investment_wealth_values.sql`、`024_investment_return_estimates.sql`、`025_investment_operation_links.sql`（扩展列），
 > 以及 `internal/db/migrate.go` 创建的 `schema_migrations`。
-> 数量口径（2026-11-26 在含 `014` 的工作树上实测：SQLite 空库迁移 14 个版本后逐张清点，MySQL 8.4.7 隔离实例同口径）：**39 张表**（含基线元数据 `schema_meta`），加迁移账本 `schema_migrations` 后 MySQL 运行时 **40 张**；SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence`，空库迁移后为 **41 张**。`91b47c9` 记录的 37/38/39 是 `013` 之前的口径，加入 `013` 时在本工作树测得 38/39/40。两方言业务表集一致。
+> 数量口径（2026-12-03 在 E2E 空库全量迁移 `[1..25]` 的 SQLite 库上逐张清点）：**55 张表**（含基线元数据 `schema_meta`），加迁移账本 `schema_migrations` 后 MySQL 运行时 **56 张**；SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence`，空库迁移后为 **57 张**。两方言业务表集一致；较早口径 39/40/41 只覆盖到 `014`。
 > 金额一律整数分（`*_minor`），业务日期为 Asia/Shanghai 的 `YYYY-MM-DD`，其余时间戳为 RFC3339 UTC 文本。投资持仓的份额/价格缩放 1e6，收益率为基点（10000 = 100%）。
 
 ## 1. 分组与表清单
@@ -25,10 +28,18 @@
 | 待补明细占位 | 1 | `statement_placeholders`（013，银行账单 ↔ 占位流水的一对一关联） |
 | 账单明细补录 | 1 | `statement_details`（014，银行明细文件逐行登记 + 逐行幂等键） |
 | 投资估值快照 | 2 | `investment_accounts`、`investment_holdings`（只读 pfm 导入，不写分录） |
+| 投资收益观测 | 1 | `investment_annual_returns`（015） |
+| 投资操作 | 1 | `investment_operations`（017；025 追加手续费分录关联与期初份额） |
+| pfm 同步投影 | 7 | `pfm_sync_households`、`pfm_sync_outbox`、`pfm_sync_inbox`、`pfm_sync_bindings`、`pfm_sync_links`、`pfm_sync_repayments`、`pfm_sync_bill_choices`（018） |
+| 房产与房贷 | 1 | `properties`（019） |
+| 投资分红与月末 | 3 | `investment_dividend_reminders`、`investment_history`、`investment_month_end`（020） |
+| 手填股息率 | 1 | `investment_manual_yields`（021） |
+| 理财估值 | 1 | `investment_wealth_values`（023） |
+| 投资收益估算 | 1 | `investment_return_estimates`（024） |
 | 基线元数据 | 1 | `schema_meta`（`baseline=v2`） |
-| **合计** | **39** | 上表逐组相加；不含 `schema_migrations` 与 SQLite 的 `sqlite_sequence` |
+| **合计** | **55** | 上表逐组相加；不含 `schema_migrations` 与 SQLite 的 `sqlite_sequence` |
 
-另：`schema_migrations` 由 Go 代码创建（不嵌入 DDL），记录 `version`、`description`、`applied_at`、`checksum`，是迁移器的账本，不计入 39 张表。
+另：`schema_migrations` 由 Go 代码创建（不嵌入 DDL），记录 `version`、`description`、`applied_at`、`checksum`，是迁移器的账本，不计入 55 张表。
 
 `009`/`010` 建的 `credit_statement_mailboxes`、`credit_statement_bindings` 是 163 拆分前的旧结构：`011_statement_mailbox_providers.sql` 把其中的 QQ 配置与绑卡复制进 `statement_mailbox_configs` / `statement_mailbox_card_links`（按服务商隔离），**不删除旧表**，因此两方言的 V2 schema 同时存在新旧两组。新代码只读写 `011` 的两张表。
 

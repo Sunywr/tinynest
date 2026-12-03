@@ -41,8 +41,8 @@ V2 的核心目标是收敛而不是扩张：把 V1 的 140 条路由、55 张�
 | 待补明细占位（本轮新增） | 账单已出但用户不上传明细时，`POST /accounts/{id}/credit-statement-placeholder` 按银行报出的应还生成一笔真实的「待补明细」信用卡支出，`occurred_on` = 还款截止日；`statement_placeholders`（迁移 013）保存账单 ↔ 流水关联与银行自己的账期，使还款计划把它归入实际覆盖的账期而不是下一期；重复请求 409 不双计，补录明细后冲正即归零。**不恢复 V1 的分期/利息/自动过账**：金额取自银行已报汇总，不自动过账明细 |
 | 账单明细补录（本轮新增） | 资产页可对已出账的信用卡上传银行导出的 XLS/XLSX：`POST /accounts/{id}/statement-detail-preview` 由服务端逐行判定 消费 / 退款 / 还款或转入 / 费用利息 / 未识别 并回显待入账笔数与金额（**不落库**）；`…/statement-detail-import` 只把「消费」且账本尚无对应流水的行按银行的**交易日期**生成一笔「账单补录」信用卡支出（借 `5010:statement_detail` / 贷 `2010:<卡>`）。`statement_details`（迁移 014）逐行登记判定、状态与 `row_key`+`seq`，幂等粒度是**行**：重传同一文件 `created:0`、`replayed:true`，同一行永远只可能产生一笔支出；分类由服务端固定，客户端无法指定；占期外、无法唯一对应、判定为非消费的行只登记不入账。**不是 V1 的 IMAP 自动过账、分期或利息**：每笔入账都来自用户显式确认的一次批量补录 |
 | 后端 | V2 记账 API（分类 / 账户 / 流水 / 统计 / 预算 / 项目预算）、信用卡还款计划派生、投资估值投影、账单邮箱与同步、统一错误结构；`internal/credit`、`internal/invest` 已删除 |
-| 数据层 | 两个方言各 14 个迁移文件（001–014）、单一通用迁移器、`schema_migrations` 校验和与版本连续性、`schema_meta.baseline=v2` 守卫、MySQL 可重跑 DDL、Go 常量默认分类 |
-| 运维工具 | `apps/api/cmd/tinynest-admin`：`baseline-capture` / `purge` / `verify` / `identity-export` / `identity-import`，单事务清理 56 个表名（V2 中存在 24 张），保留 11 张身份表与 2 张含密文的个人配置表 |
+| 数据层 | 两个方言各 25 个迁移文件（001–025）、单一通用迁移器、`schema_migrations` 校验和与版本连续性、`schema_meta.baseline=v2` 守卫、MySQL 可重跑 DDL、Go 常量默认分类 |
+| 运维工具 | `apps/api/cmd/tinynest-admin`：`baseline-capture` / `purge` / `verify` / `identity-export` / `identity-import`，单事务清理 72 个表名（V2 中存在 40 张，其余 32 个为 V1 遗留），保留 11 张身份表与 2 张含密文的个人配置表 |
 | 前端 | `App.vue` 拆为壳 + `router.ts` + `views/` + `components/` + `composables/` + `services/`；Vue Router 4；照鲨鱼记账的信息架构（底部 5 槽导航、中间凸起记账键、键盘式记账面板、4 列分类网格、按天账单 + 搜索 + 日历、环形图 + 分类排行、资产与转账、预算），配色仍是唯一的 A · 奶油团子；资产页新增投资面板，图表页新增投资收益视图；资产页还款计划卡片可对已出账的银行账单发起「生成待补流水」与「上传账单明细」，两者都先弹服务端预览/确认（卡名、账期、金额、笔数与逐行判定），确认后成功才提示本次入账结果，服务端拒绝时原样显示原因、不伪造成功 |
 | 文档 | 本文件与 `docs/plans/` 下五份 V2 计划/手册，以及 `docs/api-v2.md`、`docs/er-v2.md`、`docs/accounting-rules-v2.md` |
 
@@ -51,12 +51,13 @@ V2 的核心目标是收敛而不是扩张：把 V1 的 140 条路由、55 张�
 > 本节在 2026-11-25 于候选 `91b47c9` + 本轮工作树重新逐项清点；此前的 2026-11-22 数字已被账单邮箱、绑卡、同步与银行汇总四项能力取代。
 > 2026-11-26 在 `31d4061`（`main`，工作树干净、与 `origin/main` 同步）复核：路由 72、迁移各 12 个文件、空库 SQLite 37 张具名表 + `sqlite_sequence` = 38、清理清单 16 组 / 54 个表名 / 22 张存在 / 32 个 V1 遗留名、E2E 96 条、Go 测试 148 → 149（`1a143e2` 新增 `TestPurgeHouseholdFlagDoesNotScopeDeletes`）——**该行的旧值即当时口径，不要与下表混用**。
 > 下表是 2026-11-26 加入「账单明细补录」（迁移 `014`、路由 2 条、11 条 Go 测试、3 条 E2E）之后在当前工作树重新逐项实测的结果；上一行口径（含迁移 `013`）为 73 条路由、38/39/40 张表、55 个清理表名、159 个 Go 测试、98 条 E2E。
+> 2026-12-03 在投资持仓浮窗这一轮复核：路由 **85** 条（`TestRouteBudget` 预算与注册同为 85）、迁移各 **25** 个文件（`[1..25]`）、空库 SQLite 运行时 **57** 张（不含 `sqlite_sequence` 为 56，再不含 `schema_migrations` 为 55）、E2E 全量 **113** 条通过；`go vet ./...` 与 `go test ./... -count=1` 全绿。下表标「注」的行已按此更新，其余前端规模数字仍为 2026-11-26 口径。
 
 | 维度 | 实测值 | 复核位置 |
 | --- | --- | --- |
-| HTTP 业务路由 | **76** 条，含信用卡对账相关 13 条及股票行情 1 条。另有 `/api/v1/healthz`、`/api/v1/readyz`；还款计划及投资快照仍使用 `GET /accounts` 的可选投影。 | `TestRouteBudget` 实测 `Register wired 76 routes (budget 76)` |
-| 数据库表 | 空库迁移后 **39** 张（含 `schema_meta`），加迁移账本 `schema_migrations` MySQL 运行时 **40** 张，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 **41** 张；两方言业务表集一致 | 2026-11-26 逐张清点：SQLite 临时库 41 项、隔离 MySQL 8.4.7 `information_schema.tables` 40 项；`internal/db/migrations/`（001 计 21、002 计 4、005 计 2、006 计 1、007 计 2、008 计 1、009–012 计 6、013 计 1、014 计 1）；明细见 `docs/er-v2.md` §1 |
-| 迁移 | SQLite 与 MySQL 各 **14** 个版本文件（001–014），不再有 V1 的 21 / 14 个版本；011 复制 009/010 数据但保留旧表；`014_statement_details.sql` 的 MySQL 版在隔离实例上重跑三次退出码 `0 0 0`、行数不变 | `internal/db/migrations/`、`internal/db/mysql/`；`internal/db/migrate.go` 的 `//go:embed`；`TestMigrationsAreIdempotent` |
+| HTTP 业务路由（注） | **85** 条，含信用卡对账相关 13 条、股票行情 1 条及持仓浮窗 2 条（`GET /investment-holdings/{id}/operations`、`DELETE /investment-operations/{id}`）。另有 `/api/v1/healthz`、`/api/v1/readyz`；还款计划及投资快照仍使用 `GET /accounts` 的可选投影。 | `TestRouteBudget` 实测 `Register wired 85 routes (budget 85)` |
+| 数据库表（注） | 空库迁移后 **55** 张（含 `schema_meta`），加迁移账本 `schema_migrations` MySQL 运行时 **56** 张，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 **57** 张；两方言业务表集一致 | 2026-12-03 在 E2E 全量迁移 `[1..25]` 后的 SQLite 库逐张清点；分组清单见 `docs/er-v2.md` §1 |
+| 迁移（注） | SQLite 与 MySQL 各 **25** 个版本文件（001–025），不再有 V1 的 21 / 14 个版本；011 复制 009/010 数据但保留旧表；`014_statement_details.sql` 的 MySQL 版在隔离实例上重跑三次退出码 `0 0 0`、行数不变；`025_investment_operation_links.sql` 为投资操作追加手续费分录关联与期初份额 | `internal/db/migrations/`、`internal/db/mysql/`；`internal/db/migrate.go` 的 `//go:embed`；`TestMigrationsAreIdempotent` |
 | 前端应用壳 | `App.vue` **117 行**（非空行 107；脚本与模板之外只剩样式） | `apps/web/src/App.vue` |
 | 前端结构 | 9 个视图、37 个 `.vue` 组件 + 3 个组件辅助 TS、6 个 composable、7 个 service；非样式单文件最大 **576 行**（`services/api.ts`），其后 `MembersEditor.vue` 402、`ChartsView.vue` 343、`StatementMailboxSettings.vue` 323、`StatementDetailImport.vue` 243；`styles.css` 782 行作为全局 token 单独豁免 | `apps/web/src/` |
 | 前端源码规模 | 67 个 `.vue`/`.ts`/`.css` 文件、8,997 行 | `apps/web/src/` |

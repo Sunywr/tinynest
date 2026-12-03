@@ -387,4 +387,14 @@ onMounted(() => void load())
 .inv-month-list { list-style: none; padding: 0; margin: 0; }
 .inv-month-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
 .inv-month-list small { display: block; }
+@media (max-width: 700px) {
+  .inv-summary-head span { font-size: 12px; }
+  .inv-metrics span, .inv-metrics small { font-size: 12px; }
+  .inv-metrics strong { font-size: 15px; }
+  .inv-legend li, .inv-legend strong { font-size: 12px; }
+  .inv-legend small { font-size: 11px; }
+  .inv-section-head span { font-size: 11px; }
+  .inv-owner-name span, .inv-owner-return span, .inv-owner-dividend { font-size: 11px; }
+  .inv-rank-row .rank-name small, .inv-rank-meta, .inv-footnote { font-size: 11px; }
+}
 </style>

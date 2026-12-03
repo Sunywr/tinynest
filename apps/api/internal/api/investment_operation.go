@@ -115,6 +115,7 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
+		openingQuantity := position.quantityMicros
 		next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
 		if err != nil {
 			return errInvestmentOperation
@@ -192,14 +193,18 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
+		var feeEntryID, feeTransactionID *string
 		if fee > 0 && (kind == "security" || feeCashAccount != nil) {
-			if err := recordInvestmentFee(ctx, tx, p, in, fee, feeCredit, feeCashAccount); err != nil {
+			entry, txID, err := recordInvestmentFee(ctx, tx, p, in, fee, feeCredit, feeCashAccount)
+			if err != nil {
 				return err
 			}
+			feeEntryID, feeTransactionID = &entry, &txID
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,opening_investment_minor,sequence_no)
-   SELECT ?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
-			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID, importedCost, p.HouseholdID, holdingID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID,
+			feeEntryID, feeTransactionID, importedCost, openingQuantity, p.HouseholdID, holdingID); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")
@@ -228,10 +233,10 @@ func investmentTradeFee(action string, amount int64) int64 {
 
 const investmentFeeEntryType = "investment_fee"
 
-func recordInvestmentFee(ctx context.Context, tx *sql.Tx, p Principal, in investmentOperationInput, fee int64, creditCode string, accountID *string) error {
+func recordInvestmentFee(ctx context.Context, tx *sql.Tx, p Principal, in investmentOperationInput, fee int64, creditCode string, accountID *string) (string, string, error) {
 	category, err := ensureExpenseCategory(ctx, tx, p.HouseholdID, "investment_fee", "投资交易手续费", "", "")
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	txID, entryID := newID("tx"), newID("je")
 	amount := money.Minor(fee)
@@ -239,15 +244,18 @@ func recordInvestmentFee(ctx context.Context, tx *sql.Tx, p Principal, in invest
 		ledger.Line{Account: ledger.ExpenseSubject(category), Debit: amount},
 		ledger.Line{Account: creditCode, Credit: amount})
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
-		return err
+		return "", "", err
 	}
 	note := "投资交易手续费"
 	values := transactionValues{Type: "expense", Amount: amount, OccurredOn: in.On, CategoryID: &category, AccountID: accountID, Note: &note}
 	if err := insertTransactionRow(ctx, tx, p.HouseholdID, values, txID, entryID, "", p.Username); err != nil {
-		return err
+		return "", "", err
 	}
-	return audit(ctx, tx, p, "create_transaction", "transaction", txID, "{}")
+	if err := audit(ctx, tx, p, "create_transaction", "transaction", txID, "{}"); err != nil {
+		return "", "", err
+	}
+	return entryID, txID, nil
 }

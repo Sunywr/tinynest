@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strings"
 )
 
 // Investment accounts are a read-only valuation snapshot imported from the
@@ -184,7 +185,7 @@ func investmentKindLabel(kind string) string {
 	return kind
 }
 
-func (a *API) investmentOverview(ctx context.Context, householdID string) (*investmentOverviewDTO, error) {
+func (a *API) investmentOverview(ctx context.Context, householdID, query string) (*investmentOverviewDTO, error) {
 	accounts := []investmentAccountDTO{}
 	accountIndex := map[string]int{}
 	rows, err := a.DB.QueryContext(ctx, `
@@ -272,6 +273,39 @@ func (a *API) investmentOverview(ctx context.Context, householdID string) (*inve
 	}
 	if err := hrows.Close(); err != nil {
 		return nil, err
+	}
+
+	// The assets table search matches holding names, symbols and account names.
+	// The overview is small enough to filter in Go, which keeps MySQL/SQLite
+	// case-insensitive matching consistent without dialect-specific collations.
+	if query != "" {
+		needle := strings.ToLower(query)
+		matchedAccounts := map[string]bool{}
+		keptHoldings := holdings[:0]
+		keptHolder := holder[:0]
+		keptStatuses := statuses[:0]
+		for i, h := range holdings {
+			account := accounts[accountIndex[holder[i]]]
+			if strings.Contains(strings.ToLower(h.Name), needle) ||
+				strings.Contains(strings.ToLower(h.Symbol), needle) ||
+				strings.Contains(strings.ToLower(account.Name), needle) {
+				keptHoldings = append(keptHoldings, h)
+				keptHolder = append(keptHolder, holder[i])
+				keptStatuses = append(keptStatuses, statuses[i])
+				matchedAccounts[holder[i]] = true
+			}
+		}
+		holdings, holder, statuses = keptHoldings, keptHolder, keptStatuses
+		filtered := accounts[:0]
+		accountIndex = map[string]int{}
+		for _, account := range accounts {
+			if !matchedAccounts[account.ID] {
+				continue
+			}
+			accountIndex[account.ID] = len(filtered)
+			filtered = append(filtered, account)
+		}
+		accounts = filtered
 	}
 
 	annualRows, err := a.DB.QueryContext(ctx, `

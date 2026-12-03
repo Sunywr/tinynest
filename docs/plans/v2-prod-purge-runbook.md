@@ -9,7 +9,7 @@
 
 - 目标：生产库业务数据清空，保留 11 张身份表与 2 张含加密授权码的个人配置表（§4.1、§4.2）；清理前后这些表的计数与迁移版本一致，`verify` 全绿。
 - 边界：生产清理由用户执行（决策①）；我们交付工具与手册，不接触生产凭据、不代执行、不保存生产数据。
-- 清理语义：只删除数据行（DML），不执行 DDL。原因：MySQL 的 `TRUNCATE` / `DROP` 会隐式提交，无法满足「单事务执行、失败整体回滚」；v1 库清空后保留空表结构，V2 的基线目标由新库承担（空库迁移后 39 张表，MySQL 运行时含 `schema_migrations` 为 40 张，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 41 张；见切换手册）。
+- 清理语义：只删除数据行（DML），不执行 DDL。原因：MySQL 的 `TRUNCATE` / `DROP` 会隐式提交，无法满足「单事务执行、失败整体回滚」；v1 库清空后保留空表结构，V2 的基线目标由新库承担（空库迁移后 55 张表，MySQL 运行时含 `schema_migrations` 为 56 张，SQLite 另因 `AUTOINCREMENT` 多出 `sqlite_sequence` 为 57 张；见切换手册）。
 - 不变量：11 张身份表数据完整；`journal_lines` 借贷合计在清理前采集、清理后归零并可核对；迁移版本不变；备份与旧库保留 ≥30 天。
 
 ## 2. 安全不变量与前置条件
@@ -103,22 +103,23 @@ tinynest-admin -driver mysql verify -baseline=<备份目录>/baseline.json -json
 
 口径来源：`PreservedConfigTables`（2 张）与 `IdentityTables`（11 张）在代码里分开定义，`identity-export` 只导出后者。切换新库时是否单独搬运邮箱授权码由执行人判断并写入证据；`sqlite_sequence` 仅在 SQLite 出现，同样不计入业务表。
 
-### 4.3 清理分组（16 组、56 个表名）
+### 4.3 清理分组（17 组、72 个表名）
 
-`internal/dbadmin/tables.go` 的 `PurgeGroups` 是唯一事实来源。下表逐组照抄代码，「存在」列是 2026-11-26 在当前工作树（V2 基线 + 迁移 `013`/`014`，39 张表）上以 `PurgeTableSet()` + `MissingPurgeTables()` 实测的命中数，† 标记的表名在当前 schema 中已不存在。
+`internal/dbadmin/tables.go` 的 `PurgeGroups` 是唯一事实来源。下表逐组照抄代码，「存在」列是 2026-12-03 在当前工作树（V2 基线 + 迁移 `001`–`025`，55 张表）上以 `PurgeTableSet()` 与迁移后的 SQLite 表清单实测的命中数，† 标记的表名在当前 schema 中已不存在。
 
 | 分组 | 表名 | 存在 |
 | --- | --- | --- |
 | 结构与账本 | `categories`、`accounts`、`ledger_accounts`、`projects`† | 3/4 |
 | 复式分录 | `journal_entries`、`journal_lines`、`account_opening_balances` | 3/3 |
-| 记账数据 | `transactions`、`budgets`、`project_budgets`、`transaction_budget_links`、`transaction_source_metadata`、`transaction_splits`†、`refunds`† | 5/7 |
+| 记账数据 | `transactions`、`budgets`、`project_budgets`、`transaction_budget_links`、`transaction_source_metadata`、`pfm_sync_outbox`、`pfm_sync_inbox`、`pfm_sync_bindings`、`pfm_sync_links`、`pfm_sync_repayments`、`pfm_sync_bill_choices`、`pfm_sync_households`、`transaction_splits`†、`refunds`† | 12/14 |
 | 信用账单 | `credit_instruments`†、`credit_statements`†、`credit_statement_items`†、`credit_payments`†、`credit_instrument_changes`†、`credit_statement_adjustments`†、`credit_statement_provisions`† | 0/7 |
 | 银行账单与绑卡 | `statement_placeholders`、`statement_details`、`card_statement_sources`、`card_statements`、`statement_mailbox_card_links`、`credit_statement_bindings` | 6/6 |
 | 分期 | `installment_contracts`†、`installment_schedule_items`†、`installment_payments`†、`installment_adjustments`† | 0/4 |
 | 负债 | `debt_contracts`†、`debt_schedule_items`†、`debt_payments`† | 0/3 |
 | 到期调度 | `schedule_due_items`† | 0/1 |
-| 投资 | `investment_assets`†、`investment_fee_rules`†、`investment_trades`†、`investment_dividends`†、`investment_valuations`†、`investment_positions`† | 0/6 |
-| 投资估值快照 | `investment_holdings`、`investment_accounts` | 2/2 |
+| 投资（V1） | `investment_assets`†、`investment_fee_rules`†、`investment_trades`†、`investment_dividends`†、`investment_valuations`†、`investment_positions`† | 0/6 |
+| 房产 | `properties` | 1/1 |
+| 投资估值快照 | `investment_return_estimates`、`investment_wealth_values`、`investment_manual_yields`、`investment_history`、`investment_month_end`、`investment_dividend_reminders`、`investment_operations`、`investment_annual_returns`、`investment_holdings`、`investment_accounts` | 10/10 |
 | 信用卡账单邮件 | `credit_mailboxes`†、`credit_mail_bindings`†、`credit_mail_previews`† | 0/3 |
 | 账单导入 | `statement_import_rows`†、`statement_import_bindings`† | 0/2 |
 | 股票自选 | `stock_watch`† | 0/1 |
@@ -126,11 +127,11 @@ tinynest-admin -driver mysql verify -baseline=<备份目录>/baseline.json -json
 | 运营与审计 | `audit_logs`、`schedule_runs`†、`stock_quotes`† | 1/3 |
 | 成员档案与邀请 | `household_members`、`household_user_members`、`household_invites` | 3/3 |
 
-当前 V2 基线中真实被清理的 24 张表：`categories`、`accounts`、`ledger_accounts`、`journal_entries`、`journal_lines`、`account_opening_balances`、`transactions`、`budgets`、`project_budgets`、`transaction_budget_links`、`transaction_source_metadata`、`statement_placeholders`、`statement_details`、`card_statement_sources`、`card_statements`、`statement_mailbox_card_links`、`credit_statement_bindings`、`investment_holdings`、`investment_accounts`、`mail_queue`、`audit_logs`、`household_members`、`household_user_members`、`household_invites`。
+当前 V2 基线中真实被清理的 40 张表：`categories`、`accounts`、`ledger_accounts`、`journal_entries`、`journal_lines`、`account_opening_balances`、`transactions`、`budgets`、`project_budgets`、`transaction_budget_links`、`transaction_source_metadata`、`pfm_sync_outbox`、`pfm_sync_inbox`、`pfm_sync_bindings`、`pfm_sync_links`、`pfm_sync_repayments`、`pfm_sync_bill_choices`、`pfm_sync_households`、`statement_placeholders`、`statement_details`、`card_statement_sources`、`card_statements`、`statement_mailbox_card_links`、`credit_statement_bindings`、`properties`、`investment_return_estimates`、`investment_wealth_values`、`investment_manual_yields`、`investment_history`、`investment_month_end`、`investment_dividend_reminders`、`investment_operations`、`investment_annual_returns`、`investment_holdings`、`investment_accounts`、`mail_queue`、`audit_logs`、`household_members`、`household_user_members`、`household_invites`。
 
 其余 32 个表名是 V1 模块遗留（分期、负债、到期调度、V1 投资交易与股票、V1 信用账单与账单导入等），在 V2 空库上不存在，执行时逐项列为「已跳过」。注意「银行账单与绑卡」和「投资估值快照」两组是 V2 之后重新引入的**只读**数据，与 V1 同名模块不是一回事，本轮按用户口径计入清理范围：账单+绑卡+投资快照清理，邮箱配置保留。
 
-口径说明：56 个表名 = 24 张存在 + 32 个不存在，另有 11 张身份表 + 2 张保留配置表 + `auth_login_locks` + `schema_meta` 不计入清理，合计覆盖 V2 基线的 39 张表。删除顺序由 `DeleteOrder()` 固定为子表先于父表，外键全程不禁用，因此「删干净」本身就是没留孤儿行的证明；`statement_placeholders` 与 `statement_details` 同时引用账单与流水，因此排在本组最前、且早于 `transactions`、`accounts` 与分录表。执行时一律以 `purge -dry-run` 的实际输出为准：新迁移加的表若未归类，会出现在 `Unclassified` 警告里并让 `verify` 失败，不会静默漏清。成员档案（`household_members`、`household_user_members`、`household_invites`）在代码里已列入清理组，依据是「用户下次登录由 `/household/members/current` 自动重建档案」；这不是用户单独确认过的口径，执行人若要求保留成员档案，必须在 dry-run 核对阶段明确提出并改用其他方案，否则按本节口径清空。
+口径说明：72 个表名 = 40 张存在 + 32 个不存在，另有 11 张身份表 + 2 张保留配置表 + `auth_login_locks` + `schema_meta` 不计入清理，合计覆盖 V2 基线的 55 张表。删除顺序由 `DeleteOrder()` 固定为子表先于父表，外键全程不禁用，因此「删干净」本身就是没留孤儿行的证明；`statement_placeholders` 与 `statement_details` 同时引用账单与流水，因此排在本组最前、且早于 `transactions`、`accounts` 与分录表。执行时一律以 `purge -dry-run` 的实际输出为准：新迁移加的表若未归类，会出现在 `Unclassified` 警告里并让 `verify` 失败，不会静默漏清。成员档案（`household_members`、`household_user_members`、`household_invites`）在代码里已列入清理组，依据是「用户下次登录由 `/household/members/current` 自动重建档案」；这不是用户单独确认过的口径，执行人若要求保留成员档案，必须在 dry-run 核对阶段明确提出并改用其他方案，否则按本节口径清空。
 
 ### 4.4 清理后行为说明
 
@@ -204,8 +205,8 @@ TINYNEST_MYSQL_DATABASE=<隔离库名> tinynest-admin -driver mysql baseline-cap
 | 检查项 | 命令或方式 | 期望 |
 | --- | --- | --- |
 | V2 基线标记 | `SELECT value FROM schema_meta WHERE meta_key='baseline';` | `v2` |
-| 迁移版本 | `SELECT version FROM schema_migrations ORDER BY version;` | 与基线记录逐值一致（当前为 1–13） |
-| 表数 | `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='<隔离库名>';` | 与生产基线一致（内嵌 `001`–`014` 的二进制为 MySQL 运行时 **40 张**，含 `schema_migrations`；生产若仍停在 `013` 则是 39 张，一律以生产实际 `schema_migrations` 版本为准） |
+| 迁移版本 | `SELECT version FROM schema_migrations ORDER BY version;` | 与基线记录逐值一致（内嵌 `001`–`025` 的二进制为 1–25） |
+| 表数 | `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='<隔离库名>';` | 与生产基线一致（内嵌 `001`–`025` 的二进制为 MySQL 运行时 **56 张**，含 `schema_migrations`；生产若仍停在旧版本则按实际 `schema_migrations` 版本清点，一律以生产实际版本为准） |
 | 身份计数 | §4.1 的 11 张表逐一 `COUNT(*)`，或直接比对 `restored-baseline.json` 的 `identity_tables` | 与基线一致 |
 | 保留配置计数 | §4.2 的 2 张表 `COUNT(*)` | 与基线一致 |
 | `users` 摘要 | 比对 `users_digest` | 完全相同（口令哈希、角色、状态的 SHA-256） |

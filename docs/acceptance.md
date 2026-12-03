@@ -22,7 +22,7 @@
 
 ## 2. 迁移与基线
 
-- [ ] 空库全量迁移：`TestMigrateFromZeroAppliesEveryVersion` 通过，`schema_migrations` 版本为 `[1..14]`（两个方言各 14 个迁移文件，`001`–`014`）；011 拆分把既有 QQ 配置与绑定复制进按服务商隔离的新表：`TestStatementProvidersMigrateExistingQQMailboxAndBinding` 断言升级到 `[11 12]`
+- [ ] 空库全量迁移：`TestMigrateFromZeroAppliesEveryVersion` 通过，`schema_migrations` 版本为 `[1..25]`（两个方言各 25 个迁移文件，`001`–`025`）；011 拆分把既有 QQ 配置与绑定复制进按服务商隔离的新表：`TestStatementProvidersMigrateExistingQQMailboxAndBinding` 断言升级到 `[11 12]`
 - [ ] 重复执行 `Migrate()` 为 no-op：`TestMigrationsAreIdempotent`
 - [ ] `013_statement_placeholders.sql` 两方言同名同义，MySQL 版可重复执行：隔离 8.4.7 实例上空库跑完 001→013（`applied_versions=13`、库内 39 张含 `schema_migrations`），已建库再 `SOURCE` 两次退出码 `0 0`，`SHOW CREATE TABLE` 显示 `PRIMARY KEY(household_id,statement_id)`、`uq_statement_placeholders_transaction`、`idx_statement_placeholders_due` 与指向 `card_statements(household_id,id)` 的 `ON DELETE CASCADE`；SQLite 空库迁移后 40 张（多 `sqlite_sequence`）
 - [ ] `014_statement_details.sql` 两方言同名同义，MySQL 版可重复执行：2026-11-26 在隔离 8.4.7 实例（临时 datadir、`127.0.0.1:3307`，用完即删）空库跑完 001→014，迁移账本 `[1..14]`、`schema_meta.baseline=v2`、库内 **40 张**含 `schema_migrations`；已建库再 `SOURCE` 三次退出码 `0 0 0` 且行数不变；`information_schema` 复核 `description=text` 与 4 条外键（`households` / `accounts` / `transactions` / 复合 → `card_statements` `ON DELETE CASCADE`）、`uq_statement_details_row(household_id,account_id,row_key,seq)` 与 `uq_statement_details_transaction`；SQLite 空库迁移后 **41 张**（多 `sqlite_sequence`）。两条 dbadmin 演练（`TestMySQLPurgeDrill`、`TestMySQLIdentityCutoverDrill`，各自独立空库）与 11 条 `TestStatementDetail*` 用例（每条一个空库）在同一实例全部通过

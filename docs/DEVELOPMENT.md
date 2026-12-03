@@ -38,7 +38,7 @@ npm.cmd run test:e2e
 先阅读 `apps/api/.env.example`（示例配置，勿提交真实值）。本地用 SQLite 时不需要 MySQL 与邮件密钥；`TINYNEST_COOKIE_SECURE` **必须显式**设置。
 
 ```bash
-# 终端 1：Go API（启动时自动应用 V2 迁移 001–014）
+# 终端 1：Go API（启动时自动应用 V2 迁移 001–025）
 cd apps/api
 mkdir -p data
 export TINYNEST_DATA_DIR=./data
@@ -134,7 +134,7 @@ tinynest/
 
 ## 5. 数据库迁移（V2）
 
-- 每个方言当前有 **版本 1–14（001–014）**：`001_core.sql`、`002_bookkeeping.sql`、`003_category_style.sql`、`004_credit_cycle.sql`、`005_investments.sql`、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`、`012_card_statements.sql`、`013_statement_placeholders.sql`、`014_statement_details.sql`（SQLite 在 `internal/db/migrations/`，MySQL 在 `internal/db/mysql/` 同名）。文件名前 3 位是版本号。空库迁移后 39 张表，MySQL 运行时 40 张、SQLite 41 张。
+- 每个方言当前有 **版本 1–25（001–025）**：`001_core`、`002_bookkeeping`、`003_category_style`、`004_credit_cycle`、`005_investments`、`006_auth_login_locks`、`007_project_budgets`、`008_transaction_source_metadata`、`009_credit_statement_mailboxes`、`010_credit_statement_bindings`、`011_statement_mailbox_providers`、`012_card_statements`、`013_statement_placeholders`、`014_statement_details`、`015_investment_annual_returns`、`016_statement_subject_keyword`、`017_investment_operations`、`018_pfm_sync_outbox`、`019_properties`、`020_investment_dividend_reminders`、`021_investment_manual_yields`、`022_investment_yield_history`、`023_investment_wealth_values`、`024_investment_return_estimates`、`025_investment_operation_links`（SQLite 在 `internal/db/migrations/`，MySQL 在 `internal/db/mysql/` 同名）。文件名前 3 位是版本号。空库迁移后 55 张表，MySQL 运行时 56 张、SQLite 57 张。
 - 单一迁移器 `internal/db/migrate.go` 按版本升序应用缺失版本，记录 SHA-256 校验和，校验版本连续性与已应用版本的校验和；`schema_meta` 写入 `baseline=v2`。
 - SQLite 的迁移文件与账本行在同一事务；MySQL DDL 隐式提交，因此 **MySQL 迁移文件必须可重跑**。新表用 `CREATE TABLE IF NOT EXISTS` 与内联索引；需要 `ALTER TABLE` 时用 `information_schema.columns` + `PREPARE/EXECUTE` 做幂等保护（003/004 的写法）。
 - `schema_meta.baseline` 缺失/不是 `v2`、出现二进制不认识的版本、校验和不一致时启动失败，中文错误指向 [新库切换手册](plans/v2-cutover-runbook.md)。**不得绕过守卫**。

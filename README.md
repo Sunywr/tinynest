@@ -73,8 +73,8 @@ TinyNest 采用前后端分离设计，面向个人及家庭自托管部署场�
 | --- | --- |
 | Web 客户端 | Vue 3 · TypeScript · Vite；路由使用 vue-router 4（V2 唯一新增依赖） |
 | 移动端 | 响应式 Web · Progressive Web App（PWA），安全区与 44px 触控约束 |
-| API 服务 | Go 模块化单体；75 条业务路由 + 健康检查；复式记账 API |
-| 数据层 | SQLite（本地）或 MySQL 8（生产，仅 B 机，Unix socket）；V2 两个方言各 14 个迁移文件（001–014）；空库迁移后 39 张表，MySQL 运行时 40 张、SQLite 41 张 |
+| API 服务 | Go 模块化单体；85 条业务路由 + 健康检查；复式记账 API |
+| 数据层 | SQLite（本地）或 MySQL 8（生产，仅 B 机，Unix socket）；V2 两个方言各 25 个迁移文件（001–025）；空库迁移后 55 张表，MySQL 运行时 56 张、SQLite 57 张 |
 | 账务内核 | `journal_entries` / `journal_lines` 唯一事实来源；余额重建；已入账不可变，纠错用冲正 |
 | 部署 | Nginx · Linux systemd · HTTPS 接入方案；前后端可分别部署在两台服务器 |
 

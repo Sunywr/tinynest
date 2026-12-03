@@ -78,6 +78,8 @@ export type ETFResult = {
   fetchedAt: string
 }
 export type ReferenceRange = { low: number; high: number; label: string; basis: string; reasons: string[] }
+export type SecuritySuggestion = { code: string; name: string }
+export function suggestSecurities(keyword: string): Promise<SecuritySuggestion[]>
 export function isStockCode(code: string): boolean
 export function isETF(code: string): boolean
 export function marketDate(date?: Date): string

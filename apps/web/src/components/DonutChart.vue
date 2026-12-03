@@ -62,4 +62,7 @@ const centreGap = computed(() => percentOf(props.items[0]?.amount_minor ?? 0, pr
 .donut-centre { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 2px; text-align: center; }
 .donut-total { font-size: 20px; font-weight: 800; letter-spacing: -.4px; font-variant-numeric: tabular-nums; color: var(--text); }
 .donut-label { font-size: 11px; color: var(--muted); }
+@media (max-width: 700px) {
+  .donut-label { font-size: 12px; }
+}
 </style>

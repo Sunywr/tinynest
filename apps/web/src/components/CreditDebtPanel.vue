@@ -236,4 +236,8 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
   .credit-debt-row > :not(.credit-debt-actions) { grid-column: 1; }
   .credit-debt-actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
 }
+@media (max-width: 700px) {
+  .credit-debt-config, .credit-debt-period, .credit-debt-tags, .credit-debt-review,
+  .credit-debt-placeholder, .credit-debt-note { font-size: 12px; }
+}
 </style>

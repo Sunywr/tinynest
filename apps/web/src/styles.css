@@ -805,6 +805,35 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
   .entry-sheet .entry-categories { flex: 0 0 auto; min-height: 0; overflow: visible; }
 }
 
+/* ---------- mobile readability ---------- */
+/* Secondary text was tuned for the 720px desktop column; on phones the same
+   10-12px labels become unreadable, so shared primitives step up one size. */
+@media (max-width: 700px) {
+  .page-sub { font-size: 13px; }
+  .field-label { font-size: 14px; }
+  .summary-label, .summary-sub { font-size: 13px; }
+  .networth-label { font-size: 13px; }
+  .networth-label-note, .networth-note { font-size: 12px; }
+  .networth-split span { font-size: 12px; }
+  .networth-split strong { font-size: 15px; }
+  .info-line { font-size: 13px; }
+  .group-head h2 { font-size: 15px; }
+  .group-head span { font-size: 12px; }
+  .group-empty { font-size: 13px; }
+  .journal-row { font-size: 13px; }
+  .record-table th, .record-table td { padding: 10px; font-size: 13px; }
+  .record-table th small, .record-table td small { font-size: 12px; }
+  .form-hint { font-size: 13px; }
+  .mini-btn { font-size: 12px; }
+  .me-identity span, .me-menu-meta, .me-household { font-size: 12px; }
+  .transfer-hint { font-size: 13px; }
+  .assets-loading, .bills-loading, .chart-loading { font-size: 14px; }
+  .editor-tag, .editor-empty { font-size: 12px; }
+  .rank-share { font-size: 12px; }
+  .rank-name, .rank-amount { font-size: 14px; }
+  .inline-error, .inline-notice { font-size: 14px; }
+}
+
 /* ---------- reduced motion ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

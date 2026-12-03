@@ -236,4 +236,9 @@ onBeforeUnmount(cancelPress)
 .tx-amount.transfer { color: var(--muted); }
 .tx-more { flex: none; width: var(--touch-min); height: var(--touch-min); display: grid; place-items: center; border: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 .tx-more:enabled:hover { background: var(--soft); }
+@media (max-width: 700px) {
+  .day-total { font-size: 12px; }
+  .tx-category { font-size: 12px; }
+  .tx-tags > span { font-size: 12px; }
+}
 </style>

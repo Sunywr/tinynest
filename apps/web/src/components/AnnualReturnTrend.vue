@@ -46,4 +46,7 @@ figure, p { margin: 4px 0 0; }
 .annual-bars > span::before { content: ''; position: absolute; inset-inline: 0; bottom: 50%; height: max(1px, var(--bar-size)); background: currentColor; }
 .annual-bars > .negative::before { top: 50%; bottom: auto; }
 figcaption { display: flex; justify-content: space-between; }
+@media (max-width: 700px) {
+  .annual-trend { font-size: 12px; }
+}
 </style>

@@ -81,7 +81,12 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		body["credit_debt"] = plan
 	}
 	if includeSet["investments"] {
-		overview, err := a.investmentOverview(r.Context(), p.HouseholdID)
+		investmentQuery := strings.TrimSpace(r.URL.Query().Get("investment_q"))
+		if utf8.RuneCountInString(investmentQuery) > 50 {
+			writeErr(w, 400, "invalid_request", "投资搜索词过长")
+			return
+		}
+		overview, err := a.investmentOverview(r.Context(), p.HouseholdID, investmentQuery)
 		if err != nil {
 			internalErr(w, err)
 			return

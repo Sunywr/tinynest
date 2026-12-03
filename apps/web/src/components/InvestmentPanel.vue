@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Search, X } from 'lucide-vue-next'
 import { formatBasisPoints, formatMinor } from '../services/format'
 import AnnualReturnTrend from './AnnualReturnTrend.vue'
 import StockPriceTrend from './StockPriceTrend.vue'
@@ -8,10 +9,21 @@ import InvestmentEditor from './InvestmentEditor.vue'
 import type { Account, InvestmentOverview } from '../services/api'
 
 const props = defineProps<{ overview: InvestmentOverview; canWrite: boolean; cashAccounts: Account[]; stockDetails?: Record<string, MarketDetail> }>()
-const emit = defineEmits<{ saved: [] }>()
+const emit = defineEmits<{ saved: []; detail: [id: string] }>()
 const editor = ref<InstanceType<typeof InvestmentEditor>>()
+const query = ref('')
 
 const hasHoldings = computed(() => props.overview.holding_count > 0)
+const visibleAccounts = computed(() => {
+  const needle = query.value.trim().toLowerCase()
+  if (!needle) return props.overview.accounts
+  return props.overview.accounts.flatMap(account => {
+    if (account.name.toLowerCase().includes(needle)) return [account]
+    const holdings = account.holdings.filter(holding =>
+      holding.name.toLowerCase().includes(needle) || holding.symbol.toLowerCase().includes(needle))
+    return holdings.length ? [{ ...account, holdings, holding_count: holdings.length }] : []
+  })
+})
 
 function marketCode(symbol: string): string {
   return /^(?:(?:SH|SZ)[.:-]?)?(\d{6})(?:[.:-]?(?:SH|SZ))?$/i.exec(symbol.trim())?.[1] ?? ''
@@ -51,6 +63,16 @@ function tone(value: number): string {
       <span class="investment-total">{{ formatMinor(overview.total_market_value_minor) }}</span>
     </header>
 
+    <div class="investment-search-row">
+      <label class="investment-search">
+        <Search :size="16" aria-hidden="true" />
+        <input v-model="query" type="search" maxlength="50" placeholder="搜索名称或代码" aria-label="搜索持仓名称或代码" />
+      </label>
+      <button v-if="query" type="button" class="icon-btn investment-search-clear" aria-label="清除持仓搜索" @click="query = ''">
+        <X :size="16" aria-hidden="true" />
+      </button>
+    </div>
+
     <div class="investment-summary">
       <div>
         <span>持仓市值</span>
@@ -72,8 +94,8 @@ function tone(value: number): string {
       </div>
     </div>
 
-    <div v-if="overview.accounts.length" class="investment-accounts">
-      <article v-for="account in overview.accounts" :key="account.id" class="investment-account">
+    <div v-if="visibleAccounts.length" class="investment-accounts">
+      <article v-for="account in visibleAccounts" :key="account.id" class="investment-account">
         <header class="investment-account-head">
           <div class="investment-account-title">
             <span class="investment-kind" :class="account.kind">{{ account.kind === 'security' ? '证券' : '理财' }}</span>
@@ -97,12 +119,12 @@ function tone(value: number): string {
         </dl>
 
         <button v-if="canWrite" type="button" class="btn-quiet investment-add" @click="editor?.edit(account)">新建投资</button>
-        <details v-if="account.holdings.length" class="investment-holdings">
+        <details v-if="account.holdings.length" class="investment-holdings" :open="query.trim() ? true : undefined">
           <summary>持仓 {{ account.holding_count }} 项 <span class="holdings-expand">展开明细</span><span class="holdings-collapse">收起明细</span></summary>
           <ul class="holding-list">
             <li v-for="holding in [...account.holdings].sort((a, b) => b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor)" :key="holding.id" class="holding-row">
               <div class="holding-main">
-                <strong class="holding-name">{{ holding.name }}</strong>
+                <button type="button" class="holding-name" :aria-label="`查看 ${holding.name} 交易记录`" @click="emit('detail', holding.id)">{{ holding.name }}</button>
                 <span class="holding-symbol">{{ holding.symbol }} · {{ holding.asset_label }}</span>
                 <button v-if="canWrite" type="button" class="btn-quiet holding-edit"
                   :aria-label="`修改 ${holding.name} ${holding.symbol}`" @click="editor?.edit(account, holding)">修改</button>
@@ -131,7 +153,7 @@ function tone(value: number): string {
         <p v-else class="investment-empty">还没有持仓</p>
       </article>
     </div>
-    <p v-else class="investment-empty">还没有证券或理财账户。</p>
+    <p v-else class="investment-empty">{{ query.trim() ? `没有匹配「${query.trim()}」的持仓。` : '还没有证券或理财账户。' }}</p>
 
     <p v-if="!hasHoldings" class="investment-empty">暂无持仓。</p>
     <InvestmentEditor ref="editor" :cash-accounts="cashAccounts" @saved="emit('saved')" />
@@ -179,7 +201,13 @@ function tone(value: number): string {
 .holding-row { display: grid; min-width: 0; align-content: start; gap: 5px; padding: 10px 0; border-top: 1px solid var(--border); }
 .holding-main { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .holding-edit { margin-inline-start: auto; min-height: 44px; padding: 4px 10px; }
-.holding-name { font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.holding-name { padding: 0; border: 0; background: transparent; color: inherit; font-size: 12px; font-weight: 700; text-align: start; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.holding-name:hover { text-decoration-color: var(--primary); }
+.investment-search-row { display: flex; align-items: center; gap: 4px; }
+.investment-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--muted); }
+.investment-search input { flex: 1; min-width: 0; min-height: 38px; padding: 4px 0; border: 0; background: transparent; }
+.investment-search input:focus-visible { outline: none; }
+.investment-search-clear { flex: none; }
 .holding-symbol { color: var(--muted); font-size: 10px; white-space: nowrap; }
 .holding-value { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .holding-value strong { font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -190,5 +218,20 @@ function tone(value: number): string {
 @media (max-width: 700px) {
   .investment-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .holding-list { grid-template-columns: minmax(0, 1fr); }
+  .investment-summary span, .investment-summary small { font-size: 12px; }
+  .investment-summary strong { font-size: 15px; }
+  .investment-kind, .investment-account-owner { font-size: 11px; }
+  .investment-account-title strong { font-size: 14px; }
+  .investment-account-value span { font-size: 12px; }
+  .investment-account-meta dt { font-size: 12px; }
+  .investment-account-meta dd { font-size: 13px; }
+  .investment-holdings summary { font-size: 13px; }
+  .holding-name { font-size: 15px; }
+  .holding-symbol { font-size: 12px; }
+  .holding-value strong { font-size: 15px; }
+  .holding-value span { font-size: 12px; }
+  .holding-meta { font-size: 12px; }
+  .investment-empty { font-size: 13px; }
+  .investment-search input { font-size: 16px; }
 }
 </style>

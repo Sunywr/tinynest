@@ -772,6 +772,15 @@ details[open] > summary > .stock-chevron { transform: rotate(180deg); }
   font: inherit;
   cursor: pointer;
 }
+@media (max-width: 700px) {
+  .stock-grid small, .stock-row small, .stock-opportunity small, .stock-note, .stock-metrics dt { font-size: 13px; }
+  .stock-row summary { font-size: 14px; }
+  .stock-row summary > .stock-status { font-size: 12px; }
+  .stock-metrics dd { font-size: 13px; }
+  .stock-reasons { font-size: 13px; }
+  .stock-fields label, .stock-import { font-size: 13px; }
+  .stock-watch-reminder { font-size: 14px; }
+}
 @media (max-width: 520px) {
   .stock-grid:not(.stock-indices) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stock-indices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
