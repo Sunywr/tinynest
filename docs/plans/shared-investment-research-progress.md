@@ -2,7 +2,7 @@
 
 更新于 2026-12-03（Asia/Shanghai）。[实施计划与发布门槛](shared-investment-research.md)。
 
-**总进度 1/4 正式完成。** 第二阶段影子检查点已提交、推送和部署，三个正式服务开启影子比较。公共行情/日线/日历采集已运行，两个优先读取开关仍全部为 0，各站仍沿用原业务行情。阶段三、四未启动。
+**总进度 1/4 正式完成。** 第二阶段影子检查点已提交、推送和部署，三个正式服务开启影子比较。公共行情/日线/日历采集已运行，invest_rogue 已启用六标的实时报价优先读取；PFM 与 TinyNest 仍为仅影子，三个站的日线优先开关仍为 0。阶段三、四未启动。
 
 ## 换一个 Agent 后从这里开始
 
@@ -96,3 +96,9 @@
 - 回滚点：研究服务 /var/backups/investment-research-shadow-863ec4c，invest_rogue /var/backups/invest-rogue-research-shadow-863ec4c（含 SQLite Backup API 备份），PFM /var/backups/pfm-research-shadow-821bfe3，TinyNest API /projects/tinynest/api/releases/v2-643ca1d。三个阶段二 drop-in 名称为 91-research-shadow.conf。回退影子时先撤相应 drop-in 和候选代码，数据库不常规回退。
 - 线上后端摘要：PFM ffs-task 3c516c007995e789409cf1ba9040815d40d97aeff23f219b27ac14ae4194ebfd；TinyNest API 639c97fd636dde513b4a7edb02a4f912e9dd8aba174198e612f4145b38979f06。TinyNest 从 Git 归档构建并通过 go test ./...，发布前现有备份 unit 返回 success。
 - 接下来观察实际调度与 TinyNest 已认证行情代理的影子日志，复核 qfq 源恢复及所有首批消费回退条件，再逐站启用优先读取。阶段二完成之前保留旧采集。
+
+### 第二阶段 · invest_rogue 生产报价试点启用
+
+- 真实运行日志先确认 invest_rogue 的影子钩子产生了报价记录。再以线上实际账号运行正式已安装的行情函数：六只试点在新快照下命中共享，直接上游请求计数为 0；模拟 socket 不可用，六只全部成功回退且直接上游请求计数为 1。
+- 生产只给 invest-rogue.service 安装 92-research-pilot.conf，实际进程 RESEARCH_PREFER_PILOT=1、RESEARCH_PREFER_PILOT_DAILY=0。重启后本机 HTTP 200 和公网匿名 302 均正常。回到影子版时移除该 92 drop-in，daemon-reload 后重启 invest-rogue.service，保留 91 drop-in。
+- PFM 调度和 TinyNest 真实登录后日志尚无新增证据，两个站维持影子配置。三个采集定时器的首次自然触发仍在下个交易日。本次试点不等于全站行情切换；大批次与超出六只试点的批次仍按已有规则退回原源。
