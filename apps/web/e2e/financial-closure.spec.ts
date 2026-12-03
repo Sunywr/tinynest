@@ -2326,3 +2326,51 @@ test.describe('J 账单明细补录', () => {
     expect((await bookedExpenses(page)).length).toBe(before.length)
   })
 })
+
+test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, testInfo) => {
+  const csrf = await signIn(page)
+  const today = shanghaiDate()
+  const firstDue = shanghaiDate(10)
+  const created = await page.request.post('/api/v1/properties', {
+    headers: writeHeaders(csrf),
+    data: {
+      name: uid('组合贷款'), fund_as_of: today, funds: [],
+      loans: [
+        { name: '公积金贷', principal_minor: 80_000_000, rate_bp: 260, months: 240, first_due: firstDue, method: 'equal_payment' },
+        { name: '商贷', principal_minor: 160_000_000, rate_bp: 360, months: 360, first_due: firstDue, method: 'equal_principal' },
+      ],
+    },
+  })
+  expect(created.status()).toBe(201)
+  await page.goto('/assets')
+  await page.getByRole('button', { name: '房产', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '房产管理' })
+  const loan = dialog.getByRole('combobox', { name: '贷款', exact: true })
+  const amount = dialog.getByLabel('提前还本金（元）')
+  const metrics = dialog.getByRole('region', { name: '商贷试算结果' })
+  const rows = dialog.getByRole('table').locator('tbody tr')
+  await loan.selectOption({ label: '商贷' })
+  await amount.fill('300000')
+  await dialog.getByLabel('重算方式').selectOption('custom_payment')
+  await dialog.getByLabel('新月供（元，本息合计）').fill('10000')
+  await dialog.getByRole('button', { name: '试算', exact: true }).click()
+  await expect(metrics).toContainText('¥1,300,000.00')
+  await expect(metrics).toContainText('¥516,274.11')
+  await expect(metrics).toContainText('166个月')
+  await expect(rows).toHaveCount(12)
+  await expect(dialog.getByRole('cell', { name: '公积金贷', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(12)
+  await page.setViewportSize({ width: 1000, height: 1520 })
+  await dialog.screenshot({ path: testInfo.outputPath('property-preview.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await loan.selectOption({ label: '公积金贷' })
+  await expect(metrics).toHaveCount(0)
+  // Allow the global repeat-click guard to expire between independent simulations.
+  await page.waitForTimeout(450)
+  await dialog.getByRole('button', { name: '试算', exact: true }).click()
+  await expect(dialog.getByRole('region', { name: '公积金贷试算结果' })).toContainText('¥500,000.00')
+  await expect(dialog.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(0)
+  expect(await dialog.evaluate(el => el.scrollWidth)).toBe(await dialog.evaluate(el => el.clientWidth))
+  await dialog.getByRole('button', { name: '清除试算' }).click()
+  await expect(dialog.getByRole('cell', { name: '商贷', exact: true }).first()).toBeVisible()
+})

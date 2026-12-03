@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ChevronRight, X } from 'lucide-vue-next'
+import { CalendarDays, ChevronRight, Coins, PiggyBank, X } from 'lucide-vue-next'
 import { api, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertySummary } from '../services/api'
 import { formatMinor } from '../services/format'
 
@@ -24,27 +24,41 @@ const mode = ref<'create' | 'funds' | ''>('')
 const page = ref(1)
 const draft = reactive<PropertyInput>({ name: '', fund_as_of: '', funds: [], loans: [] })
 const prepayment = reactive({ loan: 0, on: '', amount: '', monthlyPayment: '', strategy: 'reduce_term' as PropertyPrepayment['strategy'] })
-const plan = computed(() => preview.value?.plan ?? selected.value?.plan ?? [])
+const previewRows = computed(() => {
+  const request = confirmed.value
+  return request ? preview.value?.plan.filter(row => row.loan === request.loan) ?? [] : []
+})
+const plan = computed(() => {
+  const request = confirmed.value
+  return preview.value && request
+    ? previewRows.value.filter(row => row.on >= request.on)
+    : selected.value?.plan ?? []
+})
 const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / 12)))
 const pageRows = computed(() => plan.value.slice((page.value - 1) * 12, page.value * 12))
 const previewSummary = computed(() => {
   const request = confirmed.value
   if (!request || !preview.value || !selected.value) return undefined
   const before = selected.value.plan.filter(row => row.loan === request.loan)
-  const after = preview.value.plan.filter(row => row.loan === request.loan)
+  const after = previewRows.value
   const next = before.find(row => row.on >= request.on)
   const principal = next ? next.principal_minor + next.remaining_minor : 0
-  const remainingMonths = after.filter(row => row.on >= request.on).length
+  const remainingMonths = plan.value.length
   const years = Math.floor(remainingMonths / 12)
   const months = remainingMonths % 12
-  return {
-    principal,
-    remainingPrincipal: principal - request.amount_minor,
-    beforeInterest: before.reduce((total, row) => total + row.interest_minor, 0),
-    afterInterest: after.reduce((total, row) => total + row.interest_minor, 0),
-    remainingMonths,
-    remainingTerm: years ? `${years}年${months ? `${months}个月` : ''}（${remainingMonths}个月）` : `${months}个月`,
+  const interestChange = preview.value.interest_saved_minor ?? 0
+  const metrics = [
+    { label: '提前还款前剩余本金', value: formatMinor(principal), icon: Coins },
+    { label: '提前还款后剩余本金', value: formatMinor(principal - request.amount_minor), icon: Coins },
+    { label: '试算前全周期总利息', value: formatMinor(before.reduce((total, row) => total + row.interest_minor, 0)), icon: Coins },
+    { label: '试算后全周期总利息', value: formatMinor(after.reduce((total, row) => total + row.interest_minor, 0)), icon: Coins },
+    { label: interestChange < 0 ? '预计增加利息' : '预计节省利息', value: formatMinor(Math.abs(interestChange)), icon: PiggyBank },
+  ]
+  if (request.strategy !== 'reduce_payment') {
+    const term = years ? `${years}年${months ? `${months}个月` : ''}（${remainingMonths}个月）` : `${months}个月`
+    metrics.push({ label: '还需还', value: remainingMonths ? term : '已结清（0个月）', icon: CalendarDays })
   }
+  return { loanName: selected.value.property.loans[request.loan]?.name, metrics }
 })
 const firstCash = computed(() => {
   const first = plan.value.find(row => row.on >= today.value && row.cash_minor > 0)
@@ -283,48 +297,55 @@ function commit() {
         {{ fund.name }} · {{ formatMinor(fund.balance_minor) }} · 每月 {{ fund.deposit_day }} 日缴存 {{ formatMinor(fund.monthly_minor) }}
       </div>
       <p v-if="selected.property.funds?.length">余额日期 {{ selected.property.fund_as_of }}</p>
-      <p v-if="firstCash">首次预计现金补款 {{ firstCash.on }} · {{ formatMinor(firstCash.cash_minor) }}</p>
+      <p v-if="!preview && firstCash">首次预计现金补款 {{ firstCash.on }} · {{ formatMinor(firstCash.cash_minor) }}</p>
       <template v-if="selected.property.loans?.length">
         <h3>提前还款</h3>
-        <div v-for="(loan, index) in selected.property.loans" :key="index">
+        <template v-for="(loan, index) in selected.property.loans" :key="index">
           <p v-for="event in loan.prepayments" :key="event.on">
             {{ loan.name }} · {{ event.on }} · {{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'custom_payment' ? '自定义月供 ' + formatMinor(event.monthly_payment_minor ?? 0) : event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}
           </p>
-        </div>
-        <form class="property-fields" @input="clearPreview" @submit.prevent="simulate">
-          <label>贷款<select v-model.number="prepayment.loan">
-            <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
-          </select></label>
-          <label>日期<input v-model="prepayment.on" type="date" required /></label>
-          <label>提前还本金（元）<input v-model="prepayment.amount" type="number" min="0.01" step="0.01" required /></label>
-          <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option><option value="custom_payment">自定义月供</option></select></label>
-          <label v-if="prepayment.strategy === 'custom_payment'">新月供（元，本息合计）
-            <input v-model="prepayment.monthlyPayment" type="number" min="0.01" step="0.01" required />
-          </label>
-          <button class="btn-quiet" :disabled="busy || detailLoading">试算</button>
-        </form>
-        <div v-if="previewSummary && confirmed && preview" class="property-actions">
-          <span>提前还款前剩余本金 {{ formatMinor(previewSummary.principal) }}</span>
-          <span>提前还款后剩余本金 {{ formatMinor(previewSummary.remainingPrincipal) }}</span>
-          <span>试算前全周期总利息 {{ formatMinor(previewSummary.beforeInterest) }}</span>
-          <span>试算后全周期总利息 {{ formatMinor(previewSummary.afterInterest) }}</span>
-          <strong>{{ (preview.interest_saved_minor ?? 0) < 0 ? '预计增加利息' : '预计节省利息' }} {{ formatMinor(Math.abs(preview.interest_saved_minor ?? 0)) }}</strong>
-          <strong v-if="confirmed.strategy !== 'reduce_payment'">
-            {{ previewSummary.remainingMonths ? '还需还 ' + previewSummary.remainingTerm : '提前还款后结清（0个月）' }}
-          </strong>
-          <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
-          <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
+        </template>
+        <div class="property-prepayment">
+          <form class="property-fields property-prepayment-fields" @input="clearPreview" @submit.prevent="simulate">
+            <label>贷款<select v-model.number="prepayment.loan">
+              <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
+            </select></label>
+            <label>日期<input v-model="prepayment.on" type="date" required /></label>
+            <label>提前还本金（元）<input v-model="prepayment.amount" type="number" min="0.01" step="0.01" required /></label>
+            <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option><option value="custom_payment">自定义月供</option></select></label>
+            <label v-if="prepayment.strategy === 'custom_payment'">新月供（元，本息合计）
+              <input v-model="prepayment.monthlyPayment" type="number" min="0.01" step="0.01" required />
+            </label>
+            <button class="btn-quiet" :disabled="busy || detailLoading">试算</button>
+          </form>
+          <section v-if="previewSummary && confirmed" class="property-preview" aria-labelledby="property-preview-heading">
+            <h4 id="property-preview-heading">{{ previewSummary.loanName }}试算结果</h4>
+            <dl class="property-metrics">
+              <div v-for="metric in previewSummary.metrics" :key="metric.label" class="property-metric">
+                <component :is="metric.icon" :size="24" aria-hidden="true" />
+                <div>
+                  <dt>{{ metric.label }}</dt>
+                  <dd>{{ metric.value }}</dd>
+                </div>
+              </div>
+            </dl>
+            <div class="property-preview-actions">
+              <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
+              <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
+            </div>
+          </section>
         </div>
       </template>
-      <h3>{{ preview ? '提前还款后的逐期计划' : '贷款计划与每月冲还' }}</h3>
+      <h3>{{ previewSummary ? previewSummary.loanName + '提前还款后的逐期计划' : '贷款计划与每月冲还' }}</h3>
       <div v-if="plan.length" class="property-scroll">
         <table>
-          <thead><tr><th>还款日</th><th>贷款</th><th>本金</th><th>利息</th><th>期初公积金</th><th>缴存</th><th>冲还</th><th>期末公积金</th><th>现金补款</th><th>剩余本金</th></tr></thead>
+          <thead><tr><th>还款日</th><th>贷款</th><th>本金</th><th>利息</th><th>现金补款</th><th>剩余本金</th><th>期初公积金</th><th>缴存</th><th>冲还</th><th>期末公积金</th></tr></thead>
           <tbody><tr v-for="row in pageRows" :key="row.on + ':' + row.loan">
             <td>{{ row.on }}</td><td>{{ selected.property.loans[row.loan]?.name }}</td>
             <td>{{ formatMinor(row.principal_minor) }}</td><td>{{ formatMinor(row.interest_minor) }}</td>
+            <td>{{ formatMinor(row.cash_minor) }}</td><td>{{ formatMinor(row.remaining_minor) }}</td>
             <td>{{ formatMinor(row.fund_opening_minor) }}</td><td>{{ formatMinor(row.fund_deposits_minor) }}</td>
-            <td>{{ formatMinor(row.fund_minor) }}</td><td>{{ formatMinor(row.fund_closing_minor) }}</td><td>{{ formatMinor(row.cash_minor) }}</td><td>{{ formatMinor(row.remaining_minor) }}</td>
+            <td>{{ formatMinor(row.fund_minor) }}</td><td>{{ formatMinor(row.fund_closing_minor) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -353,7 +374,7 @@ function commit() {
 .property-actions { flex-wrap: wrap; }
 .property-dialog { color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: var(--shadow); width: min(760px, calc(100% - 24px)); max-height: 90dvh; overflow: auto; padding: 16px; }
 .property-dialog::backdrop { background: rgb(45 32 24 / 45%); }
-.property-stack { display: grid; gap: 12px; margin-top: 16px; }
+.property-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; }
 .property-fields { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin: 0; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(180px, 100%),1fr)); gap: 10px; min-width: 0; }
 .property-dialog label { display: grid; gap: 5px; }
 .property-dialog input, .property-dialog select {
@@ -372,7 +393,43 @@ function commit() {
 .property-header h2, .property-stack h3, .property-address { margin: 0; }
 .property-address { color: var(--muted); }
 .property-fields legend { color: var(--primary-deep); font-weight: 650; padding-inline: 4px; }
-.property-scroll { overflow-x: auto; }
+.property-prepayment {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.property-prepayment-fields { padding: 0; border: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.property-prepayment-fields > button { align-self: end; }
+.property-preview { display: grid; gap: 12px; min-width: 0; }
+.property-preview h4, .property-metrics, .property-metric dd { margin: 0; }
+.property-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.property-metric {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--primary-pale);
+}
+.property-metric svg { flex: none; color: var(--primary-deep); }
+.property-metric dt { font-size: .875rem; }
+.property-metric dd { color: var(--primary-deep); font-size: 1.125rem; font-weight: 700; overflow-wrap: anywhere; }
+.property-preview-actions { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
+.property-preview-actions > :only-child { grid-column: 1 / -1; }
+@media (max-width: 560px) {
+  .property-prepayment { padding: 10px; }
+  .property-prepayment-fields { grid-template-columns: 1fr; }
+  .property-metric { padding: 8px; gap: 6px; }
+  .property-metric svg { display: none; }
+  .property-metric dd { font-size: 1rem; }
+  .property-preview-actions { grid-template-columns: 1fr; }
+}
+.property-scroll { overflow-x: auto; min-width: 0; }
 table { border-collapse: collapse; width: 100%; }
 th { background: var(--primary-pale); }
 th, td { border-bottom: 1px solid var(--border); padding: 9px; white-space: nowrap; text-align: left; }
