@@ -384,7 +384,7 @@ export type InvestmentTopHolding = {
   dividend_yield_bp: number
 }
 export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
-export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' }
+export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment'; monthly_payment_minor?: number }
 export type PropertyLoan = {
   name: string; principal_minor: number; rate_bp: number; months: number; first_due: string
   method: 'equal_payment' | 'equal_principal'; prepayments?: PropertyPrepayment[] | null

@@ -103,3 +103,33 @@ func TestPropertySummaryFirstCashShortfall(t *testing.T) {
 		t.Fatalf("unexpected summary: %+v", got)
 	}
 }
+
+func TestPropertyCustomMonthlyPayment(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+
+	created := c.mustOK("POST", "/api/v1/properties", propertyInput{
+		Name: "home", FundAsOf: "2026-10-01",
+		Loans: []propertyLoan{{Name: "loan", Principal: 160_000_000, Rate: 360, Months: 360, FirstDue: "2026-10-30", Method: "equal_principal"}},
+	})
+	path := "/api/v1/properties/" + created["id"].(string)
+	request := map[string]any{"revision": 1, "loan": 0, "on": "2026-10-15", "amount_minor": 30_000_000, "strategy": "custom_payment", "monthly_payment_minor": 1_000_000}
+	result := c.mustOK("POST", path+"/prepayment", request)
+	rows := result["plan"].([]any)
+	first := rows[0].(map[string]any)
+	last := rows[len(rows)-1].(map[string]any)
+	if len(rows) != 166 || number(first["interest_minor"]) != 390_000 ||
+		number(first["principal_minor"]) != 610_000 || number(last["remaining_minor"]) != 0 ||
+		number(result["interest_saved_minor"]) != 51_627_411 {
+		t.Fatalf("unexpected custom plan: %d rows, first %v, last %v", len(rows), first, last)
+	}
+	if len(c.mustOK("GET", path, nil)["plan"].([]any)) != 360 {
+		t.Fatal("simulation modified the saved plan")
+	}
+	request["commit"] = true
+	c.mustOK("POST", path+"/prepayment", request)
+	if len(c.mustOK("GET", path, nil)["plan"].([]any)) != len(rows) {
+		t.Fatal("saved plan differs from simulation")
+	}
+}

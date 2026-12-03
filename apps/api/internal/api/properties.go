@@ -22,9 +22,10 @@ type propertyLoan struct {
 }
 
 type propertyPrepayment struct {
-	On       string `json:"on"`
-	Amount   int64  `json:"amount_minor"`
-	Strategy string `json:"strategy"`
+	On             string `json:"on"`
+	Amount         int64  `json:"amount_minor"`
+	Strategy       string `json:"strategy"`
+	MonthlyPayment int64  `json:"monthly_payment_minor,omitempty"`
 }
 
 type propertyFund struct {
@@ -108,6 +109,7 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 	var totalInterest int64
 	event := 0
 	horizon := loan.Months
+	fixedPayment := loan.Method != "equal_principal"
 	for month := 0; month < horizon && balance > 0; month++ {
 		due := propertyMonthDay(anchor, month, anchor.Day()).Format(time.DateOnly)
 		if month < len(loan.ImportedPlan) {
@@ -132,16 +134,22 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 				return nil, 0, false
 			}
 			balance -= prepay.Amount
-			if balance > 0 && prepay.Strategy == "reduce_payment" {
+			if prepay.Strategy == "custom_payment" {
+				payment = prepay.MonthlyPayment
+				fixedPayment = true
+				horizon = month + 480
+			} else if balance > 0 && prepay.Strategy == "reduce_payment" {
+				fixedPayment = loan.Method != "equal_principal"
 				remaining := horizon - month
 				payment = propertyPayment(balance, loan.Rate, remaining)
 				perPrincipal = (balance + int64(remaining) - 1) / int64(remaining)
 			} else if balance > 0 {
 				projected := balance
+				limit := max(horizon, 480)
 				horizon = month
-				for projected > 0 && horizon < 480 {
+				for projected > 0 && horizon < limit {
 					principal := payment - propertyInterest(projected, loan.Rate)
-					if loan.Method == "equal_principal" {
+					if !fixedPayment {
 						principal = perPrincipal
 					}
 					if principal <= 0 {
@@ -158,8 +166,11 @@ func propertyLoanPlan(loan propertyLoan, index int) ([]propertyInstallment, int6
 		}
 		interest := propertyInterest(balance, loan.Rate)
 		principal := min(balance, payment-interest)
-		if loan.Method == "equal_principal" {
+		if !fixedPayment {
 			principal = min(balance, perPrincipal)
+		}
+		if principal <= 0 {
+			return nil, 0, false
 		}
 		balance -= principal
 		totalInterest += interest
@@ -440,8 +451,14 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 	}
 	if decode(r, &in) != nil || in.Loan < 0 || in.Loan >= len(item.Loans) || !validDate(in.On) || in.Amount <= 0 ||
 		in.On < "1900-01-01" || (in.Commit && in.On > a.businessDate()) ||
-		(in.Strategy != "reduce_term" && in.Strategy != "reduce_payment") {
+		(in.Strategy != "reduce_term" && in.Strategy != "reduce_payment" && in.Strategy != "custom_payment") {
 		writeErr(w, 400, "invalid_request", "请检查贷款、日期、金额和重算方式；实际还款不能晚于今天")
+		return
+	}
+	if in.MonthlyPayment > propertyAmountLimit ||
+		(in.Strategy == "custom_payment" && in.MonthlyPayment <= 0) ||
+		(in.Strategy != "custom_payment" && in.MonthlyPayment != 0) {
+		writeErr(w, 400, "invalid_request", "请检查自定义月供金额")
 		return
 	}
 	if in.Revision != item.Revision {
@@ -457,7 +474,11 @@ func (a *API) handleProperty(w http.ResponseWriter, r *http.Request) {
 	loan.Prepayments = append(loan.Prepayments, in.propertyPrepayment)
 	_, after, ok := propertyLoanPlan(*loan, in.Loan)
 	if !ok {
-		writeErr(w, 400, "invalid_request", "提前还款金额超过剩余本金或日期晚于结清")
+		message := "提前还款金额超过剩余本金或日期晚于结清"
+		if in.Strategy == "custom_payment" {
+			message = "请检查提前还款金额和日期，自定义月供须覆盖利息并能在480个月内还清"
+		}
+		writeErr(w, 400, "invalid_request", message)
 		return
 	}
 	if in.Commit {

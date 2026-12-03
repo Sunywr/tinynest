@@ -342,7 +342,7 @@
 
 - `GET /properties` 列出当前家庭房产及上海业务日期。 `POST /properties` 创建房产、初始公积金快照及贷款配置。
 - `GET /properties/{id}` 返回房产和逐期计划。 `PATCH /properties/{id}/funds` 按版本更新缴存及余额快照。
-- `POST /properties/{id}/prepayment` 按版本、贷款、日期、本金和重算方式试算；`commit=true` 记录实际提前还款并更新计划。金额均为整数分。实际还款仅更新房产管理记录，账本流水单独记账。
+- `POST /properties/{id}/prepayment` 按版本、贷款、日期、本金和重算方式试算。策略 `custom_payment` 另需 `monthly_payment_minor`（新月供本息合计），按该月供重算至结清；`commit=true` 记录实际提前还款并更新计划。金额均为整数分。实际还款仅更新房产管理记录，账本流水单独记账。
 - 贷款按固定利率和整月计息，试算支持等额本息、等额本金、缩短期限和降低月供。公积金按配置顺序、余额日期和缴存日推演，银行实扣以账单为准。
 - `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回每页五条 `page_items`、实际页码及全量汇总。排序方向支持 `asc` 和 `desc`。
 

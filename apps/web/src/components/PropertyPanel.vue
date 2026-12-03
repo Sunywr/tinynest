@@ -23,10 +23,29 @@ const today = ref('')
 const mode = ref<'create' | 'funds' | ''>('')
 const page = ref(1)
 const draft = reactive<PropertyInput>({ name: '', fund_as_of: '', funds: [], loans: [] })
-const prepayment = reactive({ loan: 0, on: '', amount_minor: 0, strategy: 'reduce_term' as PropertyPrepayment['strategy'] })
+const prepayment = reactive({ loan: 0, on: '', amount: '', monthlyPayment: '', strategy: 'reduce_term' as PropertyPrepayment['strategy'] })
 const plan = computed(() => preview.value?.plan ?? selected.value?.plan ?? [])
 const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / 12)))
 const pageRows = computed(() => plan.value.slice((page.value - 1) * 12, page.value * 12))
+const previewSummary = computed(() => {
+  const request = confirmed.value
+  if (!request || !preview.value || !selected.value) return undefined
+  const before = selected.value.plan.filter(row => row.loan === request.loan)
+  const after = preview.value.plan.filter(row => row.loan === request.loan)
+  const next = before.find(row => row.on >= request.on)
+  const principal = next ? next.principal_minor + next.remaining_minor : 0
+  const remainingMonths = after.filter(row => row.on >= request.on).length
+  const years = Math.floor(remainingMonths / 12)
+  const months = remainingMonths % 12
+  return {
+    principal,
+    remainingPrincipal: principal - request.amount_minor,
+    beforeInterest: before.reduce((total, row) => total + row.interest_minor, 0),
+    afterInterest: after.reduce((total, row) => total + row.interest_minor, 0),
+    remainingMonths,
+    remainingTerm: years ? `${years}年${months ? `${months}个月` : ''}（${remainingMonths}个月）` : `${months}个月`,
+  }
+})
 const firstCash = computed(() => {
   const first = plan.value.find(row => row.on >= today.value && row.cash_minor > 0)
   if (!first) return undefined
@@ -53,7 +72,8 @@ function choose(data: PropertyPlan) {
   selected.value = data
   prepayment.loan = 0
   prepayment.on = today.value
-  prepayment.amount_minor = 0
+  prepayment.amount = ''
+  prepayment.monthlyPayment = ''
   mode.value = ''
   clearPreview()
 }
@@ -162,10 +182,14 @@ function simulate() {
   if (!item) return
   clearPreview()
   void run(async () => {
-    const request = { ...prepayment, revision: item.revision, commit: false }
+    const { loan, on, strategy, amount, monthlyPayment } = prepayment
+    // The inputs accept up to two decimal places. The API receives integer cents.
+    const amount_minor = Math.round(Number(amount) * 100)
+    const monthly_payment_minor = strategy === 'custom_payment' ? Math.round(Number(monthlyPayment) * 100) : undefined
+    const request = { loan, on, strategy, amount_minor, monthly_payment_minor, revision: item.revision, commit: false }
     const result = await api.propertyPrepayment(item.id, request)
     if (request.on === prepayment.on && request.loan === prepayment.loan &&
-        request.amount_minor === prepayment.amount_minor && request.strategy === prepayment.strategy) {
+        amount === prepayment.amount && monthlyPayment === prepayment.monthlyPayment && strategy === prepayment.strategy) {
       preview.value = result
       confirmed.value = request
     }
@@ -260,7 +284,39 @@ function commit() {
       </div>
       <p v-if="selected.property.funds?.length">余额日期 {{ selected.property.fund_as_of }}</p>
       <p v-if="firstCash">首次预计现金补款 {{ firstCash.on }} · {{ formatMinor(firstCash.cash_minor) }}</p>
-      <h3>{{ preview ? '试算还款计划' : '贷款计划与每月冲还' }}</h3>
+      <template v-if="selected.property.loans?.length">
+        <h3>提前还款</h3>
+        <div v-for="(loan, index) in selected.property.loans" :key="index">
+          <p v-for="event in loan.prepayments" :key="event.on">
+            {{ loan.name }} · {{ event.on }} · {{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'custom_payment' ? '自定义月供 ' + formatMinor(event.monthly_payment_minor ?? 0) : event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}
+          </p>
+        </div>
+        <form class="property-fields" @input="clearPreview" @submit.prevent="simulate">
+          <label>贷款<select v-model.number="prepayment.loan">
+            <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
+          </select></label>
+          <label>日期<input v-model="prepayment.on" type="date" required /></label>
+          <label>提前还本金（元）<input v-model="prepayment.amount" type="number" min="0.01" step="0.01" required /></label>
+          <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option><option value="custom_payment">自定义月供</option></select></label>
+          <label v-if="prepayment.strategy === 'custom_payment'">新月供（元，本息合计）
+            <input v-model="prepayment.monthlyPayment" type="number" min="0.01" step="0.01" required />
+          </label>
+          <button class="btn-quiet" :disabled="busy || detailLoading">试算</button>
+        </form>
+        <div v-if="previewSummary && confirmed && preview" class="property-actions">
+          <span>提前还款前剩余本金 {{ formatMinor(previewSummary.principal) }}</span>
+          <span>提前还款后剩余本金 {{ formatMinor(previewSummary.remainingPrincipal) }}</span>
+          <span>试算前全周期总利息 {{ formatMinor(previewSummary.beforeInterest) }}</span>
+          <span>试算后全周期总利息 {{ formatMinor(previewSummary.afterInterest) }}</span>
+          <strong>{{ (preview.interest_saved_minor ?? 0) < 0 ? '预计增加利息' : '预计节省利息' }} {{ formatMinor(Math.abs(preview.interest_saved_minor ?? 0)) }}</strong>
+          <strong v-if="confirmed.strategy !== 'reduce_payment'">
+            {{ previewSummary.remainingMonths ? '还需还 ' + previewSummary.remainingTerm : '提前还款后结清（0个月）' }}
+          </strong>
+          <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
+          <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
+        </div>
+      </template>
+      <h3>{{ preview ? '提前还款后的逐期计划' : '贷款计划与每月冲还' }}</h3>
       <div v-if="plan.length" class="property-scroll">
         <table>
           <thead><tr><th>还款日</th><th>贷款</th><th>本金</th><th>利息</th><th>期初公积金</th><th>缴存</th><th>冲还</th><th>期末公积金</th><th>现金补款</th><th>剩余本金</th></tr></thead>
@@ -272,34 +328,12 @@ function commit() {
           </tr></tbody>
         </table>
       </div>
-      <p v-else>暂无月供计划</p>
+      <p v-else>{{ preview ? '试算后暂无剩余月供' : '暂无月供计划' }}</p>
       <div v-if="pageCount > 1" class="property-actions">
         <button class="btn-quiet" :disabled="page === 1" @click="page--">上一页</button>
         <span>{{ page }} / {{ pageCount }}</span>
         <button class="btn-quiet" :disabled="page === pageCount" @click="page++">下一页</button>
       </div>
-      <template v-if="selected.property.loans?.length">
-        <h3>提前还款</h3>
-        <div v-for="(loan, index) in selected.property.loans" :key="index">
-          <p v-for="event in loan.prepayments" :key="event.on">
-            {{ loan.name }} · {{ event.on }} · {{ formatMinor(event.amount_minor) }} · {{ event.strategy === 'reduce_term' ? '缩短期限' : '降低月供' }}
-          </p>
-        </div>
-        <form class="property-fields" @input="clearPreview" @submit.prevent="simulate">
-          <label>贷款<select v-model.number="prepayment.loan">
-            <option v-for="(loan, index) in selected.property.loans" :key="index" :value="index">{{ loan.name }}</option>
-          </select></label>
-          <label>日期<input v-model="prepayment.on" type="date" required /></label>
-          <label>提前还本金（分）<input v-model.number="prepayment.amount_minor" type="number" min="1" required /></label>
-          <label>重算方式<select v-model="prepayment.strategy"><option value="reduce_term">缩短期限</option><option value="reduce_payment">降低月供</option></select></label>
-          <button class="btn-quiet" :disabled="busy || detailLoading">试算</button>
-        </form>
-        <div v-if="preview && confirmed" class="property-actions">
-          <strong>预计节省利息 {{ formatMinor(preview.interest_saved_minor ?? 0) }}</strong>
-          <button v-if="canWrite && confirmed.on <= today" class="btn-primary" type="button" :disabled="busy" @click="commit">确认记录实际提前还款</button>
-          <button class="btn-quiet" type="button" :disabled="busy" @click="clearPreview">清除试算</button>
-        </div>
-      </template>
     </div>
   </dialog>
 </template>
