@@ -2,6 +2,7 @@ package api
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -122,13 +123,23 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "market_busy", "行情请求繁忙，请稍后重试")
 		return
 	}
+	quotePath := target.Path
+	var pilotRows map[string]string
 	if target.Host == "qt.gtimg.cn" {
-		if body := readPilotQuotes(r.Context(), target.Path); len(body) != 0 {
-			writeStockMarketResponse(w, body)
-			return
+		shared, missing := readPilotQuotes(r.Context(), quotePath)
+		if len(shared) != 0 {
+			if len(missing) == 0 {
+				slog.Info("research_quote_pilot", "source", "shared", "count", len(shared), "upstream_count", 0)
+				writeStockMarketResponse(w, mergeTencentWireQuotes(quotePath, shared, nil))
+				return
+			}
+			pilotRows = shared
+			target.Path = "/q=" + strings.Join(missing, ",")
+			target.RawPath = ""
 		}
 	}
 	if body := readPilotDaily(r.Context(), target); len(body) != 0 {
+		slog.Info("research_daily_pilot", "source", "shared", "provider", "tencent")
 		writeStockMarketResponse(w, body)
 		return
 	}
@@ -156,6 +167,10 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 	}
 	if target.Host == "qt.gtimg.cn" {
 		compareResearchQuotes(r.Context(), target.Path, body)
+		if len(pilotRows) != 0 {
+			slog.Info("research_quote_pilot", "source", "shared", "count", len(pilotRows), "upstream_count", len(strings.Split(strings.TrimPrefix(target.Path, "/q="), ",")))
+			body = mergeTencentWireQuotes(quotePath, pilotRows, body)
+		}
 	}
 	writeStockMarketResponse(w, body)
 }

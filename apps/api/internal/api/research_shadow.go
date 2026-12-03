@@ -50,23 +50,51 @@ func readResearchMarket(ctx context.Context, route string) []byte {
 	return body
 }
 
-func readPilotQuotes(ctx context.Context, quotePath string) []byte {
-	if os.Getenv("RESEARCH_PREFER_PILOT") != "1" {
-		return nil
+func tencentWireRows(body []byte) map[string]string {
+	rows := make(map[string]string)
+	for _, row := range strings.Split(string(body), ";") {
+		row = strings.TrimSpace(row)
+		prefix, _, ok := strings.Cut(row, "=\"")
+		if id := strings.TrimPrefix(prefix, "v_"); ok && pilotSecurity(id) {
+			rows[id] = row + ";"
+		}
 	}
-	symbols := strings.TrimPrefix(quotePath, "/q=")
-	batch := strings.Split(symbols, ",")
-	if len(batch) > 6 {
-		return nil
+	return rows
+}
+
+func readPilotQuotes(ctx context.Context, quotePath string) (map[string]string, []string) {
+	batch := strings.Split(strings.TrimPrefix(quotePath, "/q="), ",")
+	if os.Getenv("RESEARCH_PREFER_PILOT") != "1" {
+		return nil, batch
 	}
 	for _, symbol := range batch {
 		if !pilotSecurity(symbol) {
-			return nil
+			return nil, batch
 		}
 	}
-	return readResearchMarket(ctx, "/v1/market/tencent-quotes?symbols="+symbols)
+	body := readResearchMarket(ctx, "/v1/market/tencent-quotes?symbols="+strings.Join(batch, ",")+"&partial=1")
+	shared := tencentWireRows(body)
+	var missing []string
+	for _, symbol := range batch {
+		if shared[symbol] == "" {
+			missing = append(missing, symbol)
+		}
+	}
+	return shared, missing
 }
 
+func mergeTencentWireQuotes(path string, shared map[string]string, direct []byte) []byte {
+	original := tencentWireRows(direct)
+	var merged strings.Builder
+	for _, symbol := range strings.Split(strings.TrimPrefix(path, "/q="), ",") {
+		if row := shared[symbol]; row != "" {
+			merged.WriteString(row + "\n")
+		} else if row := original[symbol]; row != "" {
+			merged.WriteString(row + "\n")
+		}
+	}
+	return []byte(merged.String())
+}
 func readPilotDaily(ctx context.Context, target *url.URL) []byte {
 	if os.Getenv("RESEARCH_PREFER_PILOT_DAILY") != "1" || target.Host != "web.ifzq.gtimg.cn" {
 		return nil

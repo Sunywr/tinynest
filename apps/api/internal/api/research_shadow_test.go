@@ -94,7 +94,7 @@ func TestMarketProxyPilotFallsBackOnUnavailableOrMixedBatch(t *testing.T) {
 			if symbols := r.URL.Query().Get("symbols"); symbols != "sh600036" && symbols != "sh600036,sz000002" {
 				t.Fatalf("unexpected shared market request: %s", r.URL)
 			}
-			return &http.Response{StatusCode: pilotStatus, Body: io.NopCloser(strings.NewReader("shared"))}, nil
+			return &http.Response{StatusCode: pilotStatus, Body: io.NopCloser(strings.NewReader("v_sh600036=\"shared\";"))}, nil
 		}
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
 	})}
@@ -107,7 +107,7 @@ func TestMarketProxyPilotFallsBackOnUnavailableOrMixedBatch(t *testing.T) {
 		}
 		return recorder.Body.String()
 	}
-	if got := request("sh600036"); got != "shared" || upstreamCalls != 0 {
+	if got := request("sh600036"); got != "v_sh600036=\"shared\";\n" || upstreamCalls != 0 {
 		t.Fatalf("expected shared result without an upstream call, got %q", got)
 	}
 	pilotStatus = http.StatusServiceUnavailable
@@ -153,5 +153,33 @@ func TestMarketProxyDailyPilotUsesRequestedRawShape(t *testing.T) {
 	}
 	if got := read("sh510300%2Cday%2C2026-01-01%2C%2C75"); got != "legacy" || sharedCalls != 1 || upstreamCalls != 1 {
 		t.Fatalf("expected dated request to bypass the pilot, got %q", got)
+	}
+}
+
+func TestMarketProxyMixedQuoteFetchesOnlyMissing(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	t.Setenv("RESEARCH_PREFER_PILOT", "1")
+	beforeMarket, beforeResearch := marketClient, researchShadowHTTP
+	t.Cleanup(func() { marketClient, researchShadowHTTP = beforeMarket, beforeResearch })
+	marketClient = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/q=sh600000" {
+			t.Fatalf("expected only uncovered symbol upstream, got %q", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("v_sh600000=\"legacy\";"))}, nil
+	})}
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/v1/market/tencent-quotes" {
+			return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}
+		if r.URL.Query().Get("partial") != "1" {
+			t.Fatal("expected subset mode")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("v_sh600036=\"shared\";"))}, nil
+	})}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/?source=https%3A%2F%2Fqt.gtimg.cn%2Fq%3Dsh600000%2Csh600036", nil)
+	(&API{}).handleStockMarket(recorder, request)
+	if got := recorder.Body.String(); recorder.Code != 200 || got != "v_sh600000=\"legacy\";\nv_sh600036=\"shared\";\n" {
+		t.Fatalf("unexpected merged response %d %q", recorder.Code, got)
 	}
 }
