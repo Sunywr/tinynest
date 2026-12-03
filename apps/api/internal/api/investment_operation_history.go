@@ -15,6 +15,7 @@ type investmentHistoryEntry struct {
 	CashMinor      int64  `json:"cash_minor"`
 	QuantityMicros int64  `json:"quantity_micros"`
 	NetCostMinor   int64  `json:"net_cost_minor"`
+	Note           string `json:"note,omitempty"`
 	Deletable      bool   `json:"deletable"`
 }
 
@@ -71,19 +72,21 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		detail.LastTradeOn = &value
 	}
 
-	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id
+	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note
 		FROM (
 			SELECT o.id, o.action, 'local' AS source, o.occurred_on, o.cash_minor,
 			       o.quantity_micros, o.net_cost_minor, o.sequence_no AS sort_id,
 			       CASE WHEN o.sequence_no = (SELECT MAX(latest.sequence_no) FROM investment_operations latest
 			           WHERE latest.household_id=o.household_id AND latest.holding_id=o.holding_id)
-			           THEN 1 ELSE 0 END AS deletable
+			           THEN 1 ELSE 0 END AS deletable, '' AS note
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
-			SELECT '', 'dividend', 'pfm', occurred_on, amount_minor, 0, 0, source_id, 0
-			FROM investment_history WHERE household_id=? AND dividend_holding_id=?
+			SELECT '', CASE WHEN dividend_holding_id IS NOT NULL THEN 'dividend' ELSE 'wealth_trade' END,
+			       'pfm', occurred_on, amount_minor, 0, 0, source_id, 0, note
+			FROM investment_history WHERE household_id=? AND account_id=?
+			  AND (dividend_holding_id=? OR wealth_holding_id=?)
 		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
-	args := []any{p.HouseholdID, id, p.HouseholdID, id}
+	args := []any{p.HouseholdID, id, p.HouseholdID, detail.AccountID, id, id}
 	pageSize := 0
 	if r.URL.Query().Has("page") {
 		page, err := strconv.Atoi(r.URL.Query().Get("page"))
@@ -110,7 +113,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		var item investmentHistoryEntry
 		var sortID int64
 		if err := rows.Scan(&item.ID, &item.Action, &item.Source, &item.OccurredOn,
-			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID); err != nil {
+			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note); err != nil {
 			internalErr(w, err)
 			return
 		}

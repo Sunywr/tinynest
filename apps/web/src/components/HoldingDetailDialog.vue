@@ -135,7 +135,7 @@ async function remove(item: HoldingOperationRecord) {
 }
 
 function actionLabel(item: HoldingOperationRecord): string {
-  if (item.source === 'pfm') return '分红（pfm 导入）'
+  if (item.source === 'pfm') return item.action === 'dividend' ? '分红（PFM 导入）' : '交易（PFM 导入）'
   return actionLabels[item.action] ?? item.action
 }
 
@@ -233,7 +233,7 @@ defineExpose({ open })
               <thead><tr><th>日期</th><th>类型</th><th class="record-number">金额</th><th class="record-number">份额</th><th>操作</th></tr></thead>
               <tbody><tr v-for="item in detail.items" :key="item.id">
                 <td>{{ item.occurred_on }}</td>
-                <td>{{ actionLabel(item) }}</td>
+                <td>{{ actionLabel(item) }}<small v-if="item.note"> · {{ item.note }}</small></td>
                 <td class="record-number">{{ item.cash_minor ? formatMinor(item.cash_minor) : '—' }}</td>
                 <td class="record-number">{{ item.quantity_micros ? formatQuantity(item.quantity_micros) : '—' }}</td>
                 <td>

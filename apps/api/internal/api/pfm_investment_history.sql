@@ -1,9 +1,10 @@
-INSERT INTO investment_history (household_id,source_id,account_id,occurred_on,kind,amount_minor,note)
+INSERT INTO investment_history (household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
 SELECT b.household_id,t.id,a.id,DATE_FORMAT(t.account_date,'%Y-%m-%d'),
        CASE WHEN c.name='stock_account' THEN 'transfer'
             WHEN a.kind='wealth' THEN 'wealth' ELSE 'security' END,
        CAST(ROUND((COALESCE(t.income,0)-COALESCE(t.expenditure,0))*100) AS SIGNED),
-       CONCAT_WS(' · ',NULLIF(t.description,''),NULLIF(t.remark,''))
+       CONCAT_WS(' · ',NULLIF(t.description,''),NULLIF(t.remark,'')),
+       CASE WHEN a.kind='wealth' AND i.invest_type_id<>1 THEN CONCAT('pfm-holding-',i.id) END
 FROM pfm.account_account t
 JOIN pfm.account_category c ON c.id=t.account_type_id
 JOIN pfm_sync_bindings b ON b.kind='member' AND b.pfm_id=t.owner_id_id

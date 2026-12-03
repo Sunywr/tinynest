@@ -270,7 +270,8 @@ defineExpose({ edit, recordDividend })
         <p v-if="history && !history.items.length">暂无交易记录</p>
         <ul v-if="history?.items.length" class="operation-history">
           <li v-for="item in history.items" :key="item.source + ':' + item.id">
-            <span>{{ item.occurred_on }} · {{ item.source === 'pfm' ? '分红（pfm 导入）' : actions[item.action] ?? (item.action === 'open' ? '建仓' : item.action) }}</span>
+            <span>{{ item.occurred_on }} · {{ item.source === 'pfm' ? (item.action === 'dividend' ? '分红（PFM 导入）' : '交易（PFM 导入）') : actions[item.action] ?? (item.action === 'open' ? '建仓' : item.action) }}</span>
+            <span v-if="item.note">{{ item.note }}</span>
             <strong v-if="item.cash_minor">{{ formatMinor(item.cash_minor) }}</strong>
             <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="removeOperation(item)">
               {{ confirmDelete === item.id ? '确认删除' : '删除' }}

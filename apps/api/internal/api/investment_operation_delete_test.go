@@ -150,6 +150,40 @@ func TestInvestmentOperationHistoryAndDelete(t *testing.T) {
 	}
 }
 
+func TestHoldingHistoryIncludesReadOnlyPFMWealthActivity(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	_, err := database.Exec(`INSERT INTO investment_accounts(id,household_id,kind,name)
+		SELECT 'wealth',id,'wealth','Fund' FROM households`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Exec(`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name)
+		SELECT 'pfm-holding-8',id,'wealth','000008','Fund' FROM households`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = database.Exec(`INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id,dividend_holding_id)
+		SELECT id,1,'wealth','2026-11-01','wealth',-10000,'Buy','pfm-holding-8',NULL FROM households
+		UNION ALL SELECT id,2,'wealth','2026-11-02','wealth',200,'Cash dividend','pfm-holding-8','pfm-holding-8' FROM households
+		UNION ALL SELECT id,3,'wealth','2026-11-03','wealth',500,'Other fund','pfm-holding-9',NULL FROM households`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page=1", nil)
+	items := data["items"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("unexpected history: %v", items)
+	}
+	for index, want := range []string{"dividend", "wealth_trade"} {
+		item := items[index].(map[string]any)
+		if item["source"] != "pfm" || item["action"] != want || item["deletable"] != false || item["note"] == "" {
+			t.Fatalf("unexpected imported record: %v", item)
+		}
+	}
+}
+
 func TestInvestmentOperationDeleteLegacyFirstTradeRefused(t *testing.T) {
 	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
 	defer database.Close()
