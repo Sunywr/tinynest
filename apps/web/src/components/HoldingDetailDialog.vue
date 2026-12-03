@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
-import { api, idempotencyKey, request, type Account, type HoldingOperationRecord, type HoldingOperations } from '../services/api'
+import { api, idempotencyKey, prefetchHoldingOperations, request, type Account, type HoldingOperationRecord, type HoldingOperations } from '../services/api'
 import { formatBasisPoints, formatMinor, today } from '../services/format'
 
 const props = defineProps<{ canWrite: boolean; cashAccounts: Account[] }>()
@@ -9,6 +9,9 @@ const emit = defineEmits<{ saved: [] }>()
 const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
 const loading = ref(false)
+const page = ref(1)
+let loadSequence = 0
+const holdingID = ref('')
 const busy = ref(false)
 const deleting = ref(false)
 const issue = ref('')
@@ -51,23 +54,36 @@ const tradeFee = computed(() => {
 
 async function open(id: string) {
   detail.value = null
+  holdingID.value = id
+  page.value = 1
   issue.value = ''
   action.value = ''
   confirmDelete.value = ''
   dialog.value?.showModal()
-  await reload(id)
+  await reload(1)
 }
 
-async function reload(id = holding.value?.id) {
+async function reload(nextPage = 1) {
+  const id = holdingID.value
   if (!id) return
+  const sequence = ++loadSequence
   loading.value = true
+  issue.value = ''
+  confirmDelete.value = ''
   try {
-    detail.value = await api.holdingOperations(id)
+    const result = await api.holdingOperations(id, nextPage)
+    if (sequence !== loadSequence) return
+    detail.value = result
+    page.value = nextPage
   } catch (e) {
-    issue.value = e instanceof Error ? e.message : '持仓记录加载失败'
+    if (sequence === loadSequence) issue.value = e instanceof Error ? e.message : '持仓记录加载失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
+}
+
+function warmPage(nextPage: number) {
+  if (holdingID.value && nextPage > 0) prefetchHoldingOperations(holdingID.value, nextPage)
 }
 
 function selectAction(next: string) {
@@ -115,7 +131,7 @@ async function save() {
 }
 
 async function remove(item: HoldingOperationRecord) {
-  if (deleting.value) return
+  if (deleting.value || loading.value) return
   if (confirmDelete.value !== item.id) {
     confirmDelete.value = item.id
     return
@@ -253,6 +269,13 @@ defineExpose({ open })
               </tr></tbody>
             </table>
           </div>
+          <div v-if="page > 1 || detail.has_more" class="history-pages">
+            <button type="button" class="btn-quiet" :disabled="page === 1 || loading || deleting || busy"
+              @pointerenter="warmPage(page - 1)" @focus="warmPage(page - 1)" @click="reload(page - 1)">上一页</button>
+            <span>第 {{ page }} 页</span>
+            <button type="button" class="btn-quiet" :disabled="!detail.has_more || loading || deleting || busy"
+              @pointerenter="detail.has_more && warmPage(page + 1)" @focus="detail.has_more && warmPage(page + 1)" @click="reload(page + 1)">下一页</button>
+          </div>
         </section>
       </template>
     </div>
@@ -307,6 +330,7 @@ defineExpose({ open })
 .holding-detail-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .holding-detail-form-grid .field-label:first-child { grid-column: 1 / -1; }
 .holding-detail-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.history-pages { display: flex; align-items: center; justify-content: space-between; }
 .holding-detail-history { display: grid; gap: 8px; }
 .holding-detail-history .section-title { margin: 0; }
 .holding-detail-locked { color: var(--muted); font-size: 11px; }

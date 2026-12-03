@@ -16,7 +16,7 @@ import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
-import { api, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
+import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
 import { formatBasisPoints, formatCompactQuantity, formatDividendYield, formatMinor, dateLabel } from '../services/format'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
@@ -356,7 +356,7 @@ onMounted(() => void load())
             <thead><tr><th>标的</th><th>市值 / 净值</th><th>收益</th><th>数量</th><th>分红 / 股息率</th><th v-if="canWrite">操作</th></tr></thead>
             <tbody><tr v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="investment-holding">
               <th scope="row"><button type="button" class="record-link holding-detail-link"
-                :aria-label="`查看 ${holding.name} 交易记录`" @click="holdingDialog?.open(holding.id)">{{ holding.name }}</button><small>{{ holding.symbol }}</small></th>
+                :aria-label="`查看 ${holding.name} 交易记录`" @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="holdingDialog?.open(holding.id)">{{ holding.name }}</button><small>{{ holding.symbol }}</small></th>
               <td class="record-number">{{ formatMinor(holding.market_value_minor) }}</td>
               <td class="record-number" :class="returnTone(holding.total_return_minor)">
                 {{ formatMinor(holding.total_return_minor) }}<small>{{ formatBasisPoints(holding.total_return_bp) }}</small>
@@ -373,7 +373,7 @@ onMounted(() => void load())
             </button></td>
               <td v-if="canWrite"><button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
               :aria-label="`编辑 ${holding.name} ${holding.symbol} · ${account.name}`"
-              @click="investmentEditor?.edit(account, holding)">编辑</button></td>
+              @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="investmentEditor?.edit(account, holding)">编辑</button></td>
             </tr></tbody>
           </table>
         </div>

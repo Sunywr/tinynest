@@ -7,8 +7,12 @@ import { beginRequest } from './interactionFeedback'
 const BASE = '/api/v1'
 let csrfToken = ''
 const pendingWrites = new Map<string, Promise<unknown>>()
+const warmedHoldingPages = new Map<string, { pending: Promise<HoldingOperations>; expiresAt: number }>()
+const holdingWarmLifetime = 15_000
+const holdingWarmLimit = 12
 
 export function setCSRFToken(token: string) {
+  if (token !== csrfToken) warmedHoldingPages.clear()
   csrfToken = token
 }
 export function getCSRFToken() {
@@ -76,6 +80,9 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
       : `请求失败 (${res.status})`
     throw new ApiError(data?.error?.code || 'http_error', hideLegacyName(data?.error?.message || message), res.status)
   }
+  if (method !== 'GET' && (path.startsWith('/investment-operations') || path.startsWith('/investment-holdings/'))) {
+    warmedHoldingPages.clear()
+  }
   return data as T
 }
 
@@ -87,6 +94,36 @@ const patch = <T = any>(p: string, body?: unknown, headers?: Record<string, stri
 const put = <T = any>(p: string, body?: unknown) =>
   request<T>(p, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) })
 const del = <T = any>(p: string) => request<T>(p, { method: 'DELETE' })
+
+function holdingOperationsPath(id: string, page?: number) {
+  return '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? '?page=' + page : '')
+}
+
+export function prefetchHoldingOperations(id: string, page = 1) {
+  const path = holdingOperationsPath(id, page)
+  const now = Date.now()
+  for (const [key, entry] of warmedHoldingPages) {
+    if (entry.expiresAt <= now) warmedHoldingPages.delete(key)
+  }
+  if (warmedHoldingPages.has(path) || warmedHoldingPages.size >= holdingWarmLimit) return
+  // Speculative reads should not light up the global request indicator.
+  const entry = { pending: performRequest<HoldingOperations>(path, {}), expiresAt: now + holdingWarmLifetime }
+  warmedHoldingPages.set(path, entry)
+  void entry.pending.catch(() => {
+    if (warmedHoldingPages.get(path) === entry) warmedHoldingPages.delete(path)
+  })
+}
+
+function readHoldingOperations(id: string, page?: number) {
+  const path = holdingOperationsPath(id, page)
+  const entry = warmedHoldingPages.get(path)
+  if (!entry) return get<HoldingOperations>(path)
+  warmedHoldingPages.delete(path)
+  // A failed speculative request must not stop an explicit read from retrying.
+  return entry.expiresAt > Date.now()
+    ? entry.pending.catch(() => get<HoldingOperations>(path))
+    : get<HoldingOperations>(path)
+}
 
 /** Unique idempotency key for one user-intended write. */
 export function idempotencyKey(): string {
@@ -648,8 +685,7 @@ export const api = {
   investments: (historyPage?: number, investmentQuery = '') => get<AccountsWithInvestments>('/accounts?include=investments' +
     (historyPage ? '&investment_history_page=' + historyPage : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
-  holdingOperations: (id: string, page?: number) => get<HoldingOperations>(
-    '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? '?page=' + page : '')),
+  holdingOperations: readHoldingOperations,
   deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(
     '/investment-holdings/' + encodeURIComponent(holding) + '/imported-operations/' + encodeURIComponent(operation)),
   deleteInvestmentOperation: (id: string) => del<{ deleted: boolean }>('/investment-operations/' + encodeURIComponent(id)),

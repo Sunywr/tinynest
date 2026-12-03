@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { formatMinor } from '../services/format'
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
-import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
+import { api, ApiError, idempotencyKey, prefetchHoldingOperations, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
 const props = withDefaults(defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts']; canWrite?: boolean }>(), { canWrite: true })
@@ -61,6 +61,10 @@ async function loadHistory(page: number, afterDelete = false) {
   } finally {
     if (requestId === historyRequest) historyBusy.value = false
   }
+}
+
+function warmHistoryPage(page: number) {
+  if (editingHolding.value && page > 0) prefetchHoldingOperations(editingHolding.value.id, page)
 }
 
 async function removeOperation(item: HoldingOperationRecord) {
@@ -362,9 +366,9 @@ defineExpose({ edit, recordDividend })
           </tbody>
         </table>
         <div v-if="history && (historyPage > 1 || history.has_more)" class="history-pages">
-          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || historyPage === 1" @click="loadHistory(historyPage - 1)">上一页</button>
+          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || historyPage === 1" @pointerenter="warmHistoryPage(historyPage - 1)" @focus="warmHistoryPage(historyPage - 1)" @click="loadHistory(historyPage - 1)">上一页</button>
           <span>第 {{ historyPage }} 页</span>
-          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || !history.has_more" @click="loadHistory(historyPage + 1)">下一页</button>
+          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || !history.has_more" @pointerenter="history.has_more && warmHistoryPage(historyPage + 1)" @focus="history.has_more && warmHistoryPage(historyPage + 1)" @click="loadHistory(historyPage + 1)">下一页</button>
         </div>
       </section>
       </div>

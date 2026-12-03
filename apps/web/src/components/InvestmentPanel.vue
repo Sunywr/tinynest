@@ -6,7 +6,7 @@ import AnnualReturnTrend from './AnnualReturnTrend.vue'
 import StockPriceTrend from './StockPriceTrend.vue'
 import type { MarketDetail } from '../services/stockMarket'
 import InvestmentEditor from './InvestmentEditor.vue'
-import type { Account, InvestmentOverview } from '../services/api'
+import { prefetchHoldingOperations, type Account, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 
 const props = defineProps<{ overview: InvestmentOverview; canWrite: boolean; cashAccounts: Account[]; stockDetails?: Record<string, MarketDetail> }>()
 const emit = defineEmits<{ saved: []; detail: [id: string] }>()
@@ -24,6 +24,15 @@ const visibleAccounts = computed(() => {
     return holdings.length ? [{ ...account, holdings, holding_count: holdings.length }] : []
   })
 })
+
+function orderedHoldings(holdings: InvestmentHolding[]) {
+  return [...holdings].sort((a, b) => b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor)
+}
+
+function warmExpandedHoldings(event: Event, holdings: InvestmentHolding[]) {
+  if ((event.currentTarget as HTMLElement).closest<HTMLDetailsElement>('details')?.open) return
+  for (const holding of orderedHoldings(holdings).slice(0, 2)) prefetchHoldingOperations(holding.id)
+}
 
 function marketCode(symbol: string): string {
   return /^(?:(?:SH|SZ)[.:-]?)?(\d{6})(?:[.:-]?(?:SH|SZ))?$/i.exec(symbol.trim())?.[1] ?? ''
@@ -120,14 +129,14 @@ function tone(value: number): string {
 
         <button v-if="canWrite" type="button" class="btn-quiet investment-add" @click="editor?.edit(account)">新建投资</button>
         <details v-if="account.holdings.length" class="investment-holdings" :open="query.trim() ? true : undefined">
-          <summary>持仓 {{ account.holding_count }} 项 <span class="holdings-expand">展开明细</span><span class="holdings-collapse">收起明细</span></summary>
+          <summary @click="warmExpandedHoldings($event, account.holdings)">持仓 {{ account.holding_count }} 项 <span class="holdings-expand">展开明细</span><span class="holdings-collapse">收起明细</span></summary>
           <ul class="holding-list">
-            <li v-for="holding in [...account.holdings].sort((a, b) => b.total_return_bp - a.total_return_bp || b.total_return_minor - a.total_return_minor)" :key="holding.id" class="holding-row">
+            <li v-for="holding in orderedHoldings(account.holdings)" :key="holding.id" class="holding-row">
               <div class="holding-main">
-                <button type="button" class="holding-name" :aria-label="`查看 ${holding.name} 交易记录`" @click="emit('detail', holding.id)">{{ holding.name }}</button>
+                <button type="button" class="holding-name" :aria-label="`查看 ${holding.name} 交易记录`" @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="emit('detail', holding.id)">{{ holding.name }}</button>
                 <span class="holding-symbol">{{ holding.symbol }} · {{ holding.asset_label }}</span>
                 <button type="button" class="btn-quiet holding-edit"
-                  :aria-label="`${canWrite ? '修改' : '查看交易记录'} ${holding.name} ${holding.symbol}`" @click="editor?.edit(account, holding)">{{ canWrite ? '修改' : '交易记录' }}</button>
+                  :aria-label="`${canWrite ? '修改' : '查看交易记录'} ${holding.name} ${holding.symbol}`" @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="editor?.edit(account, holding)">{{ canWrite ? '修改' : '交易记录' }}</button>
               </div>
               <div class="holding-value">
                 <strong>{{ formatMinor(holding.market_value_minor) }}</strong>

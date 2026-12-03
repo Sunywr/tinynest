@@ -1188,8 +1188,10 @@ test.describe('E 资产', () => {
       { id: 'op-open', action: 'open', source: 'local', occurred_on: '2026-11-01', cash_minor: -50000, quantity_micros: 1000000, net_cost_minor: 50000, deletable: false },
       { id: 'op-div', action: 'dividend', source: 'local', occurred_on: '2026-11-15', cash_minor: 1200, quantity_micros: 0, net_cost_minor: 48800, deletable: true },
     ]
-    await page.route(/\/api\/v1\/investment-holdings\/h1\/operations/, route =>
-      route.fulfill({ json: { holding, items } }))
+    await page.route(/\/api\/v1\/investment-holdings\/h1\/operations/, route => {
+      const detailPage = new URL(route.request().url()).searchParams.get('page')
+      return route.fulfill({ json: { holding, items: detailPage === '2' ? items.slice(0, 1) : items, has_more: detailPage === '1' } })
+    })
     const posted: { body: Record<string, any> | null } = { body: null }
     await page.route('**/api/v1/investment-operations**', async route => {
       if (route.request().method() === 'DELETE') {
@@ -1214,6 +1216,12 @@ test.describe('E 资产', () => {
     const history = sheet.getByRole('table', { name: '持仓历史记录' })
     const dividendRow = history.getByRole('row', { name: /分红/ })
     await expect(dividendRow).toContainText('¥12.00')
+    await sheet.getByRole('button', { name: '下一页' }).click()
+    await expect(sheet.getByText('第 2 页')).toBeVisible()
+    await expect(dividendRow).toHaveCount(0)
+    await sheet.getByRole('button', { name: '上一页' }).click()
+    await expect(dividendRow).toContainText('¥12.00')
+
     await dividendRow.getByRole('button', { name: '删除' }).click()
     await dividendRow.getByRole('button', { name: '确认删除' }).click()
     await expect(history.getByRole('row', { name: /分红/ })).toHaveCount(0)
@@ -1238,6 +1246,8 @@ test.describe('E 资产', () => {
     await expect(panel).toContainText('没有匹配「不存在」的持仓。')
     await panel.getByRole('button', { name: '清除持仓搜索' }).click()
     await expect(panel).toContainText('长江电力')
+    // The second view installs a new history fixture for the same holding.
+    await page.clock.setSystemTime(Date.now() + 16_000)
     const historyRequests: string[] = []
     let deletedImport = false
     await page.route(/\/api\/v1\/investment-holdings\/h1\/operations\?/, route => {
@@ -1253,6 +1263,8 @@ test.describe('E 资产', () => {
     })
     const editHolding = panel.getByRole('button', { name: '修改 长江电力 600900' })
     if (!(await editHolding.isVisible())) await panel.locator('summary').first().click()
+    await editHolding.hover()
+    await expect.poll(() => historyRequests).toEqual(['1'])
     await editHolding.click()
     const editor = page.getByRole('dialog', { name: '编辑 长江电力' })
     const operations = editor.getByRole('table', { name: '交易记录表' })
