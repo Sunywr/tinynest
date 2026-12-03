@@ -650,6 +650,8 @@ export const api = {
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   holdingOperations: (id: string, page?: number) => get<HoldingOperations>(
     '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? '?page=' + page : '')),
+  deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(
+    '/investment-holdings/' + encodeURIComponent(holding) + '/imported-operations/' + encodeURIComponent(operation)),
   deleteInvestmentOperation: (id: string) => del<{ deleted: boolean }>('/investment-operations/' + encodeURIComponent(id)),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {

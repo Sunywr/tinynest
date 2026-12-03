@@ -67,14 +67,17 @@ type investmentValuation struct {
 func (a *API) investmentHistory(ctx context.Context, householdID string, page int, overview *investmentOverviewDTO) error {
 	const size = 20
 	var count int
-	if err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM investment_history WHERE household_id=?`, householdID).Scan(&count); err != nil {
+	if err := a.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM investment_history h
+		LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
+		WHERE h.household_id=? AND COALESCE(c.deleted,0)=0`, householdID).Scan(&count); err != nil {
 		return err
 	}
 	page = min(page, max(1, (count+size-1)/size))
 	rows, err := a.DB.QueryContext(ctx, `SELECT h.source_id,a.name,h.occurred_on,
 		CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE h.kind END,h.amount_minor,h.note
 		FROM investment_history h JOIN investment_accounts a ON a.id=h.account_id AND a.household_id=h.household_id
-		WHERE h.household_id=? ORDER BY h.occurred_on DESC,h.source_id DESC LIMIT ? OFFSET ?`, householdID, size, (page-1)*size)
+		LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
+		WHERE h.household_id=? AND COALESCE(c.deleted,0)=0 ORDER BY h.occurred_on DESC,h.source_id DESC LIMIT ? OFFSET ?`, householdID, size, (page-1)*size)
 	if err != nil {
 		return err
 	}

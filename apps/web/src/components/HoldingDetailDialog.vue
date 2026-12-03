@@ -123,7 +123,11 @@ async function remove(item: HoldingOperationRecord) {
   deleting.value = true
   issue.value = ''
   try {
-    await api.deleteInvestmentOperation(item.id)
+    if (item.source === 'pfm' && detail.value) {
+      await api.deleteImportedInvestmentOperation(detail.value.holding.id, item.id)
+    } else {
+      await api.deleteInvestmentOperation(item.id)
+    }
     confirmDelete.value = ''
     await reload()
     emit('saved')
@@ -237,7 +241,7 @@ defineExpose({ open })
                 <td class="record-number">{{ item.cash_minor ? formatMinor(item.cash_minor) : '—' }}</td>
                 <td class="record-number">{{ item.quantity_micros ? formatQuantity(item.quantity_micros) : '—' }}</td>
                 <td>
-                  <template v-if="canWrite && item.deletable">
+                  <template v-if="item.deletable && (canWrite || item.source === 'pfm')">
                     <button v-if="confirmDelete !== item.id" type="button" class="mini-btn danger" @click="confirmDelete = item.id">删除</button>
                     <template v-else>
                       <button type="button" class="mini-btn danger" :disabled="deleting" @click="remove(item)">{{ deleting ? '删除中' : '确认删除' }}</button>

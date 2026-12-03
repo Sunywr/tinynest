@@ -31,7 +31,7 @@ const principalKey contextKey = 1
 // 待补明细 placeholder and the 账单明细 preview plus import. The investment
 // holding history and operation delete routes bring the total to 85. The
 // route-count test asserts Register never exceeds it.
-const maxRoutes = 86
+const maxRoutes = 87
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {
@@ -303,7 +303,7 @@ func (a *API) route(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 		if p.Role == "viewer" && r.Method != http.MethodGet && r.Method != http.MethodHead &&
 			pattern != "DELETE /api/v1/auth/session" &&
 			pattern != "PATCH /api/v1/auth/me/profile" &&
-			pattern != "POST /api/v1/auth/me/password" && pattern != editImportedOperationRoute {
+			pattern != "POST /api/v1/auth/me/password" && pattern != editImportedOperationRoute && pattern != deleteImportedOperationRoute {
 			writeErr(w, 403, "forbidden", "只读账号不能修改家庭账本")
 			return
 		}

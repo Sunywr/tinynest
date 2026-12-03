@@ -196,7 +196,7 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 	}
 	for index, want := range []string{"dividend", "open"} {
 		item := items[index].(map[string]any)
-		if item["source"] != "pfm" || item["action"] != want || item["deletable"] != false || item["note"] == "" {
+		if item["source"] != "pfm" || item["action"] != want || item["deletable"] != true || item["note"] == "" {
 			t.Fatalf("unexpected imported record: %v", item)
 		}
 	}
@@ -237,6 +237,29 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["note"] != "Corrected" || first["action"] != "open" || first["editable"] != true {
 		t.Fatalf("missing correction: %v", first)
 	}
+	c.mustOK("DELETE", path, nil)
+	c.mustOK("DELETE", path, nil)
+	if status, _ := c.do("PATCH", path, map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500}); status != 404 {
+		t.Fatalf("deleted import edit returned %d", status)
+	}
+	if status, _ := c.do("DELETE", "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-3", nil); status != 404 {
+		t.Fatalf("out-of-holding delete returned %d", status)
+	}
+	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1;
+		INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
+		SELECT id,1,'wealth','2026-11-01','wealth',-10000,'Refreshed again','pfm-holding-8' FROM households`); err != nil {
+		t.Fatal(err)
+	}
+	data = c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page=1&page_size=4", nil)
+	if len(data["items"].([]any)) != 4 || data["has_more"] != false {
+		t.Fatalf("deleted import affected pagination: %v", data)
+	}
+	for _, row := range data["items"].([]any) {
+		if row.(map[string]any)["id"] == "pfm-1" {
+			t.Fatal("deleted import reappeared after refresh")
+		}
+	}
+
 	var original, entries int
 	if err := database.QueryRow("SELECT amount_minor, (SELECT COUNT(*) FROM journal_entries) FROM investment_history WHERE source_id=1").Scan(&original, &entries); err != nil || original != -10000 || entries != 0 {
 		t.Fatalf("source or ledger changed: original=%d, entries=%d, err=%v", original, entries, err)

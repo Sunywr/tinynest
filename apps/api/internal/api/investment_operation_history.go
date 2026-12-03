@@ -111,7 +111,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, ''
 			FROM investment_history h
 			LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
-			WHERE h.household_id=? AND h.account_id=?
+			WHERE h.household_id=? AND h.account_id=? AND COALESCE(c.deleted,0)=0
 			  AND (h.dividend_holding_id=? OR h.wealth_holding_id=?)
 		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
 	args := []any{p.HouseholdID, id, p.HouseholdID, detail.AccountID, id, id}
@@ -151,7 +151,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			item.ID = "pfm-" + strconv.FormatInt(sortID, 10)
 		}
 		item.Editable = item.Source == "pfm" || (p.Role != "viewer" && item.Deletable && !hasReminder)
-		item.Deletable = p.Role != "viewer" && item.Deletable
+		item.Deletable = item.Source == "pfm" || (p.Role != "viewer" && item.Deletable)
 		if item.Editable && item.Source == "local" {
 			item.GrossAmount = grossInvestmentAmount(item.Action, item.CashMinor)
 			switch item.Action {

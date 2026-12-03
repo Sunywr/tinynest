@@ -1239,12 +1239,13 @@ test.describe('E 资产', () => {
     await panel.getByRole('button', { name: '清除持仓搜索' }).click()
     await expect(panel).toContainText('长江电力')
     const historyRequests: string[] = []
+    let deletedImport = false
     await page.route(/\/api\/v1\/investment-holdings\/h1\/operations\?/, route => {
       const pageNumber = new URL(route.request().url()).searchParams.get('page') ?? ''
       historyRequests.push(pageNumber)
-      return route.fulfill({ json: { holding, has_more: pageNumber === '1', items: pageNumber === '1' ? [{
+      return route.fulfill({ json: { holding, has_more: pageNumber === '1' && !deletedImport, items: pageNumber === '1' && !deletedImport ? [{
         id: 'pfm-123', source: 'pfm', action: 'buy', occurred_on: '2026-11-20', cash_minor: -12345,
-        note: '内部同步摘要', deletable: false, editable: true,
+        note: '内部同步摘要', deletable: true, editable: true,
       }] : [{
         id: 'op-edit', source: 'local', action: 'dividend', occurred_on: '2026-11-15', cash_minor: 1200,
         gross_amount_minor: 1200, deletable: true, editable: true,
@@ -1260,11 +1261,14 @@ test.describe('E 资产', () => {
     await expect(operations).toContainText('-¥123.45')
     let importCorrection: Record<string, unknown> | undefined
     await page.route('**/investment-holdings/h1/imported-operations/pfm-123', route => {
+      if (route.request().method() === 'DELETE') {
+        deletedImport = true
+        return route.fulfill({ json: { deleted: true } })
+      }
       expect(route.request().method()).toBe('PATCH')
       importCorrection = route.request().postDataJSON()
       return route.fulfill({ json: { saved: true } })
     })
-    await expect(operations.getByRole('button', { name: '删除' })).toHaveCount(0)
     await operations.getByRole('button', { name: '修改' }).click()
     const importedForm = page.getByRole('dialog', { name: '修改交易记录' })
     await expect(importedForm.getByLabel('金额（元）')).toHaveValue('-123.45')
@@ -1286,6 +1290,16 @@ test.describe('E 资产', () => {
     await expect(correction).not.toBeVisible()
     expect(posted.body?.replaces_id).toBe('op-edit')
     expect(posted.body?.amount_minor).toBe(1500)
+    await editHolding.click()
+    const importedRow = operations.getByRole('row', { name: /加仓/ })
+    await importedRow.getByRole('button', { name: '修改' }).click()
+    await importedForm.getByRole('button', { name: '删除', exact: true }).click()
+    expect(deletedImport).toBe(false)
+    await importedForm.getByRole('button', { name: '确认删除' }).click({ delay: 500 })
+    await expect(importedForm).not.toBeVisible()
+    await expect(operations).not.toContainText('加仓')
+    expect(deletedImport).toBe(true)
+
   })
 
   test('E08e 建仓时自动搜索证券名称并填入代码与名称', async ({ page }) => {

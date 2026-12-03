@@ -72,6 +72,19 @@ async function removeOperation(item: HoldingOperationRecord) {
   busy.value = true
   historyIssue.value = ''
   try {
+    if (item.source === 'pfm') {
+      await api.deleteImportedInvestmentOperation(form.holding, item.id)
+      if (importedEdit.value?.id === item.id) {
+        importedEdit.value = undefined
+        selectAction('break_even')
+        form.id = idempotencyKey()
+        form.date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+      }
+      history.value = undefined
+      historyPage.value = 1
+      await loadHistory(1)
+      return
+    }
     await api.deleteInvestmentOperation(item.id)
     history.value = undefined
     historyPage.value = 1
@@ -339,7 +352,7 @@ defineExpose({ edit, recordDividend })
               <td>
                 <div v-if="item.editable || item.deletable" class="history-row-actions">
                   <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="modifyOperation(item)">修改</button>
-                  <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement || !!importedEdit" @click="removeOperation(item)">
+                  <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement || (!!importedEdit && item.source !== 'pfm')" @click="removeOperation(item)">
                     {{ confirmDelete === item.id ? '确认删除' : '删除' }}
                   </button>
                 </div>

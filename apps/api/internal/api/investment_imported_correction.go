@@ -9,26 +9,38 @@ import (
 	"unicode/utf8"
 )
 
-const editImportedOperationRoute = "PATCH /api/v1/investment-holdings/{id}/imported-operations/{operation}"
+const (
+	importedOperationPath        = "/api/v1/investment-holdings/{id}/imported-operations/{operation}"
+	editImportedOperationRoute   = "PATCH " + importedOperationPath
+	deleteImportedOperationRoute = "DELETE " + importedOperationPath
+)
 
-func (a *API) handleEditImportedOperation(w http.ResponseWriter, r *http.Request) {
+func (a *API) handleChangeImportedOperation(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
 	rawID, prefixed := strings.CutPrefix(r.PathValue("operation"), "pfm-")
 	sourceID, idErr := strconv.ParseInt(rawID, 10, 64)
+	deleting := r.Method == http.MethodDelete
 	var in struct {
 		On     string `json:"occurred_on"`
 		Amount *int64 `json:"amount_minor"`
 		Note   string `json:"note"`
 	}
-	if !prefixed || idErr != nil || sourceID <= 0 || decode(r, &in) != nil ||
-		!validDate(in.On) || in.On > a.businessDate() || in.Amount == nil || utf8.RuneCountInString(in.Note) > 2000 {
+	if !prefixed || idErr != nil || sourceID <= 0 {
+		writeErr(w, 404, "not_found", "导入记录不存在")
+		return
+	}
+	if !deleting && (decode(r, &in) != nil ||
+		!validDate(in.On) || in.On > a.businessDate() || in.Amount == nil || utf8.RuneCountInString(in.Note) > 2000) {
 		writeErr(w, 400, "invalid_request", "请填写有效日期和金额，备注最多 2000 字")
 		return
 	}
 	ctx := r.Context()
 	err := a.DB.WithTx(ctx, func(tx *sql.Tx) error {
 		// Lock the source row during a concurrent PFM refresh or correction.
-		query := `SELECT h.source_id FROM investment_history h
+		query := `SELECT COALESCE(c.occurred_on,h.occurred_on), COALESCE(c.amount_minor,h.amount_minor),
+			COALESCE(c.note,h.note), COALESCE(c.deleted,0)
+			FROM investment_history h
+			LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
 			JOIN investment_holdings i ON i.household_id=h.household_id AND i.account_id=h.account_id
 				AND (i.id=h.wealth_holding_id OR i.id=h.dividend_holding_id)
 			JOIN investment_accounts a ON a.household_id=h.household_id AND a.id=h.account_id
@@ -36,29 +48,44 @@ func (a *API) handleEditImportedOperation(w http.ResponseWriter, r *http.Request
 		if a.DB.IsMySQL() {
 			query += " FOR UPDATE"
 		}
-		var existing int64
-		if err := tx.QueryRowContext(ctx, query, p.HouseholdID, sourceID, r.PathValue("id")).Scan(&existing); err != nil {
+		var on, note string
+		var amount int64
+		var deleted bool
+		if err := tx.QueryRowContext(ctx, query, p.HouseholdID, sourceID, r.PathValue("id")).Scan(&on, &amount, &note, &deleted); err != nil {
 			return err
 		}
-		statement := `INSERT INTO investment_history_corrections(household_id,source_id,occurred_on,amount_minor,note)
-			VALUES(?,?,?,?,?)`
+		if deleted {
+			if deleting {
+				return nil
+			}
+			return sql.ErrNoRows
+		}
+		action := "investment_import_delete"
+		if !deleting {
+			action = "investment_import_correct"
+			on, amount, note = in.On, *in.Amount, in.Note
+		}
+		statement := `INSERT INTO investment_history_corrections(household_id,source_id,occurred_on,amount_minor,note,deleted)
+			VALUES(?,?,?,?,?,?)`
 		if a.DB.IsMySQL() {
 			statement += ` AS incoming ON DUPLICATE KEY UPDATE
-				occurred_on=incoming.occurred_on,amount_minor=incoming.amount_minor,note=incoming.note`
+				occurred_on=incoming.occurred_on,amount_minor=incoming.amount_minor,note=incoming.note,deleted=incoming.deleted`
 		} else {
 			statement += ` ON CONFLICT(household_id,source_id) DO UPDATE SET
-				occurred_on=excluded.occurred_on,amount_minor=excluded.amount_minor,note=excluded.note`
+				occurred_on=excluded.occurred_on,amount_minor=excluded.amount_minor,note=excluded.note,deleted=excluded.deleted`
 		}
-		if _, err := tx.ExecContext(ctx, statement, p.HouseholdID, sourceID, in.On, *in.Amount, in.Note); err != nil {
+		if _, err := tx.ExecContext(ctx, statement, p.HouseholdID, sourceID, on, amount, note, deleting); err != nil {
 			return err
 		}
-		return audit(ctx, tx, p, "investment_import_correct", "investment_history", rawID, "{}")
+		return audit(ctx, tx, p, action, "investment_history", rawID, "{}")
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		writeErr(w, 404, "not_found", "导入记录不存在")
 	case err != nil:
 		internalErr(w, err)
+	case deleting:
+		writeJSON(w, 200, map[string]bool{"deleted": true})
 	default:
 		writeJSON(w, 200, map[string]bool{"saved": true})
 	}
