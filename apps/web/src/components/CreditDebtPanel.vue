@@ -127,21 +127,16 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
         </div>
 
         <template v-if="row.card.configured">
-          <p class="credit-debt-row-main">
-            <span v-if="!paydayMissing">发薪日前 {{ cardNeeded(row.card) }}</span>
-            <span v-if="row.card.next_due_on">下次还款 {{ dateLabel(row.card.next_due_on) }} · {{ formatMinor(row.card.next_due_minor) }}</span>
-            <span v-else>暂无未到期账单</span>
-          </p>
-          <p v-if="row.card.next_due_on && periodText(row.card)" class="credit-debt-period">
-            {{ periodText(row.card) }}
-          </p>
-          <p v-if="row.card.current_cycle" class="credit-debt-period">
-            本期 {{ dateLabel(row.card.current_cycle.start_on) }}~{{ dateLabel(row.card.current_cycle.end_on) }} · 还款日 {{ dateLabel(row.card.current_cycle.due_on) }}
-          </p>
-          <p class="credit-debt-tags">
-            <span v-if="row.card.unbilled_minor > 0">未出账 {{ formatMinor(row.card.unbilled_minor) }}</span>
-            <span v-if="row.card.credit_balance_minor > 0">溢缴款 {{ formatMinor(row.card.credit_balance_minor) }}</span>
-          </p>
+          <table class="record-table credit-debt-data credit-debt-row-main" :aria-label="`${row.card.name}还款明细`">
+            <tbody>
+              <tr v-if="!paydayMissing"><th scope="row">发薪日前</th><td>{{ cardNeeded(row.card) }}</td></tr>
+              <tr><th scope="row">下次还款</th><td>{{ row.card.next_due_on ? dateLabel(row.card.next_due_on) + ' · ' + formatMinor(row.card.next_due_minor) : '暂无未到期账单' }}</td></tr>
+              <tr v-if="row.card.next_due_on && periodText(row.card)"><th scope="row">账期</th><td>{{ periodText(row.card) }}</td></tr>
+              <tr v-if="row.card.current_cycle"><th scope="row">本期</th><td>{{ dateLabel(row.card.current_cycle.start_on) }}~{{ dateLabel(row.card.current_cycle.end_on) }} · 还款日 {{ dateLabel(row.card.current_cycle.due_on) }}</td></tr>
+              <tr v-if="row.card.unbilled_minor > 0"><th scope="row">未出账</th><td>{{ formatMinor(row.card.unbilled_minor) }}</td></tr>
+              <tr v-if="row.card.credit_balance_minor > 0"><th scope="row">溢缴款</th><td>{{ formatMinor(row.card.credit_balance_minor) }}</td></tr>
+            </tbody>
+          </table>
         </template>
         <p v-else class="credit-debt-row-main">设置账单日与还款日后可计算到期金额。</p>
 
@@ -217,7 +212,8 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
 .credit-debt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .credit-debt-config { flex: none; color: var(--muted); font-size: 11px; }
 .credit-debt-config.missing { color: var(--primary-deep); font-weight: 650; }
-.credit-debt-row-main { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.credit-debt-row-main { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.credit-debt-data th, .credit-debt-data td { padding: 5px 8px; }
 .credit-debt-period { margin: 0; color: var(--muted); font-size: 11px; }
 .credit-debt-tags { margin: 0; display: flex; flex-wrap: wrap; gap: 5px 12px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .credit-debt-bank { margin: 0; padding: 8px 10px; border-radius: 12px; background: var(--soft); color: var(--ink); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

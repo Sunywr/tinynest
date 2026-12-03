@@ -722,7 +722,7 @@ test.describe('D 图表', () => {
     await page.goto('/charts')
     const ranking = page.getByRole('region', { name: '分类排行' })
     await expect(ranking).toBeVisible()
-    const rows = ranking.locator('.ranking-row')
+    const rows = ranking.locator('tbody tr')
     expect(await rows.count()).toBeGreaterThan(0)
     const distances = await rows.evaluateAll(list => list.map(row => {
       const text = row.querySelector('.rank-amount')?.textContent || '0'
@@ -1123,7 +1123,7 @@ test.describe('E 资产', () => {
     await expect(summary).toContainText('¥700.00')
     await expect(summary).toContainText('¥120.00')
     await expect(summary).toContainText('¥20.00')
-    const holding = page.locator('.asset-detail-item', { hasText: '长江电力' })
+    const holding = page.getByRole('table', { name: '投资持仓明细' }).getByRole('row', { name: /长江电力/ })
     await expect(holding).toContainText('600900')
     await expect(holding).toContainText('¥600.00')
     await expect(holding).toContainText('¥120.00')
@@ -1684,7 +1684,7 @@ test.describe('G 成员 / 分类 / 管理', () => {
     await page.goto('/me')
     await page.getByRole('button', { name: /分类管理/ }).click()
     const editor = page.getByRole('dialog', { name: '分类管理' })
-    const row = editor.locator('.editor-row').filter({ hasText: '测试分类' }).first()
+    const row = editor.getByRole('row').filter({ hasText: '测试分类' }).first()
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: '停用' }).click()
     await expect(page.getByRole('status').filter({ hasText: '已停用' })).toBeVisible()
@@ -1741,7 +1741,7 @@ test.describe('G 成员 / 分类 / 管理', () => {
     await dialog.getByLabel('绑定成员').selectOption({ label: name })
     await dialog.getByLabel('已有账号').selectOption({ value: ADMIN })
     await dialog.getByRole('button', { name: '绑定账号' }).click()
-    const row = dialog.locator('.member-row').filter({ hasText: name })
+    const row = dialog.getByRole('table', { name: '家庭成员明细' }).getByRole('row').filter({ hasText: name })
     await expect(row).toContainText('已加入')
     await expect(row).toContainText(`登录账号 ${ADMIN}`)
   })
@@ -1764,8 +1764,8 @@ test.describe('G 成员 / 分类 / 管理', () => {
     await page.goto('/me')
     await page.getByRole('button', { name: /家庭成员/ }).click()
     const dialog = page.getByRole('dialog', { name: '家庭成员' })
-    const ownRow = dialog.locator('.member-row').filter({ hasText: '当前' })
-    await expect(ownRow.locator('.member-meta')).toContainText('管理员')
+    const ownRow = dialog.getByRole('table', { name: '家庭成员明细' }).getByRole('row').filter({ hasText: '当前' })
+    await expect(ownRow.getByRole('cell', { name: '管理员', exact: true })).toBeVisible()
     await expect(ownRow.getByRole('combobox')).toHaveCount(0)
 
     const self = await (await page.request.get('/api/v1/auth/me')).json()
@@ -2167,7 +2167,7 @@ test.describe('I 分类配色与金额输入', () => {
     await expect(plum).toHaveAttribute('aria-pressed', 'true')
     await editor.getByRole('button', { name: '保存分类' }).click()
 
-    const row = editor.locator('.editor-row').filter({ hasText: name }).first()
+    const row = editor.getByRole('row').filter({ hasText: name }).first()
     await expect(row.locator('.category-tile')).toHaveAttribute('style', /--cat-5/)
     await editor.getByRole('button', { name: '关闭分类管理' }).click()
 
@@ -2260,7 +2260,9 @@ test.describe('J 账单明细补录', () => {
     await expect(counts).toContainText('待入账 1 笔 ¥123.45')
     await expect(counts).toContainText('暂不入账 3')
     const list = sheet.getByTestId('detail-list')
-    await expect(list).toContainText('消费 · 待入账')
+    const missing = list.getByRole('row', { name: /某商户.*消费.*待入账/ })
+    await expect(missing.getByRole('cell', { name: '消费', exact: true })).toBeVisible()
+    await expect(missing.getByRole('cell', { name: '待入账', exact: true })).toBeVisible()
     await expect(list).toContainText('退款不自动入账')
     await expect(list).toContainText('还款或转入不是消费')
     await expect(list).toContainText('费用与利息不自动入账')
@@ -2344,7 +2346,11 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   const created = await page.request.post('/api/v1/properties', {
     headers: writeHeaders(csrf),
     data: {
-      name: uid('组合贷款'), fund_as_of: today, funds: [],
+      name: uid('组合贷款'), fund_as_of: today,
+      funds: [
+        { name: '基本公积金', balance_minor: 0, monthly_minor: 0, deposit_day: 1 },
+        { name: '补充公积金', balance_minor: 0, monthly_minor: 0, deposit_day: 5 },
+      ],
       loans: [
         { name: '公积金贷', principal_minor: 80_000_000, rate_bp: 260, months: 240, first_due: firstDue, method: 'equal_payment' },
         { name: '商贷', principal_minor: 160_000_000, rate_bp: 360, months: 360, first_due: firstDue, method: 'equal_principal' },
@@ -2353,12 +2359,16 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   })
   expect(created.status()).toBe(201)
   await page.goto('/assets')
+  const summaryTable = page.getByRole('table', { name: '房产摘要' })
+  await expect(summaryTable.getByRole('cell', { name: /公积金贷.*¥800,000.00.*商贷.*¥1,600,000.00/ })).toBeVisible()
+  await summaryTable.screenshot({ path: testInfo.outputPath('property-summary.png'), animations: 'disabled' })
   await page.getByRole('button', { name: '房产', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '房产管理' })
   const loan = dialog.getByRole('combobox', { name: '贷款', exact: true })
   const amount = dialog.getByLabel('提前还本金（元）')
   const metrics = dialog.getByRole('region', { name: '商贷试算结果' })
-  const rows = dialog.getByRole('table').locator('tbody tr')
+  const paymentTable = dialog.getByRole('table', { name: /逐期计划|贷款计划与每月冲还/ })
+  const rows = paymentTable.locator('tbody tr')
   await loan.selectOption({ label: '商贷' })
   await amount.fill('300000')
   await dialog.getByLabel('重算方式').selectOption('custom_payment')
@@ -2368,8 +2378,8 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await expect(metrics).toContainText('¥516,274.11')
   await expect(metrics).toContainText('166个月')
   await expect(rows).toHaveCount(12)
-  await expect(dialog.getByRole('cell', { name: '公积金贷', exact: true })).toHaveCount(0)
-  await expect(dialog.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(12)
+  await expect(paymentTable.getByRole('cell', { name: '公积金贷', exact: true })).toHaveCount(0)
+  await expect(paymentTable.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(12)
   const confirm = dialog.getByRole('button', { name: '确认记录实际提前还款' })
   await expect(confirm).toBeDisabled()
   await dialog.getByRole('combobox', { name: '扣款账户' }).selectOption({ label: '房贷扣款账户' })
@@ -2384,10 +2394,10 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await page.waitForTimeout(450)
   await dialog.getByRole('button', { name: '试算', exact: true }).click()
   await expect(dialog.getByRole('region', { name: '公积金贷试算结果' })).toContainText('¥500,000.00')
-  await expect(dialog.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(0)
+  await expect(paymentTable.getByRole('cell', { name: '商贷', exact: true })).toHaveCount(0)
   expect(await dialog.evaluate(el => el.scrollWidth)).toBe(await dialog.evaluate(el => el.clientWidth))
   await dialog.getByRole('button', { name: '清除试算' }).click()
-  await expect(dialog.getByRole('cell', { name: '商贷', exact: true }).first()).toBeVisible()
+  await expect(paymentTable.getByRole('cell', { name: '商贷', exact: true }).first()).toBeVisible()
   await loan.selectOption({ label: '商贷' })
   await page.waitForTimeout(450)
   await dialog.getByRole('button', { name: '试算', exact: true }).click()
@@ -2410,4 +2420,9 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await expect(dialog.getByText('已调整月供和剩余本金，还款计划已更新')).toBeVisible()
   const commercialRow = rows.filter({ has: page.getByRole('cell', { name: '商贷', exact: true }) }).first()
   await expect(commercialRow).toContainText('¥10,000.01')
+  const eventTable = dialog.getByRole('table', { name: '提前还款与调整记录' })
+  await expect(eventTable.getByRole('row', { name: /商贷.*调整月供与本金/ })).toContainText('¥1,299,999.99')
+  await expect(dialog.getByRole('table', { name: '公积金账户' }).getByRole('row', { name: /补充公积金/ })).toContainText('5 日')
+  await page.setViewportSize({ width: 1000, height: 1550 })
+  await dialog.screenshot({ path: testInfo.outputPath('property-tables.png'), animations: 'disabled' })
 })

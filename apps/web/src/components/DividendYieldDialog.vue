@@ -59,12 +59,12 @@ defineExpose({ open })
       </dl>
       <section v-if="holding.dividend_years?.length" aria-label="年度股息率">
         <h3 class="section-title">年度股息率</h3>
-        <dl>
-          <div v-for="year in holding.dividend_years" :key="year.year">
-            <dt>{{ year.year }}年 · {{ formatMinor(year.dividends_minor) }}</dt>
-            <dd>{{ formatDividendYield(year.yield_bp) }}</dd>
-          </div>
-        </dl>
+        <div class="record-table-scroll"><table class="record-table" aria-label="年度股息率明细">
+          <thead><tr><th>年份</th><th>实收股息</th><th>股息率</th></tr></thead>
+          <tbody><tr v-for="year in holding.dividend_years" :key="year.year">
+            <th scope="row">{{ year.year }}年</th><td>{{ formatMinor(year.dividends_minor) }}</td><td>{{ formatDividendYield(year.yield_bp) }}</td>
+          </tr></tbody>
+        </table></div>
         <p class="yield-note">当年净股息 ÷ 截至当年累计投入。无日期的历史股息只计入总额。</p>
       </section>
       <form v-if="canWrite" class="yield-form" @submit.prevent="save()">

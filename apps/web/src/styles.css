@@ -813,3 +813,36 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
     scroll-behavior: auto !important;
   }
 }
+
+/* Repeated records share aligned columns and scroll within their own panel. */
+.record-table-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+}
+.record-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+}
+.record-table th, .record-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: middle;
+}
+.record-table thead th { background: var(--primary-pale); }
+.record-table-scroll > .record-table { white-space: nowrap; }
+.record-table .record-number { text-align: end; }
+.record-link {
+  min-height: var(--touch-min);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.record-category { display: flex; align-items: center; gap: 8px; }

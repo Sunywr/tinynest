@@ -398,6 +398,7 @@ export type PropertyInstallment = {
 }
 export type PropertySummary = {
   id: string; name: string; address?: string; loan_count: number; principal_minor: number
+  loans?: { name: string; principal_minor: number }[]
   fund_balance_minor: number; next_due?: string; next_payment_minor: number
   first_cash_due?: string; first_cash_minor: number
 }

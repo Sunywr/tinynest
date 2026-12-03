@@ -217,21 +217,19 @@ onMounted(() => void load())
 
       <section :key="kind + periodLabel + '-ranking'" class="card chart-ranking flow-in" aria-label="分类排行">
         <h2 class="section-title">分类排行（{{ kindLabel }}）</h2>
-        <ol class="ranking-list">
-          <li v-for="(item, index) in ranking" :key="item.category_id" class="ranking-row" :style="{ '--i': index }">
-            <span class="rank-index">{{ index + 1 }}</span>
-            <span class="rank-body">
-              <span class="rank-top">
-                <span class="rank-name"><CategoryTile :icon="item.emoji" :color="item.color" :index="index" :size="24" /> {{ item.name }}</span>
-                <span class="rank-amount">{{ formatMinor(item.amount_minor) }}</span>
-              </span>
-              <span class="rank-bar-row">
-                <span class="rank-track"><span class="rank-fill" :style="{ width: `${shareOf(item)}%`, background: categoryInk(item.color, index) }"></span></span>
-                <span class="rank-share">{{ formatBasisPoints(item.share_bp ?? shareOf(item) * 100) }}</span>
-              </span>
-            </span>
-          </li>
-        </ol>
+        <div class="record-table-scroll"><table class="record-table" aria-label="分类排行明细">
+          <thead><tr><th>排名</th><th>分类</th><th>金额</th><th>占比</th></tr></thead>
+          <tbody><tr v-for="(item, index) in ranking" :key="item.category_id">
+            <td>{{ index + 1 }}</td><th scope="row"><span class="record-category">
+              <CategoryTile :icon="item.emoji" :color="item.color" :index="index" :size="24" /> {{ item.name }}
+            </span></th>
+            <td class="rank-amount record-number">{{ formatMinor(item.amount_minor) }}</td>
+            <td><span class="rank-bar-row">
+              <span class="rank-track"><span class="rank-fill" :style="{ width: `${shareOf(item)}%`, background: categoryInk(item.color, index) }"></span></span>
+              {{ formatBasisPoints(item.share_bp ?? shareOf(item) * 100) }}
+            </span></td>
+          </tr></tbody>
+        </table></div>
       </section>
     </template>
 
@@ -246,12 +244,14 @@ onMounted(() => void load())
         <section class="card inv-monthly flow-in" aria-label="股票月度盈亏">
           <header class="inv-section-head"><h2 class="section-title">股票月度盈亏</h2></header>
           <p v-if="!investments.monthly?.length">暂缺连续估值，无法计算月度盈亏。</p>
-          <ul v-else class="inv-month-list">
-            <li v-for="month in investments.monthly" :key="month.month">
-              <span>{{ month.month }}<small>估值截至 {{ month.as_of }}<template v-if="month.covered_accounts < month.accounts"> · 部分覆盖 {{ month.covered_accounts }}/{{ month.accounts }} 个账户</template></small></span>
-              <strong :class="tone(month.profit_minor)">{{ signedMinor(month.profit_minor) }}</strong>
-            </li>
-          </ul>
+          <div v-else class="record-table-scroll"><table class="record-table" aria-label="股票月度盈亏明细">
+            <thead><tr><th>月份</th><th>估值截至</th><th>覆盖账户</th><th class="record-number">盈亏</th></tr></thead>
+            <tbody><tr v-for="month in investments.monthly" :key="month.month">
+              <th scope="row">{{ month.month }}</th><td>{{ month.as_of }}</td>
+              <td>{{ month.covered_accounts }}/{{ month.accounts }}</td>
+              <td class="record-number" :class="tone(month.profit_minor)">{{ signedMinor(month.profit_minor) }}</td>
+            </tr></tbody>
+          </table></div>
           <p class="inv-footnote">按证券账户权益变化扣除银证划转，包含清仓与仍持有标的。仅计入有连续估值的账户。</p>
         </section>
         <section class="card inv-summary flow-in" aria-label="投资收益总览">
@@ -285,38 +285,35 @@ onMounted(() => void load())
 
           <section class="card inv-owners" aria-label="按成员收益">
             <header class="inv-section-head"><h2 class="section-title">按成员</h2><span>{{ investments.holding_count }} 项持仓</span></header>
-            <div v-for="owner in investments.by_owner" :key="owner.owner_member_id" class="inv-owner-row">
-              <div class="inv-owner-name">
-                <strong>{{ owner.owner_name || '未分配' }}</strong>
-                <span>{{ owner.holding_count }} 项 · 市值 {{ formatMinor(owner.market_value_minor) }}</span>
-              </div>
-              <div class="inv-owner-return" :class="tone(owner.return_minor)">
-                <strong>{{ signedMinor(owner.return_minor) }}</strong>
-                <span>{{ signedBasisPoints(owner.return_bp) }}</span>
-              </div>
-              <span class="inv-owner-dividend">股息 {{ formatMinor(owner.dividends_minor) }} · {{ formatBasisPoints(owner.dividend_yield_bp) }}</span>
-            </div>
+            <div class="record-table-scroll"><table class="record-table" aria-label="按成员投资收益明细">
+              <thead><tr><th>成员</th><th>持仓项</th><th>市值</th><th>累计收益</th><th>收益率</th><th>股息</th><th>股息率</th></tr></thead>
+              <tbody><tr v-for="owner in investments.by_owner" :key="owner.owner_member_id">
+                <th scope="row">{{ owner.owner_name || '未分配' }}</th><td>{{ owner.holding_count }}</td>
+                <td class="record-number">{{ formatMinor(owner.market_value_minor) }}</td>
+                <td class="record-number" :class="tone(owner.return_minor)">{{ signedMinor(owner.return_minor) }}</td>
+                <td class="record-number" :class="tone(owner.return_bp)">{{ signedBasisPoints(owner.return_bp) }}</td>
+                <td class="record-number">{{ formatMinor(owner.dividends_minor) }}</td>
+                <td class="record-number">{{ formatBasisPoints(owner.dividend_yield_bp) }}</td>
+              </tr></tbody>
+            </table></div>
           </section>
         </div>
 
         <section class="card chart-ranking inv-ranking" aria-label="持仓收益排行">
           <header class="inv-section-head"><h2 class="section-title">持仓收益排行</h2><span>按累计收益（含股息）</span></header>
-          <ol class="ranking-list">
-            <li v-for="(holding, index) in investments.top_holdings" :key="holding.id" class="inv-rank-row">
-              <span class="rank-index">{{ index + 1 }}</span>
-              <span class="rank-body">
-                <span class="rank-top">
-                  <span class="rank-name">{{ holding.name }} <small>{{ holding.symbol }} · {{ holding.account_name }}</small></span>
-                  <span class="rank-amount" :class="tone(holding.total_return_minor)">{{ signedMinor(holding.total_return_minor) }}</span>
-                </span>
-                <span class="rank-bar-row">
-                  <span class="rank-track"><span class="rank-fill inv-rank-fill" :class="tone(holding.total_return_minor)" :style="{ width: barWidth(holding.total_return_minor) }"></span></span>
-                  <span class="rank-share" :class="tone(holding.total_return_bp)">{{ signedBasisPoints(holding.total_return_bp) }}</span>
-                </span>
-                <span class="inv-rank-meta">市值 {{ formatMinor(holding.market_value_minor) }} · 股息率 {{ formatBasisPoints(holding.dividend_yield_bp) }}</span>
-              </span>
-            </li>
-          </ol>
+          <div class="record-table-scroll"><table class="record-table" aria-label="持仓收益排行明细">
+            <thead><tr><th>排名</th><th>标的</th><th>账户</th><th>市值</th><th>累计收益</th><th>收益率</th><th>股息率</th></tr></thead>
+            <tbody><tr v-for="(holding, index) in investments.top_holdings" :key="holding.id">
+              <td>{{ index + 1 }}</td><th scope="row">{{ holding.name }} · {{ holding.symbol }}</th><td>{{ holding.account_name }}</td>
+              <td class="record-number">{{ formatMinor(holding.market_value_minor) }}</td>
+              <td class="record-number" :class="tone(holding.total_return_minor)">{{ signedMinor(holding.total_return_minor) }}</td>
+              <td><span class="rank-bar-row" :class="tone(holding.total_return_bp)">
+                <span class="rank-track"><span class="rank-fill inv-rank-fill" :class="tone(holding.total_return_minor)" :style="{ width: barWidth(holding.total_return_minor) }"></span></span>
+                {{ signedBasisPoints(holding.total_return_bp) }}
+              </span></td>
+              <td class="record-number">{{ formatBasisPoints(holding.dividend_yield_bp) }}</td>
+            </tr></tbody>
+          </table></div>
         </section>
 
         <p class="inv-footnote">收益口径：当前在持仓位的未实现收益 + 已导入股息；不含已卖出标的的历史已实现盈亏。投资市值为导入估值快照，不是复式账余额。</p>

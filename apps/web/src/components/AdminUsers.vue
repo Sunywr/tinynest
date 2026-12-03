@@ -129,12 +129,15 @@ onMounted(load)
       <div class="form-body">
         <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
         <p v-if="loading" class="inline-notice" role="status">正在加载用户…</p>
-        <ul v-else class="editor-list">
-          <li v-for="user in users" :key="user.id" class="editor-row user-row">
-            <span class="editor-name">{{ user.username }}</span>
-            <span class="editor-tag">{{ user.role === 'admin' ? '管理员' : user.role === 'viewer' ? '只读' : '成员' }}</span>
-            <span v-if="user.status !== 'active'" class="editor-tag muted">{{ user.status }}</span>
-            <span class="editor-actions">
+        <div v-else-if="users.length" class="record-table-scroll"><table class="record-table" aria-label="用户管理记录">
+          <thead><tr><th>账号</th><th>角色</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+          <template v-for="user in users" :key="user.id">
+          <tr>
+            <th scope="row">{{ user.username }}</th>
+            <td>{{ user.role === 'admin' ? '管理员' : user.role === 'viewer' ? '只读' : '成员' }}</td>
+            <td>{{ user.status === 'active' ? '正常' : user.status }}</td>
+            <td><div class="editor-actions">
               <button type="button" class="mini-btn" :disabled="busy" @click="editProfile = user">资料</button>
               <button type="button" class="mini-btn" :disabled="busy || user.role === 'admin'"
                 @click="setRole(user, user.role === 'viewer' ? 'member' : 'viewer')">
@@ -145,16 +148,20 @@ onMounted(load)
               <button type="button" class="mini-btn danger" :disabled="busy" @click="remove(user)">
                 {{ confirmDelete === user.id ? '确认删除' : '删除' }}
               </button>
-            </span>
-            <form v-if="resetFor === user.id" class="reset-row flow-in" @submit.prevent="submitReset(user)">
+            </div></td>
+          </tr>
+          <tr v-if="resetFor === user.id"><td colspan="4">
+            <form class="reset-row flow-in" @submit.prevent="submitReset(user)">
               <label class="field-label">新密码（至少 12 位）
                 <input v-model="resetPassword.value" type="password" minlength="12" maxlength="256" required autocomplete="new-password" />
               </label>
               <button type="submit" class="mini-btn" :disabled="busy || resetPassword.value.length < 12">确认</button>
             </form>
-          </li>
-          <li v-if="!users.length" class="editor-empty">暂无用户</li>
-        </ul>
+          </td></tr>
+          </template>
+          </tbody>
+        </table></div>
+        <p v-else class="editor-empty">暂无用户</p>
       </div>
     </section>
 

@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestPropertyPlanAndPrepayment(t *testing.T) {
 	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
@@ -185,5 +188,32 @@ func TestPropertyCalibrationRebuildsFuturePayments(t *testing.T) {
 	var count int
 	if err := database.QueryRow("SELECT COUNT(*) FROM transactions").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("calibration posted a transaction: %d, %v", count, err)
+	}
+}
+
+func TestPropertySummarySeparatesLoanPrincipal(t *testing.T) {
+	item := propertyRecord{propertyInput: propertyInput{FundAsOf: "2026-11-01", Loans: []propertyLoan{
+		{Name: "商贷", Principal: 160000000, Months: 2, FirstDue: "2026-11-10", Method: "equal_payment"},
+		{Name: "公积金贷", Principal: 80000000, Months: 2, FirstDue: "2026-12-10", Method: "equal_payment"},
+		{Name: "已结清贷款", Principal: 10000, Months: 1, FirstDue: "2026-11-10", Method: "equal_payment"},
+	}}}
+	summary := summarizeProperty(item, "2026-12-03")
+	payload, err := json.Marshal(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Loans []struct {
+			Name      string `json:"name"`
+			Principal int64  `json:"principal_minor"`
+		} `json:"loans"`
+	}
+	if err := json.Unmarshal(payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Loans) != 3 || result.Loans[0].Name != "商贷" || result.Loans[1].Name != "公积金贷" ||
+		result.Loans[0].Principal != 80000000 || result.Loans[1].Principal != 80000000 ||
+		result.Loans[2].Principal != 0 || summary.Principal != 160000000 {
+		t.Fatalf("unexpected property summary: %s", payload)
 	}
 }

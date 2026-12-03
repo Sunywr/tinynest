@@ -218,31 +218,29 @@ function tailMismatch(item: StatementDetailItem): boolean {
           <label><input v-model="onlyDifferences" type="checkbox" /> 只看未匹配的消费</label>
           <details v-if="shown.unmatched_ledger?.length">
             <summary>对账 · {{ shown.unmatched_ledger.length }} 笔账本消费未匹配</summary>
-            <ul>
-              <li v-for="entry in shown.unmatched_ledger" :key="entry.id">
-                {{ entry.occurred_on }} · {{ formatMinor(entry.amount_minor) }} · {{ entry.note || '无备注' }}
-              </li>
-            </ul>
+            <div class="record-table-scroll"><table class="record-table" aria-label="未匹配的账本消费">
+              <thead><tr><th>日期</th><th>备注</th><th>金额</th></tr></thead>
+              <tbody><tr v-for="entry in shown.unmatched_ledger" :key="entry.id">
+                <td>{{ entry.occurred_on }}</td><td>{{ entry.note || '无备注' }}</td>
+                <td class="record-number">{{ formatMinor(entry.amount_minor) }}</td>
+              </tr></tbody>
+            </table></div>
           </details>
-          <ul class="detail-list" data-testid="detail-list">
-            <li v-for="item in items" :key="`${item.row_no}-${item.seq}`" class="detail-row"
-              :class="`is-${item.state}`">
-              <span class="detail-date">{{ item.txn_on || '—' }}</span>
-              <span class="detail-main">
-                <span class="detail-desc">{{ item.description || '（摘要为空）' }}</span>
-                <span class="detail-meta">
-                  {{ KIND_LABEL[item.kind] }} · {{ STATE_LABEL[item.state] }}
-                  <template v-if="item.already_imported"> · 此前已上传</template>
-                </span>
-                <span v-if="item.reason" class="detail-reason">{{ item.reason }}</span>
-              </span>
-              <span class="detail-amount" :data-tail="tailMismatch(item) ? 'mismatch' : undefined">
-                {{ formatMinor(item.amount_minor) }}
-                <em v-if="item.currency !== 'CNY'">{{ item.currency }}</em>
-              </span>
-            </li>
-            <li v-if="!items.length" class="form-hint">{{ onlyDifferences ? "没有未匹配的消费。" : "这份文件没有可识别的明细行。" }}</li>
-          </ul>
+          <div class="record-table-scroll" data-testid="detail-list">
+            <table v-if="items.length" class="record-table" aria-label="账单导入明细">
+              <thead><tr><th>交易日</th><th>摘要</th><th>类型</th><th>状态</th><th>判定原因</th><th>金额</th></tr></thead>
+              <tbody><tr v-for="item in items" :key="`${item.row_no}-${item.seq}`" :class="`is-${item.state}`">
+                <td>{{ item.txn_on || '—' }}</td><td>{{ item.description || '（摘要为空）' }}</td>
+                <td>{{ KIND_LABEL[item.kind] }}</td>
+                <td>{{ STATE_LABEL[item.state] }}<template v-if="item.already_imported"> · 此前已上传</template></td>
+                <td>{{ item.reason || '—' }}</td>
+                <td class="detail-amount record-number" :data-tail="tailMismatch(item) ? 'mismatch' : undefined">
+                  {{ formatMinor(item.amount_minor) }} <em v-if="item.currency !== 'CNY'">{{ item.currency }}</em>
+                </td>
+              </tr></tbody>
+            </table>
+            <p v-else class="form-hint">{{ onlyDifferences ? "没有未匹配的消费。" : "这份文件没有可识别的明细行。" }}</p>
+          </div>
         </template>
       </div>
     </section>

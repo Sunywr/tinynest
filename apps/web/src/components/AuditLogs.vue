@@ -33,14 +33,14 @@ onMounted(load)
       <div class="form-body">
         <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
         <p v-if="loading" class="inline-notice" role="status">正在加载审计日志…</p>
-        <ul v-else class="editor-list audit-list">
-          <li v-for="log in logs" :key="log.id" class="editor-row audit-row">
-            <span class="audit-action">{{ log.action }}</span>
-            <span class="audit-meta">{{ log.actor }} · {{ log.entity }}{{ log.entity_id ? ` #${log.entity_id}` : '' }}</span>
-            <span class="audit-time">{{ log.created_at }}</span>
-          </li>
-          <li v-if="!logs.length" class="editor-empty">暂无审计记录</li>
-        </ul>
+        <div v-else-if="logs.length" class="record-table-scroll"><table class="record-table" aria-label="审计记录">
+          <thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>对象</th></tr></thead>
+          <tbody><tr v-for="log in logs" :key="log.id">
+            <td>{{ log.created_at }}</td><th scope="row">{{ log.action }}</th><td>{{ log.actor }}</td>
+            <td>{{ log.entity }}{{ log.entity_id ? ` #${log.entity_id}` : '' }}</td>
+          </tr></tbody>
+        </table></div>
+        <p v-else class="editor-empty">暂无审计记录</p>
         <p class="form-hint">审计日志为只读，按当前家庭隔离。</p>
       </div>
     </section>

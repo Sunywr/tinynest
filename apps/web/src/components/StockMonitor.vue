@@ -500,14 +500,14 @@ function exportPositions(csv = false) {
           <ChevronDown class="stock-chevron" :size="16" aria-hidden="true" />
         </summary>
         <StockPriceTrend :detail="details[row.p.code]" />
-        <dl class="stock-metrics">
-          <div><dt>份额（底 / 动）</dt><dd>{{ quantity.format(row.p.qty) }}（{{ quantity.format(row.p.base) }} / {{ quantity.format(row.p.qty - row.p.base) }}）</dd></div>
-          <div><dt>成本 / 保本价</dt><dd>{{ amount(row.p.cost) }} / {{ amount(row.breakeven) }}</dd></div>
-          <div><dt>估计盈亏</dt><dd>{{ amount(row.pnl.p) }} · {{ percent(row.pnl.r) }}</dd></div>
-          <div><dt>常态 / TTM 股息率</dt><dd>{{ percent(row.yield) }} / {{ percent(row.ttmYield) }}</dd></div>
-          <div><dt>参考年分红</dt><dd>{{ amount(row.dividend) }} · {{ rules.dividendBasisLabel(row.p, row.d) }}</dd></div>
-          <div><dt>估值或观察区间</dt><dd>{{ row.range ? `${price(row.range.low, row.p.code)} – ${price(row.range.high, row.p.code)}` : '待核验' }}</dd></div>
-        </dl>
+        <table class="record-table" :aria-label="`${row.p.name}指标`"><tbody>
+          <tr><th scope="row">份额（底 / 动）</th><td>{{ quantity.format(row.p.qty) }}（{{ quantity.format(row.p.base) }} / {{ quantity.format(row.p.qty - row.p.base) }}）</td></tr>
+          <tr><th scope="row">成本 / 保本价</th><td>{{ amount(row.p.cost) }} / {{ amount(row.breakeven) }}</td></tr>
+          <tr><th scope="row">估计盈亏</th><td>{{ amount(row.pnl.p) }} · {{ percent(row.pnl.r) }}</td></tr>
+          <tr><th scope="row">常态 / TTM 股息率</th><td>{{ percent(row.yield) }} / {{ percent(row.ttmYield) }}</td></tr>
+          <tr><th scope="row">参考年分红</th><td>{{ amount(row.dividend) }} · {{ rules.dividendBasisLabel(row.p, row.d) }}</td></tr>
+          <tr><th scope="row">估值或观察区间</th><td>{{ row.range ? `${price(row.range.low, row.p.code)} – ${price(row.range.high, row.p.code)}` : '待核验' }}</td></tr>
+        </tbody></table>
         <p v-if="row.q" class="stock-note">{{ row.q.source }} · {{ marketTime(row.q.ts) }}</p>
         <p v-if="row.range" class="stock-note">{{ row.range.label }} · {{ row.range.basis }}</p>
         <p v-else-if="row.valuation?.gate === 'WARNING' || row.valuation?.gate === 'REJECTED'" class="stock-note">风险待复核 · {{ row.valuation.riskReasons?.join('；') }}</p>

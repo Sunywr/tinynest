@@ -139,9 +139,12 @@ onBeforeUnmount(cancelPress)
           <template v-else-if="group.income">收入 {{ formatMinor(group.income) }}</template>
         </span>
       </header>
-      <ul class="day-rows">
-        <li v-for="(tx, rowIndex) in group.items" :key="tx.id" class="tx-row" :style="{ '--i': rowIndex }">
-          <button type="button" class="tx-main" :aria-label="rowLabel(tx)"
+      <div class="day-rows">
+        <table class="record-table tx-table" aria-label="当日流水">
+          <thead><tr><th>流水与金额</th><th v-if="canWrite">操作</th></tr></thead>
+          <tbody>
+        <tr v-for="(tx, rowIndex) in group.items" :key="tx.id" class="tx-row" :style="{ '--i': rowIndex }">
+          <td><button type="button" class="tx-main" :aria-label="rowLabel(tx)"
             @click="onEdit(tx)" @pointerdown="startPress(tx)" @pointerup="cancelPress" @pointerleave="cancelPress" @pointercancel="cancelPress">
             <CategoryTile class="tx-glyph" :icon="emoji(tx)" :color="tx.category_color" :index="txIndex(tx)" :size="38" />
             <span class="tx-body">
@@ -157,15 +160,18 @@ onBeforeUnmount(cancelPress)
                 </span>
             </span>
             <span class="tx-amount" :class="amountClass(tx)">{{ amountText(tx) }}</span>
-          </button>
-          <button v-if="canWrite && tx.pfm_sync?.state === 'bill_required'" type="button" class="btn-quiet"
+          </button></td>
+          <td v-if="canWrite"><div class="tx-row-actions">
+          <button v-if="tx.pfm_sync?.state === 'bill_required'" type="button" class="btn-quiet"
             @click="emit('chooseBill', tx)">选账单</button>
-          <button v-if="canWrite" type="button" class="tx-more" :aria-label="`更多操作：${subtitle(tx) || title(tx)}`"
+          <button type="button" class="tx-more" :aria-label="`更多操作：${subtitle(tx) || title(tx)}`"
             aria-haspopup="dialog" @click.stop="openActions(tx)">
             <Ellipsis :size="18" aria-hidden="true" />
           </button>
-        </li>
-      </ul>
+          </div></td>
+        </tr>
+        </tbody></table>
+      </div>
     </section>
     <Teleport to="body">
       <dialog ref="actions" class="tx-actions card" aria-labelledby="tx-actions-title">
@@ -189,7 +195,11 @@ onBeforeUnmount(cancelPress)
 .weekday { margin-inline-start: 4px; font-weight: 500; color: var(--muted); }
 .day-total { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .day-rows { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.tx-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); }
+.tx-table { table-layout: fixed; }
+.tx-table th:last-child:not(:first-child) { width: 90px; text-align: end; }
+.tx-table td { padding: 0; }
+.tx-row-actions { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; }
+.tx-row:last-child td { border-bottom: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
   .tx-row {
@@ -201,9 +211,8 @@ onBeforeUnmount(cancelPress)
     to { opacity: 1; transform: none; }
   }
 }
-.tx-row:last-child { border-bottom: 0; }
 .tx-main {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;

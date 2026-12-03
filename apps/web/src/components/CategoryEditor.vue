@@ -163,12 +163,14 @@ onMounted(load)
         <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
         <p v-if="loading" class="inline-notice" role="status">正在加载分类…</p>
 
-        <ul v-if="!loading" :key="kind" class="editor-list flow-in">
-          <li v-for="(category, index) in visible" :key="category.id" class="editor-row" :class="{ inactive: Number(category.active) === 0 }">
-            <CategoryTile :icon="category.emoji" :color="category.color" :index="index" :size="40" />
-            <span class="editor-name">{{ category.name }}</span>
-            <span v-if="Number(category.active) === 0" class="editor-tag">已停用</span>
-            <span class="editor-actions">
+        <div v-if="!loading && visible.length" :key="kind" class="record-table-scroll flow-in"><table class="record-table" aria-label="分类管理记录">
+          <thead><tr><th>分类</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody>
+          <tr v-for="(category, index) in visible" :key="category.id" :class="{ inactive: Number(category.active) === 0 }">
+            <th scope="row"><span class="record-category"><CategoryTile :icon="category.emoji" :color="category.color" :index="index" :size="40" />
+            <span class="editor-name">{{ category.name }}</span></span></th>
+            <td>{{ Number(category.active) === 0 ? '已停用' : '启用中' }}</td>
+            <td><div class="editor-actions">
               <button type="button" class="mini-btn" :aria-label="`上移 ${category.name}`" :disabled="busy" @click="move(category, -1)">↑</button>
               <button type="button" class="mini-btn" :aria-label="`下移 ${category.name}`" :disabled="busy" @click="move(category, 1)">↓</button>
               <button type="button" class="mini-btn" :aria-label="`编辑 ${category.name}`" :disabled="busy" @click="startEdit(category)">改</button>
@@ -178,10 +180,11 @@ onMounted(load)
               <button type="button" class="mini-btn danger" :disabled="busy" @click="remove(category)">
                 {{ confirmRemove === category.id ? '确认停用' : '删除' }}
               </button>
-            </span>
-          </li>
-          <li v-if="!visible.length" class="editor-empty">这一组还没有分类</li>
-        </ul>
+            </div></td>
+          </tr>
+          </tbody>
+        </table></div>
+        <p v-else-if="!loading" class="editor-empty">这一组还没有分类</p>
 
         <button v-if="!formOpen" type="button" class="btn-primary" @click="startCreate">＋ 新建分类</button>
 

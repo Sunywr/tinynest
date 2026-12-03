@@ -141,20 +141,18 @@ onMounted(() => { void loadProjects(); void loadMonth() })
           </div>
         </form>
       </SurfaceTransition>
-      <article v-for="project in visible" :key="project.id" class="project-budget flow-in">
-        <div class="section-head">
-          <h3>{{ project.name }}</h3>
-          <button v-if="canWrite" type="button" class="btn-quiet" @click="edit(project)">编辑</button>
-        </div>
-        <progress :value="Math.min(project.spent_minor, project.amount_minor)" :max="project.amount_minor"
-          :aria-label="project.name + '预算使用进度'" />
-        <dl class="budget-figures">
-          <div><dt>预算</dt><dd>{{ formatMinor(project.amount_minor) }}</dd></div>
-          <div><dt>已用</dt><dd>{{ formatMinor(project.spent_minor) }}</dd></div>
-          <div><dt>{{ project.spent_minor > project.amount_minor ? '超出' : '剩余' }}</dt>
-            <dd>{{ formatMinor(Math.abs(project.amount_minor - project.spent_minor)) }}</dd></div>
-        </dl>
-      </article>
+      <div v-if="visible.length" class="record-table-scroll"><table class="record-table" aria-label="项目预算明细">
+        <thead><tr><th>项目</th><th>预算</th><th>已用</th><th>剩余／超出</th><th>进度</th><th v-if="canWrite">操作</th></tr></thead>
+        <tbody><tr v-for="project in visible" :key="project.id">
+          <th scope="row"><h3>{{ project.name }}</h3></th>
+          <td class="record-number">{{ formatMinor(project.amount_minor) }}</td>
+          <td class="record-number">{{ formatMinor(project.spent_minor) }}</td>
+          <td>{{ project.spent_minor > project.amount_minor ? '超出' : '剩余' }} {{ formatMinor(Math.abs(project.amount_minor - project.spent_minor)) }}</td>
+          <td><progress :value="Math.min(project.spent_minor, project.amount_minor)" :max="project.amount_minor"
+            :aria-label="project.name + '预算使用进度'" /></td>
+          <td v-if="canWrite"><button type="button" class="btn-quiet" @click="edit(project)">编辑</button></td>
+        </tr></tbody>
+      </table></div>
     </section>
     <SurfaceTransition>
       <BudgetEditor v-if="editMonthly" :month="month" @close="editMonthly = false" @saved="loadMonth()" />
@@ -169,8 +167,8 @@ onMounted(() => { void loadProjects(); void loadMonth() })
 .budget-section { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 20px; background: var(--card); }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .budget-hint, dt { margin: 0; color: var(--muted); font-size: .85rem; }
-.project-editor, .project-budget { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: var(--soft); }
-progress { width: 100%; accent-color: var(--primary-deep); }
+.project-editor { display: grid; gap: 10px; padding: 14px; border-radius: 14px; background: var(--soft); }
+progress { width: 100%; min-width: 5rem; accent-color: var(--primary-deep); }
 .budget-figures { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin: 0; }
 dd { margin: 2px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 </style>

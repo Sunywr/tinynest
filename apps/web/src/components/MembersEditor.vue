@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Check, Copy, Link2, UserRound, X } from 'lucide-vue-next'
+import { Check, Copy, Link2, X } from 'lucide-vue-next'
 import { api, type Invitation, type JoinApplication, type ManagedUser, type Member, type Role } from '../services/api'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
@@ -247,40 +247,34 @@ onMounted(load)
           <section aria-label="成员列表">
             <h3 class="inline-form-title">成员</h3>
             <p v-if="isAdmin" class="form-hint">可调整其他已加入成员的角色；管理员不能修改自己的角色。</p>
-            <ul class="editor-list">
-              <li v-for="member in members" :key="member.id" class="editor-row member-row">
-                <span class="editor-emoji" aria-hidden="true"><UserRound :size="16" /></span>
-                <span class="member-body">
-                  <span class="member-name-line">
-                    <span class="editor-name">{{ member.name }}</span>
-                    <span v-if="member.id === session.me.value?.member_id" class="editor-tag">当前</span>
-                    <span v-if="member.bound" class="editor-tag">已加入</span>
-                    <span v-else class="editor-tag muted">待邀请</span>
-                  </span>
-                  <span class="member-meta">
-                    <template v-if="member.bound">
-                      登录账号 {{ member.username }}<template v-if="!canManageRole(member)"> · {{ roleLabel(member.role) }}</template>
-                    </template>
-                    <template v-else>尚未绑定登录账号；生成邀请码后由对方注册或加入。</template>
-                  </span>
-                </span>
-                <span class="editor-actions">
+            <div v-if="members.length" class="record-table-scroll">
+              <table class="record-table" aria-label="家庭成员明细">
+                <thead><tr><th>成员</th><th>状态</th><th>账号</th><th>角色</th><th v-if="isAdmin">操作</th></tr></thead>
+                <tbody><tr v-for="member in members" :key="member.id">
+                  <th scope="row">{{ member.name }} <small v-if="member.id === session.me.value?.member_id">当前</small></th>
+                  <td>{{ member.bound ? '已加入' : '待邀请' }}</td>
+                  <td><template v-if="member.bound">登录账号 {{ member.username }}</template><template v-else>—</template></td>
+                  <td><strong v-if="member.bound && !canManageRole(member)">{{ roleLabel(member.role) }}</strong>
                   <select v-if="canManageRole(member)" class="member-role" :value="member.role || 'member'"
                     :disabled="busy" :aria-label="`${member.name} 的角色`" @change="changeRole(member, $event)">
                     <option value="admin">管理员</option>
                     <option value="member">成员</option>
                     <option value="viewer">只读</option>
                   </select>
+                    <span v-if="!member.bound">—</span>
+                  </td>
+                  <td v-if="isAdmin"><div class="editor-actions">
                   <button v-if="isAdmin && !member.bound && member.status === 'active'" type="button" class="mini-btn"
                     :disabled="busy" @click="issueForMember(member)">邀请加入</button>
                   <button v-if="isAdmin && !member.bound && member.id !== session.me.value?.member_id" type="button"
                     class="mini-btn danger" :disabled="busy" @click="removeMember(member)">
                     {{ confirmDelete === member.id ? '确认删除' : '删除' }}
                   </button>
-                </span>
-              </li>
-              <li v-if="!members.length" class="editor-empty">还没有成员</li>
-            </ul>
+                  </div></td>
+                </tr></tbody>
+              </table>
+            </div>
+            <p v-else class="editor-empty">还没有成员</p>
           </section>
 
           <form v-if="isAdmin" class="inline-form" @submit.prevent="inviteNewMember">
@@ -337,30 +331,30 @@ onMounted(load)
 
           <section v-if="isAdmin" aria-label="邀请记录">
             <h3 class="inline-form-title">待接受邀请</h3>
-            <ul class="editor-list">
-              <li v-for="invitation in invitations" :key="invitation.id" class="editor-row">
-                <span class="editor-name">{{ invitation.member_name }} → {{ invitation.target_username || '任何待审批账号' }}</span>
-                <span class="editor-tag muted">{{ invitation.expires_at.slice(0, 10) }} 截止</span>
-                <span class="editor-actions">
-                  <button type="button" class="mini-btn danger" :disabled="busy" @click="revoke(invitation)">撤销</button>
-                </span>
-              </li>
-              <li v-if="!invitations.length" class="editor-empty">暂无待接受邀请</li>
-            </ul>
+            <div v-if="invitations.length" class="record-table-scroll"><table class="record-table" aria-label="待接受邀请明细">
+              <thead><tr><th>成员</th><th>受邀账号</th><th>截止日期</th><th>操作</th></tr></thead>
+              <tbody><tr v-for="invitation in invitations" :key="invitation.id">
+                <th scope="row">{{ invitation.member_name }}</th><td>{{ invitation.target_username || '任何待审批账号' }}</td>
+                <td>{{ invitation.expires_at.slice(0, 10) }}</td>
+                <td><button type="button" class="mini-btn danger" :disabled="busy" @click="revoke(invitation)">撤销</button></td>
+              </tr></tbody>
+            </table></div>
+            <p v-else class="editor-empty">暂无待接受邀请</p>
           </section>
 
           <section v-if="isAdmin" aria-label="加入申请">
             <h3 class="inline-form-title">加入申请</h3>
-            <ul class="editor-list">
-              <li v-for="application in applications" :key="application.id" class="editor-row">
-                <span class="editor-name">{{ application.username }}（{{ application.member_name }}）</span>
-                <span class="editor-actions">
+            <div v-if="applications.length" class="record-table-scroll"><table class="record-table" aria-label="加入申请明细">
+              <thead><tr><th>账号</th><th>成员</th><th>操作</th></tr></thead>
+              <tbody><tr v-for="application in applications" :key="application.id">
+                <th scope="row">{{ application.username }}</th><td>{{ application.member_name }}</td>
+                <td><div class="editor-actions">
                   <button type="button" class="mini-btn" :disabled="busy" @click="decide(application, true)">通过</button>
                   <button type="button" class="mini-btn danger" :disabled="busy" @click="decide(application, false)">拒绝</button>
-                </span>
-              </li>
-              <li v-if="!applications.length" class="editor-empty">暂无待审批申请</li>
-            </ul>
+                </div></td>
+              </tr></tbody>
+            </table></div>
+            <p v-else class="editor-empty">暂无待审批申请</p>
           </section>
 
           <p v-if="isAdmin && !unbound.length" class="form-hint">所有成员都已绑定登录账号；新成员可通过上方邀请加入。</p>

@@ -227,17 +227,23 @@ func propertyPlan(record propertyRecord) []propertyInstallment {
 	return rows
 }
 
+type propertyLoanSummary struct {
+	Name      string `json:"name"`
+	Principal int64  `json:"principal_minor"`
+}
+
 type propertySummary struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Address         string `json:"address,omitempty"`
-	LoanCount       int    `json:"loan_count"`
-	Principal       int64  `json:"principal_minor"`
-	FundBalance     int64  `json:"fund_balance_minor"`
-	NextDue         string `json:"next_due,omitempty"`
-	NextPayment     int64  `json:"next_payment_minor"`
-	FirstCashDue    string `json:"first_cash_due,omitempty"`
-	FirstCashAmount int64  `json:"first_cash_minor"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Address         string                `json:"address,omitempty"`
+	LoanCount       int                   `json:"loan_count"`
+	Loans           []propertyLoanSummary `json:"loans"`
+	Principal       int64                 `json:"principal_minor"`
+	FundBalance     int64                 `json:"fund_balance_minor"`
+	NextDue         string                `json:"next_due,omitempty"`
+	NextPayment     int64                 `json:"next_payment_minor"`
+	FirstCashDue    string                `json:"first_cash_due,omitempty"`
+	FirstCashAmount int64                 `json:"first_cash_minor"`
 }
 
 func summarizeProperty(item propertyRecord, today string) propertySummary {
@@ -245,13 +251,19 @@ func summarizeProperty(item propertyRecord, today string) propertySummary {
 	for _, fund := range item.Funds {
 		summary.FundBalance += fund.Balance
 	}
+	summary.Loans = make([]propertyLoanSummary, len(item.Loans))
+	for index, loan := range item.Loans {
+		summary.Loans[index].Name = loan.Name
+	}
 	seen := make([]bool, len(item.Loans))
 	for _, row := range propertyPlan(item) {
 		if row.On < today {
 			continue
 		}
 		if !seen[row.Loan] {
-			summary.Principal += row.Principal + row.Remaining
+			principal := row.Principal + row.Remaining
+			summary.Loans[row.Loan].Principal = principal
+			summary.Principal += principal
 			seen[row.Loan] = true
 		}
 		if row.Cash > 0 && summary.FirstCashDue == "" {
