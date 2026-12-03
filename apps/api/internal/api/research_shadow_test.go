@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -244,5 +245,34 @@ func TestMarketProxySharesOnlyRequestedCompanyDisclosures(t *testing.T) {
 	if check("RPT_F10_FINANCE_MAINFINADATA") != "shared" || check("RPT_SHAREBONUS_DET") != "shared" ||
 		check("RPT_F10_ORG_BASICINFO") != "legacy" || direct != 1 || shared != 2 {
 		t.Fatalf("unexpected disclosure routing: direct=%d shared=%d", direct, shared)
+	}
+}
+
+func TestMarketProxyLiveDisclosureEvidence(t *testing.T) {
+	if os.Getenv("RESEARCH_LIVE_CANARY") != "1" || os.Getenv("RESEARCH_PREFER_DISCLOSURES") != "1" {
+		t.Skip("requires explicitly enabled issuer-evidence canary")
+	}
+	for _, code := range []string{"600036", "000001"} {
+		for _, report := range []string{"RPT_F10_FINANCE_MAINFINADATA", "RPT_SHAREBONUS_DET"} {
+			args := url.Values{"reportName": {report}, "filter": {"(SECURITY_CODE=\"" + code + "\")"},
+				"pageNumber": {"1"}, "pageSize": {"48"}, "sortColumns": {"REPORT_DATE"},
+				"sortTypes": {"-1"}, "columns": {"ALL"}, "source": {"WEB"}, "client": {"WEB"}}
+			target := "https://datacenter-web.eastmoney.com/api/data/v1/get?" + args.Encode()
+			recorder := httptest.NewRecorder()
+			(&API{}).handleStockMarket(recorder, httptest.NewRequest(http.MethodGet, "/?source="+url.QueryEscape(target), nil))
+			var result struct {
+				SourceID string `json:"research_source_id"`
+				Result   struct {
+					Data []struct {
+						Code string `json:"SECURITY_CODE"`
+					}
+				}
+			}
+			if recorder.Code != 200 || json.Unmarshal(recorder.Body.Bytes(), &result) != nil ||
+				result.SourceID == "" || len(result.Result.Data) == 0 || result.Result.Data[0].Code != code {
+				t.Fatalf("shared evidence not used for %s %s (status %d)", code, report, recorder.Code)
+			}
+			t.Log(code, report, result.SourceID, len(result.Result.Data))
+		}
 	}
 }
