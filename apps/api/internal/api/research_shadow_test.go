@@ -212,3 +212,37 @@ func TestMarketProxyResearchPreferredLiveCanary(t *testing.T) {
 		t.Fatal("expected a real partial quote hit and a real closed daily hit")
 	}
 }
+
+func TestMarketProxySharesOnlyRequestedCompanyDisclosures(t *testing.T) {
+	t.Setenv("RESEARCH_SHADOW_SOCKET", "/unused-in-test")
+	t.Setenv("RESEARCH_PREFER_DISCLOSURES", "1")
+	beforeMarket, beforeResearch := marketClient, researchShadowHTTP
+	t.Cleanup(func() { marketClient, researchShadowHTTP = beforeMarket, beforeResearch })
+	direct, shared := 0, 0
+	marketClient = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		direct++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("legacy"))}, nil
+	})}
+	researchShadowHTTP = &http.Client{Transport: researchTestTransport(func(r *http.Request) (*http.Response, error) {
+		shared++
+		if r.URL.Path != "/v1/research/eastmoney" || r.URL.Query().Get("code") != "600036" {
+			t.Fatalf("unexpected disclosure request: %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("shared"))}, nil
+	})}
+	check := func(report string) string {
+		params := url.Values{"reportName": {report}, "filter": {"(SECURITY_CODE=\"600036\")"},
+			"pageNumber": {"1"}, "pageSize": {"48"}, "sortColumns": {"REPORT_DATE"}, "sortTypes": {"-1"}, "columns": {"ALL"}, "source": {"WEB"}, "client": {"WEB"}}
+		source := "https://datacenter-web.eastmoney.com/api/data/v1/get?" + params.Encode()
+		recorder := httptest.NewRecorder()
+		(&API{}).handleStockMarket(recorder, httptest.NewRequest(http.MethodGet, "/?source="+url.QueryEscape(source), nil))
+		if recorder.Code != 200 {
+			t.Fatalf("unexpected proxy status %d: %s", recorder.Code, recorder.Body.String())
+		}
+		return recorder.Body.String()
+	}
+	if check("RPT_F10_FINANCE_MAINFINADATA") != "shared" || check("RPT_SHAREBONUS_DET") != "shared" ||
+		check("RPT_F10_ORG_BASICINFO") != "legacy" || direct != 1 || shared != 2 {
+		t.Fatalf("unexpected disclosure routing: direct=%d shared=%d", direct, shared)
+	}
+}

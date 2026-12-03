@@ -138,6 +138,11 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 			target.RawPath = ""
 		}
 	}
+	if body := readResearchDisclosures(r.Context(), target); len(body) != 0 {
+		slog.Info("research_disclosure_read", "source", "shared", "report", target.Query().Get("reportName"))
+		writeStockMarketResponse(w, body)
+		return
+	}
 	if body := readPilotDaily(r.Context(), target); len(body) != 0 {
 		slog.Info("research_daily_pilot", "source", "shared", "provider", "tencent")
 		writeStockMarketResponse(w, body)

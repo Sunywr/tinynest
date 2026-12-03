@@ -28,6 +28,10 @@ func pilotSecurity(symbol string) bool {
 }
 
 func readResearchMarket(ctx context.Context, route string) []byte {
+	return readResearchBody(ctx, route, 65536)
+}
+
+func readResearchBody(ctx context.Context, route string, limit int64) []byte {
 	if os.Getenv("RESEARCH_SHADOW_SOCKET") == "" {
 		return nil
 	}
@@ -43,8 +47,8 @@ func readResearchMarket(ctx context.Context, route string) []byte {
 	if resp.StatusCode != http.StatusOK {
 		return nil
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
-	if err != nil || len(body) > 65536 {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(body)) > limit {
 		return nil
 	}
 	return body
@@ -95,6 +99,31 @@ func mergeTencentWireQuotes(path string, shared map[string]string, direct []byte
 	}
 	return []byte(merged.String())
 }
+func readResearchDisclosures(ctx context.Context, target *url.URL) []byte {
+	if os.Getenv("RESEARCH_PREFER_DISCLOSURES") != "1" ||
+		target.Host != "datacenter-web.eastmoney.com" || target.Path != "/api/data/v1/get" {
+		return nil
+	}
+	query := target.Query()
+	report := query.Get("reportName")
+	filter := query.Get("filter")
+	if (report != "RPT_F10_FINANCE_MAINFINADATA" && report != "RPT_SHAREBONUS_DET") ||
+		query.Get("columns") != "ALL" || query.Get("sortTypes") != "-1" || !marketSecurity.MatchString(filter) {
+		return nil
+	}
+	code := strings.TrimSuffix(strings.TrimPrefix(filter, "(SECURITY_CODE=\""), "\")")
+	size, sizeErr := strconv.Atoi(query.Get("pageSize"))
+	page, pageErr := strconv.Atoi(query.Get("pageNumber"))
+	if sizeErr != nil || pageErr != nil || size < 1 || size > 80 || page < 1 || page > 4 {
+		return nil
+	}
+	params := url.Values{
+		"code": {code}, "report": {report}, "sort": {query.Get("sortColumns")},
+		"size": {strconv.Itoa(size)}, "page": {strconv.Itoa(page)},
+	}
+	return readResearchBody(ctx, "/v1/research/eastmoney?"+params.Encode(), 524288)
+}
+
 func readPilotDaily(ctx context.Context, target *url.URL) []byte {
 	if os.Getenv("RESEARCH_PREFER_PILOT_DAILY") != "1" || target.Host != "web.ifzq.gtimg.cn" {
 		return nil
