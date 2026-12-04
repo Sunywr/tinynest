@@ -544,7 +544,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 
 const investmentPageSize = 5
 
-func (o *investmentOverviewDTO) paginate(page int, order string) {
+func (o *investmentOverviewDTO) paginate(page int, order string, sizes ...int) {
 	items := make([]investmentPageItem, 0, o.HoldingCount)
 	for i := range o.Accounts {
 		account := &o.Accounts[i]
@@ -579,8 +579,12 @@ func (o *investmentOverviewDTO) paginate(page int, order string) {
 		}
 		return a.ID < b.ID
 	})
-	page = min(page, max(1, (len(items)+investmentPageSize-1)/investmentPageSize))
-	start := (page - 1) * investmentPageSize
-	items = items[start:min(start+investmentPageSize, len(items))]
+	size := investmentPageSize
+	if len(sizes) > 0 {
+		size = sizes[0]
+	}
+	page = min(page, max(1, (len(items)+size-1)/size))
+	start := (page - 1) * size
+	items = items[start:min(start+size, len(items))]
 	o.PageItems, o.Page = &items, page
 }

@@ -347,11 +347,11 @@
 - `GET /properties/{id}` 返回房产和逐期计划。 `PATCH /properties/{id}/funds` 按版本更新缴存及余额快照。
 - `POST /properties/{id}/prepayment` 按版本、贷款、日期、本金和重算方式试算。策略 `custom_payment` 另需 `monthly_payment_minor`（新月供本息合计），按该月供重算至结清。实际提前还款使用 `commit=true` 并提供现有现金账户 `account_id` 与支出分类 `category_id`。计划、分录和支出流水在同一事务保存，响应返回 `transaction_id`。策略 `calibrate` 使用 `commit=true`、生效日、`remaining_principal_minor` 和 `monthly_payment_minor` 重新生成后续计划，金额 `amount_minor` 为零。校准只更新计划。金额均为整数分。
 - 贷款按固定利率和整月计息，试算支持等额本息、等额本金、缩短期限和降低月供。公积金按配置顺序、余额日期和缴存日推演，银行实扣以账单为准。
-- `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回每页五条 `page_items`、实际页码及全量汇总。排序方向支持 `asc` 和 `desc`。
+- `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回默认每页五条 `page_items`、实际页码及全量汇总。可通过 `investment_page_size` 指定每页 1–50 条。排序方向支持 `asc` 和 `desc`。
 
 ## 投资流水和月度盈亏
 
-`GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（每页 20 项）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。
+`GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（默认每页 20 项，可通过 `investment_history_page_size` 指定每页 1–50 条）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。
 
 `POST /investment-transfers` 记录家庭内现金账户与证券或理财账户之间的资金划转。请求字段为 `id`（重试使用同一个 ID）、`cash_account_id`、`investment_account_id`、`direction`（`deposit` 转入投资或 `withdraw` 转回现金）、`occurred_on`、`amount_minor` 和可选的 `note`。请求成功后返回分录 `id`，两侧余额同时更新，且不计入收支。投资流水与现金账户流水均可查询划转记录。`cash_minor` 包含本地转账净额。证券账户有本地划转后，pfm 快照刷新保留现有现金基数。`monthly` 用相邻月份最新证券账户权益的变化扣除净入金，显示估值日期及账户覆盖数。
 
@@ -375,7 +375,7 @@
 
 - `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，具备账本写权限的成员可删除最新写入的本地操作。家庭成员可修改 PFM 导入记录的历史展示。
 - `POST /investment-operations` 可传 `replaces_id` 修改同一持仓最新一条本地操作，保留操作类型且使用新的请求 ID。旧分录冲正和新记录入账在同一事务中完成。历史查询通过 `editable` 标识可修改记录，从分红提醒确认的本地记录不提供修改。
-- `PATCH /investment-holdings/{id}/imported-operations/{operation}` 接受 `occurred_on`、有符号整数 `amount_minor` 和 `note`。同一家庭所有成员均可更正属于该标的的 PFM 历史行，含只读成员。更正随 PFM 源 ID 保留，适用于标的历史展示，原始投影、分录和统计口径不变。
+- `PATCH /investment-holdings/{id}/imported-operations/{operation}` 接受 `occurred_on`、有符号整数 `amount_minor` 和 `note`，可选填正整数 `trade_price_micros`（每单位成交价乘 1,000,000）和 `trade_quantity_micros`（成交数量乘 1,000,000）。旧记录的成交价和数量留空，省略参数保留原值。同一家庭所有成员均可更正属于该标的的 PFM 历史行，含只读成员。更正随 PFM 源 ID 保留，适用于标的历史展示，原始投影、分录和统计口径不变。
 - `DELETE /investment-holdings/{id}/imported-operations/{operation}` 允许同一家庭成员删除本项目投资历史中的 PFM 记录。删除标记在分页前生效，PFM 刷新后仍保留；PFM 原始记录、持仓快照和账本分录不作变更。
 - `DELETE /investment-operations/{id}` 在同一事务内删除一条本地操作：按操作类型还原持仓份额、净成本、累计股息与券商现金，冲正主分录与手续费分录（迁移 `025` 记录 `fee_entry_id` / `fee_transaction_id`，更早的操作按遗留规则找回），并复位对应分红提醒。非最新操作、已冲正、手续费结构缺失或遗留结构不满足时统一返回 409 `investment_conflict`，消息分别对应 `investment_operation_not_latest` / `investment_operation_reversed` / `investment_operation_fee` / `investment_operation_legacy`；跨家庭 ID 返回 404。
 - `GET /accounts?include=investments` 支持 `investment_q`：按持仓名称、代码或投资账户名做大小写不敏感过滤，`investment_page` / `investment_history_page` / `investment_order` 照常生效；搜索词去空格后超过 50 个字符返回 400 `invalid_request`「投资搜索词过长」。

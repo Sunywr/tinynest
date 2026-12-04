@@ -387,6 +387,7 @@ test.describe('B 记账面板', () => {
     await page.setViewportSize({ width: 1100, height: 640 })
     await gotoBills(page)
     const dialog = await openEntrySheet(page)
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width: 1100, height: 640 })
     const done = dialog.getByRole('button', { name: '完成' })
     await expect(done).toBeInViewport({ ratio: 1 })
     await dialog.evaluate(element => { element.scrollTop = element.scrollHeight })
@@ -521,7 +522,7 @@ test.describe('B 记账面板', () => {
     await expect(dialog).toHaveCount(0)
   })
 
-  test('B09 Enter 保存，桌面弹层为居中模态', async ({ page }) => {
+  test('B09 Enter 保存，桌面弹层为全屏模态', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await gotoBills(page)
     const dialog = await openEntrySheet(page)
@@ -1022,8 +1023,10 @@ test.describe('E 资产', () => {
     const credit = await ensureAccount(page.request, csrf, 'credit')
     await page.setViewportSize({ width: 390, height: 600 })
     await page.route(`**/api/v1/accounts/${cash.id}/journal?*`, route => {
-      const next = new URL(route.request().url()).searchParams.has('cursor')
-      return route.fulfill({ json: { total_pages: 2, next_cursor: next ? null : 'older', items: Array.from({ length: next ? 1 : 20 }, (_, index) => ({
+      const params = new URL(route.request().url()).searchParams
+      const next = params.get('page') === '2'
+      const limit = Number(params.get('limit'))
+      return route.fulfill({ json: { total_pages: 2, next_cursor: next ? null : 'older', items: Array.from({ length: next ? 1 : limit }, (_, index) => ({
         id: String(index), occurred_on: '2026-12-04', kind: 'expense', change_minor: -100,
       })) } })
     })
@@ -1047,7 +1050,9 @@ test.describe('E 资产', () => {
     expect(await dialog.locator('.journal-scroll').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     expect((await head.boundingBox())!.y).toBeCloseTo(before.y, 0)
     expect((await footer.boundingBox())!.y).toBeCloseTo(bottom.y, 0)
-    await footer.getByRole('button', { name: '下一页' }).click()
+    await footer.getByLabel('每页条数').selectOption('10')
+    await footer.getByLabel('跳到页码').fill('2')
+    await footer.getByRole('button', { name: '跳转' }).click()
     await expect(footer).toContainText('2 / 2 页')
     await expect(footer.getByRole('button', { name: '下一页' })).toBeDisabled()
     await page.keyboard.press('Escape')
@@ -1413,10 +1418,12 @@ test.describe('E 资产', () => {
     await operations.getByRole('button', { name: '修改' }).click()
     const importedForm = page.getByRole('dialog', { name: '修改交易记录' })
     await expect(importedForm.getByLabel('金额（元）')).toHaveValue('-123.45')
+    await importedForm.getByLabel('成交价（元）').fill('1.2345')
+    await importedForm.getByLabel('成交数量').fill('100')
     await importedForm.getByLabel('备注').fill('家庭更正')
     await importedForm.getByRole('button', { name: '保存' }).click()
     await expect(importedForm).not.toBeVisible()
-    expect(importCorrection).toEqual({ occurred_on: '2026-11-20', amount_minor: -12345, note: '家庭更正' })
+    expect(importCorrection).toEqual({ occurred_on: '2026-11-20', amount_minor: -12345, note: '家庭更正', trade_price_micros: 1234500, trade_quantity_micros: 100000000 })
     await expect.poll(() => historyRequests).toEqual(['1', '1'])
     await expect(operations).toContainText('加仓')
     await editor.getByRole('button', { name: '下一页' }).click()
@@ -2361,7 +2368,7 @@ test.describe('H 角色与视口', () => {
     expect(box?.width ?? 0).toBeLessThanOrEqual(390)
   })
 
-  test('H03 1440x900：左侧 226px 轨道导航、记账弹层居中、无横向溢出', async ({ page }) => {
+  test('H03 1440x900：左侧 226px 轨道导航、记账弹层全屏、无横向溢出', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await gotoBills(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
@@ -2371,10 +2378,7 @@ test.describe('H 角色与视口', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     const dialog = await openEntrySheet(page)
-    const box = await dialog.boundingBox()
-    expect(box?.width ?? 0).toBeLessThanOrEqual(480)
-    const centre = (box?.x ?? 0) + (box?.width ?? 0) / 2
-    expect(Math.abs(centre - 720)).toBeLessThan(60)
+    await expect.poll(() => dialog.boundingBox()).toEqual({ x: 0, y: 0, width: 1440, height: 900 })
   })
 
   test('H04 主要触控目标不小于 44x44', async ({ page }) => {

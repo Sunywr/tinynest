@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageControls from "./PageControls.vue"
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ChevronRight, X } from 'lucide-vue-next'
 import { api, type Account, type Category, type PropertyInput, type PropertyPlan, type PropertyPrepayment, type PropertySummary } from '../services/api'
@@ -40,8 +41,9 @@ const plan = computed(() => {
     ? previewRows.value.filter(row => row.on >= request.on)
     : selected.value?.plan ?? []
 })
-const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / 12)))
-const pageRows = computed(() => plan.value.slice((page.value - 1) * 12, page.value * 12))
+const pageSize = ref(12)
+const pageCount = computed(() => Math.max(1, Math.ceil(plan.value.length / pageSize.value)))
+const pageRows = computed(() => plan.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const previewSummary = computed(() => {
   const request = confirmed.value
   if (!request || !preview.value || !selected.value) return undefined
@@ -503,11 +505,7 @@ function commit() {
         </table>
       </div>
       <p v-else>{{ preview ? '试算后暂无剩余月供' : '暂无月供计划' }}</p>
-      <div v-if="pageCount > 1" class="property-actions">
-        <button class="btn-quiet" :disabled="page === 1" @click="page--">上一页</button>
-        <span>{{ page }} / {{ pageCount }}</span>
-        <button class="btn-quiet" :disabled="page === pageCount" @click="page++">下一页</button>
-      </div>
+      <PageControls :page="page" :size="pageSize" :pages="pageCount" @change="(next, size) => { page = next; pageSize = size }" />
     </div>
   </dialog>
 </template>

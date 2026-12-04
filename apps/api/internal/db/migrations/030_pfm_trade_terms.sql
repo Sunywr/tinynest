@@ -1,0 +1,2 @@
+ALTER TABLE investment_history_corrections ADD COLUMN trade_price_micros INTEGER;
+ALTER TABLE investment_history_corrections ADD COLUMN trade_quantity_micros INTEGER;

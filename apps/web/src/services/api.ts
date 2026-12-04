@@ -95,8 +95,8 @@ const put = <T = any>(p: string, body?: unknown) =>
   request<T>(p, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) })
 const del = <T = any>(p: string) => request<T>(p, { method: 'DELETE' })
 
-function holdingOperationsPath(id: string, page?: number) {
-  return '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? '?page=' + page : '')
+function holdingOperationsPath(id: string, page?: number, size = 5) {
+  return '/investment-holdings/' + encodeURIComponent(id) + '/operations' + (page ? query({ page, page_size: size === 5 ? undefined : size }) : '')
 }
 
 export function prefetchHoldingOperations(id: string, page = 1) {
@@ -114,8 +114,8 @@ export function prefetchHoldingOperations(id: string, page = 1) {
   })
 }
 
-function readHoldingOperations(id: string, page?: number) {
-  const path = holdingOperationsPath(id, page)
+function readHoldingOperations(id: string, page?: number, size = 5) {
+  const path = holdingOperationsPath(id, page, size)
   const entry = warmedHoldingPages.get(path)
   if (!entry) return get<HoldingOperations>(path)
   warmedHoldingPages.delete(path)
@@ -431,6 +431,7 @@ export type HoldingOperationRecord = {
   source: 'local' | 'pfm'
   note?: string
   editable: boolean
+  trade_price_micros?: number
   trade_quantity_micros: number
   gross_amount_minor: number
   cash_account_id?: string
@@ -457,7 +458,7 @@ export type InvestmentHoldingDetail = {
   dividends_minor: number
   last_trade_on?: string | null
 }
-export type HoldingOperations = { holding: InvestmentHoldingDetail; items: HoldingOperationRecord[]; has_more: boolean }
+export type HoldingOperations = { holding: InvestmentHoldingDetail; items: HoldingOperationRecord[]; has_more: boolean; page?: number; total_pages?: number }
 export type PropertyFund = { name: string; balance_minor: number; monthly_minor: number; deposit_day: number }
 export type PropertyPrepayment = { on: string; amount_minor: number; strategy: 'reduce_term' | 'reduce_payment' | 'custom_payment' | 'calibrate'; monthly_payment_minor?: number; remaining_principal_minor?: number }
 export type PropertyLoan = {
@@ -677,8 +678,8 @@ export const api = {
   propertyPrepayment: (id: string, body: PropertyPrepayment & { loan: number; revision: number; commit: boolean; account_id?: string; category_id?: string }) =>
     post<PropertyPlan>('/properties/' + encodeURIComponent(id) + '/prepayment', body),
   accountsWithDebt: () => get<AccountsWithDebt>('/accounts?include=credit_debt'),
-  accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc', investmentQuery = '') => get<AccountsOverview>(
-    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order : '') +
+  accountsOverview: (page?: number, order: 'asc' | 'desc' | 'dividend_desc' = 'desc', investmentQuery = '', size = 5) => get<AccountsOverview>(
+    '/accounts?include=credit_debt,investments' + (page ? '&investment_page=' + page + '&investment_order=' + order + '&investment_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   cardStatements: () => get<{ items: CardStatement[] }>('/credit-statements'),
   createStatementPlaceholder: (accountId: string, statementId: string) =>
@@ -687,8 +688,8 @@ export const api = {
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-preview`, body),
   importStatementDetails: (accountId: string, body: StatementDetailInput) =>
     post<StatementDetailSummary>(`/accounts/${encodeURIComponent(accountId)}/statement-detail-import`, body),
-  investments: (historyPage?: number, investmentQuery = '') => get<AccountsWithInvestments>('/accounts?include=investments' +
-    (historyPage ? '&investment_history_page=' + historyPage : '') +
+  investments: (historyPage?: number, investmentQuery = '', size = 20) => get<AccountsWithInvestments>('/accounts?include=investments' +
+    (historyPage ? '&investment_history_page=' + historyPage + '&investment_history_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   holdingOperations: readHoldingOperations,
   deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(
@@ -720,9 +721,9 @@ export const api = {
     patch<{ balance_minor: number; change_minor: number }>(
       `/accounts/${encodeURIComponent(id)}`, { balance_adjustment: body }, { 'Idempotency-Key': key },
     ),
-  accountJournal: (id: string, cursor?: string) =>
+  accountJournal: (id: string, page = 1, limit = 20) =>
     get<{ items: { id: string; occurred_on: string; kind?: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[]; next_cursor: string | null; total_pages?: number }>(
-      `/accounts/${encodeURIComponent(id)}/journal${query({ cursor, limit: 20 })}`,
+      `/accounts/${encodeURIComponent(id)}/journal${query({ page, limit })}`,
     ),
   transfer: (body: { from_account_id: string; to_account_id: string; amount_minor: number; discount_minor?: number; bill_period_end_on?: string; occurred_on: string; note?: string | null }, key?: string) =>
     post('/accounts/transfers', body, key ? { 'Idempotency-Key': key } : undefined),

@@ -783,27 +783,25 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
   .entry-sheet { height: min(88vh, 860px); }
 }
 
-@media (width < 1024px) {
-  .dialog-backdrop { padding: 0; }
+.dialog-backdrop, .sheet-backdrop { padding: 0; }
 
-  :root :is(dialog[open], [role="dialog"][aria-modal="true"]):not([hidden]) {
-    width: 100%;
-    height: 100dvh;
-    max-width: none;
-    max-height: none;
-    margin: 0;
-    border-radius: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    border-block-width: env(safe-area-inset-top) env(safe-area-inset-bottom);
-    border-inline-width: env(safe-area-inset-left) env(safe-area-inset-right);
-    border-style: solid;
-    border-color: var(--card);
-  }
-
-  dialog[open] { position: fixed; inset: 0; }
-  .entry-sheet .entry-categories { flex: 0 0 auto; min-height: 0; overflow: visible; }
+:root :is(dialog[open], [role="dialog"][aria-modal="true"]):not([hidden]) {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-block-width: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  border-inline-width: env(safe-area-inset-left) env(safe-area-inset-right);
+  border-style: solid;
+  border-color: var(--card);
 }
+
+dialog[open] { position: fixed; inset: 0; }
+.entry-sheet .entry-categories { flex: 0 0 auto; min-height: 0; overflow: visible; }
 
 /* ---------- mobile readability ---------- */
 /* Secondary text was tuned for the 720px desktop column; on phones the same

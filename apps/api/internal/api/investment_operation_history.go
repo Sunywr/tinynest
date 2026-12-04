@@ -16,6 +16,7 @@ type investmentHistoryEntry struct {
 	QuantityMicros int64  `json:"quantity_micros"`
 	NetCostMinor   int64  `json:"net_cost_minor"`
 	Editable       bool   `json:"editable"`
+	TradePrice     int64  `json:"trade_price_micros,omitempty"`
 	TradeQuantity  int64  `json:"trade_quantity_micros"`
 	GrossAmount    int64  `json:"gross_amount_minor"`
 	CashAccountID  string `json:"cash_account_id,omitempty"`
@@ -76,7 +77,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		detail.LastTradeOn = &value
 	}
 
-	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note, has_reminder, prior_quantity, cash_account_id
+	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note, has_reminder, prior_quantity, cash_account_id, trade_price, trade_quantity
 		FROM (
 			SELECT o.id, o.action, 'local' AS source, o.occurred_on, o.cash_minor,
 			       o.quantity_micros, o.net_cost_minor, o.sequence_no AS sort_id,
@@ -92,7 +93,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			       COALESCE((SELECT a.id FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
 			           JOIN accounts a ON a.ledger_code=l.account_code
 			           AND a.household_id=o.household_id AND a.kind='cash'
-			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id
+			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id, 0 AS trade_price, 0 AS trade_quantity
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
 			SELECT '', CASE
@@ -108,14 +109,14 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			       ELSE 'open'
 			       END,
 			       'pfm', COALESCE(c.occurred_on,h.occurred_on), COALESCE(c.amount_minor,h.amount_minor),
-			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, ''
+			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, '', COALESCE(c.trade_price_micros,0), COALESCE(c.trade_quantity_micros,0)
 			FROM investment_history h
 			LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
 			WHERE h.household_id=? AND h.account_id=? AND COALESCE(c.deleted,0)=0
 			  AND (h.dividend_holding_id=? OR h.wealth_holding_id=?)
 		) history ORDER BY occurred_on DESC, source ASC, sort_id DESC`
 	args := []any{p.HouseholdID, id, p.HouseholdID, detail.AccountID, id, id}
-	pageSize := 0
+	pageSize, totalPages, currentPage := 0, 0, 1
 	if r.URL.Query().Has("page") {
 		page, err := strconv.Atoi(r.URL.Query().Get("page"))
 		pageSize = 5
@@ -127,8 +128,20 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "invalid_page", "分页参数无效")
 			return
 		}
+		var total int
+		if err := a.DB.QueryRowContext(r.Context(), `SELECT
+          (SELECT COUNT(*) FROM investment_operations WHERE household_id=? AND holding_id=?) +
+          (SELECT COUNT(*) FROM investment_history h
+           LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
+           WHERE h.household_id=? AND h.account_id=? AND COALESCE(c.deleted,0)=0
+             AND (h.dividend_holding_id=? OR h.wealth_holding_id=?))`, args...).Scan(&total); err != nil {
+			internalErr(w, err)
+			return
+		}
+		totalPages = max(1, (total+pageSize-1)/pageSize)
+		currentPage = min(page, totalPages)
 		query += " LIMIT ? OFFSET ?"
-		args = append(args, pageSize+1, (page-1)*pageSize)
+		args = append(args, pageSize+1, (currentPage-1)*pageSize)
 	}
 	rows, err := a.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {
@@ -143,7 +156,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		var hasReminder bool
 		var priorQuantity sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.Action, &item.Source, &item.OccurredOn,
-			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note, &hasReminder, &priorQuantity, &item.CashAccountID); err != nil {
+			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note, &hasReminder, &priorQuantity, &item.CashAccountID, &item.TradePrice, &item.TradeQuantity); err != nil {
 			internalErr(w, err)
 			return
 		}
@@ -177,7 +190,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 	if hasMore {
 		items = items[:pageSize]
 	}
-	writeJSON(w, 200, map[string]any{"holding": detail, "items": items, "has_more": hasMore})
+	writeJSON(w, 200, map[string]any{"holding": detail, "items": items, "has_more": hasMore, "page": currentPage, "total_pages": totalPages})
 }
 
 // grossInvestmentAmount recovers the original amount from cash after fees.

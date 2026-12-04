@@ -101,7 +101,7 @@ func TestStatementProvidersMigrateExistingQQMailboxAndBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	applied, err := database.Migrate(ctx)
-	if err != nil || len(applied) != 19 {
+	if err != nil || len(applied) != 20 {
 		t.Fatalf("apply 011 and later to existing V2: applied=%v, err=%v", applied, err)
 	}
 	for i, version := range applied {

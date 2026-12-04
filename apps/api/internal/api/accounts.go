@@ -98,7 +98,12 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "invalid_request", "投资分页或排序参数无效")
 				return
 			}
-			overview.paginate(page, order)
+			size, ok := optionalPageSize(r, "investment_page_size", investmentPageSize)
+			if !ok {
+				writeErr(w, 400, "invalid_page", "每页条数无效")
+				return
+			}
+			overview.paginate(page, order, size)
 		}
 		if raw := r.URL.Query().Get("investment_history_page"); raw != "" {
 			page, err := strconv.Atoi(raw)
@@ -106,7 +111,12 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "invalid_request", "投资流水页码无效")
 				return
 			}
-			if err = a.investmentHistory(r.Context(), p.HouseholdID, page, overview); err != nil {
+			size, ok := optionalPageSize(r, "investment_history_page_size", 20)
+			if !ok {
+				writeErr(w, 400, "invalid_page", "每页条数无效")
+				return
+			}
+			if err = a.investmentHistory(r.Context(), p.HouseholdID, page, overview, size); err != nil {
 				internalErr(w, err)
 				return
 			}
@@ -120,6 +130,14 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		body["investments"] = overview
 	}
 	writeJSON(w, 200, body)
+}
+
+func optionalPageSize(r *http.Request, key string, fallback int) (int, bool) {
+	if !r.URL.Query().Has(key) {
+		return fallback, true
+	}
+	size, err := strconv.Atoi(r.URL.Query().Get(key))
+	return size, err == nil && size >= 1 && size <= 50
 }
 
 func nullString(v sql.NullString) any {
@@ -499,7 +517,17 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		filter = " AND (e.occurred_on,e.created_at,e.id) < (?,?,?)"
 		args = append(args, on, created, cursor)
 	}
-	args = append(args, limit+1)
+	offset := 0
+	if raw := r.URL.Query().Get("page"); raw != "" {
+		page, err := strconv.Atoi(raw)
+		if err != nil || page < 1 || r.URL.Query().Get("cursor") != "" {
+			writeErr(w, 400, "invalid_page", "流水页码无效")
+			return
+		}
+		page = min(page, max(1, (total+limit-1)/limit))
+		offset = (page - 1) * limit
+	}
+	args = append(args, limit+1, offset)
 	rows, err := a.DB.QueryContext(r.Context(), `
 		SELECT page.id,page.occurred_on,page.biz_type,page.reversal_of,page.delta,COALESCE(page.adjustment_note,t.note)
 		FROM (
@@ -509,7 +537,7 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 			FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
 			WHERE e.household_id=? AND l.account_code=?`+filter+`
 			GROUP BY e.id,e.household_id,e.biz_id,e.occurred_on,e.biz_type,e.reversal_of,e.created_at
-			ORDER BY e.occurred_on DESC,e.created_at DESC,e.id DESC LIMIT ?
+			ORDER BY e.occurred_on DESC,e.created_at DESC,e.id DESC LIMIT ? OFFSET ?
 		) page
 		LEFT JOIN transactions t ON t.household_id=page.household_id AND t.id=page.biz_id AND t.entry_id=page.id
 		ORDER BY page.occurred_on DESC,page.created_at DESC,page.id DESC`, args...)

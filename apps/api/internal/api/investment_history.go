@@ -64,8 +64,11 @@ type investmentValuation struct {
 	Total int64
 }
 
-func (a *API) investmentHistory(ctx context.Context, householdID string, page int, overview *investmentOverviewDTO) error {
-	const size = 20
+func (a *API) investmentHistory(ctx context.Context, householdID string, page int, overview *investmentOverviewDTO, sizes ...int) error {
+	size := 20
+	if len(sizes) > 0 {
+		size = sizes[0]
+	}
 	const history = `WITH history AS (
 		SELECT h.source_id AS id,a.name,h.occurred_on,
 			CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE h.kind END AS kind,

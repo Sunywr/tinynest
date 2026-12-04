@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import PageControls from "./PageControls.vue"
 import { computed, reactive, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
-import { api, idempotencyKey, prefetchHoldingOperations, request, type Account, type HoldingOperationRecord, type HoldingOperations } from '../services/api'
+import { api, idempotencyKey, request, type Account, type HoldingOperationRecord, type HoldingOperations } from '../services/api'
 import { formatBasisPoints, formatMinor, today } from '../services/format'
 
 const props = defineProps<{ canWrite: boolean; cashAccounts: Account[] }>()
@@ -10,6 +11,7 @@ const titleId = useId()
 const dialog = ref<HTMLDialogElement>()
 const loading = ref(false)
 const page = ref(1)
+const size = ref(5)
 let loadSequence = 0
 const holdingID = ref('')
 const busy = ref(false)
@@ -63,7 +65,7 @@ async function open(id: string) {
   await reload(1)
 }
 
-async function reload(nextPage = 1) {
+async function reload(nextPage = 1, pageSize = size.value) {
   const id = holdingID.value
   if (!id) return
   const sequence = ++loadSequence
@@ -71,10 +73,11 @@ async function reload(nextPage = 1) {
   issue.value = ''
   confirmDelete.value = ''
   try {
-    const result = await api.holdingOperations(id, nextPage)
+    const result = await api.holdingOperations(id, nextPage, pageSize)
     if (sequence !== loadSequence) return
     detail.value = result
-    page.value = nextPage
+    size.value = pageSize
+    page.value = result.page ?? nextPage
   } catch (e) {
     if (sequence === loadSequence) issue.value = e instanceof Error ? e.message : '持仓记录加载失败'
   } finally {
@@ -82,9 +85,6 @@ async function reload(nextPage = 1) {
   }
 }
 
-function warmPage(nextPage: number) {
-  if (holdingID.value && nextPage > 0) prefetchHoldingOperations(holdingID.value, nextPage)
-}
 
 function selectAction(next: string) {
   const value = next as 'buy' | 'sell' | 'close' | 'dividend'
@@ -269,13 +269,7 @@ defineExpose({ open })
               </tr></tbody>
             </table>
           </div>
-          <div v-if="page > 1 || detail.has_more" class="history-pages">
-            <button type="button" class="btn-quiet" :disabled="page === 1 || loading || deleting || busy"
-              @pointerenter="warmPage(page - 1)" @focus="warmPage(page - 1)" @click="reload(page - 1)">上一页</button>
-            <span>第 {{ page }} 页</span>
-            <button type="button" class="btn-quiet" :disabled="!detail.has_more || loading || deleting || busy"
-              @pointerenter="detail.has_more && warmPage(page + 1)" @focus="detail.has_more && warmPage(page + 1)" @click="reload(page + 1)">下一页</button>
-          </div>
+          <PageControls v-if="detail" :page="page" :size="size" :pages="detail.total_pages" :more="detail.has_more" :busy="busy || loading || deleting" @change="reload" />
         </section>
       </template>
     </div>

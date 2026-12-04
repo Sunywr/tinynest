@@ -21,16 +21,18 @@ func (a *API) handleChangeImportedOperation(w http.ResponseWriter, r *http.Reque
 	sourceID, idErr := strconv.ParseInt(rawID, 10, 64)
 	deleting := r.Method == http.MethodDelete
 	var in struct {
-		On     string `json:"occurred_on"`
-		Amount *int64 `json:"amount_minor"`
-		Note   string `json:"note"`
+		On       string `json:"occurred_on"`
+		Amount   *int64 `json:"amount_minor"`
+		Price    *int64 `json:"trade_price_micros"`
+		Quantity *int64 `json:"trade_quantity_micros"`
+		Note     string `json:"note"`
 	}
 	if !prefixed || idErr != nil || sourceID <= 0 {
 		writeErr(w, 404, "not_found", "导入记录不存在")
 		return
 	}
 	if !deleting && (decode(r, &in) != nil ||
-		!validDate(in.On) || in.On > a.businessDate() || in.Amount == nil || utf8.RuneCountInString(in.Note) > 2000) {
+		!validDate(in.On) || in.On > a.businessDate() || in.Amount == nil || !validImportedTradeTerm(in.Price) || !validImportedTradeTerm(in.Quantity) || utf8.RuneCountInString(in.Note) > 2000) {
 		writeErr(w, 400, "invalid_request", "请填写有效日期和金额，备注最多 2000 字")
 		return
 	}
@@ -65,16 +67,20 @@ func (a *API) handleChangeImportedOperation(w http.ResponseWriter, r *http.Reque
 			action = "investment_import_correct"
 			on, amount, note = in.On, *in.Amount, in.Note
 		}
-		statement := `INSERT INTO investment_history_corrections(household_id,source_id,occurred_on,amount_minor,note,deleted)
-			VALUES(?,?,?,?,?,?)`
+		statement := `INSERT INTO investment_history_corrections(household_id,source_id,occurred_on,amount_minor,note,deleted,trade_price_micros,trade_quantity_micros)
+			VALUES(?,?,?,?,?,?,?,?)`
 		if a.DB.IsMySQL() {
 			statement += ` AS incoming ON DUPLICATE KEY UPDATE
-				occurred_on=incoming.occurred_on,amount_minor=incoming.amount_minor,note=incoming.note,deleted=incoming.deleted`
+				occurred_on=incoming.occurred_on,amount_minor=incoming.amount_minor,note=incoming.note,deleted=incoming.deleted,
+ trade_price_micros=COALESCE(incoming.trade_price_micros,investment_history_corrections.trade_price_micros),
+ trade_quantity_micros=COALESCE(incoming.trade_quantity_micros,investment_history_corrections.trade_quantity_micros)`
 		} else {
 			statement += ` ON CONFLICT(household_id,source_id) DO UPDATE SET
-				occurred_on=excluded.occurred_on,amount_minor=excluded.amount_minor,note=excluded.note,deleted=excluded.deleted`
+				occurred_on=excluded.occurred_on,amount_minor=excluded.amount_minor,note=excluded.note,deleted=excluded.deleted,
+ trade_price_micros=COALESCE(excluded.trade_price_micros,investment_history_corrections.trade_price_micros),
+ trade_quantity_micros=COALESCE(excluded.trade_quantity_micros,investment_history_corrections.trade_quantity_micros)`
 		}
-		if _, err := tx.ExecContext(ctx, statement, p.HouseholdID, sourceID, on, amount, note, deleting); err != nil {
+		if _, err := tx.ExecContext(ctx, statement, p.HouseholdID, sourceID, on, amount, note, deleting, in.Price, in.Quantity); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p, action, "investment_history", rawID, "{}")
@@ -89,4 +95,8 @@ func (a *API) handleChangeImportedOperation(w http.ResponseWriter, r *http.Reque
 	default:
 		writeJSON(w, 200, map[string]bool{"saved": true})
 	}
+}
+
+func validImportedTradeTerm(value *int64) bool {
+	return value == nil || (*value > 0 && *value <= 9007199254740991)
 }

@@ -217,7 +217,7 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-1"
-	c.mustOK("PATCH", path, map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500, "note": "Corrected"})
+	c.mustOK("PATCH", path, map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500, "note": "Corrected", "trade_price_micros": 1250000, "trade_quantity_micros": 84000000})
 	if status, _ := c.do("PATCH", "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-3",
 		map[string]any{"occurred_on": "2026-11-03", "amount_minor": -10500}); status != 404 {
 		t.Fatalf("out-of-holding edit returned %d", status)
@@ -226,15 +226,17 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 		t.Fatalf("viewer ledger write returned %d", status)
 	}
 	// A refresh replaces raw source data. Corrections remain associated by source ID.
-	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1;
-		INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
+	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
 		SELECT id,1,'wealth','2026-11-01','wealth',-10000,'Refreshed','pfm-holding-8' FROM households`); err != nil {
 		t.Fatal(err)
 	}
 
 	data = c.mustOK("GET", "/api/v1/investment-holdings/pfm-holding-8/operations?page=1", nil)
 	first := data["items"].([]any)[0].(map[string]any)
-	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["note"] != "Corrected" || first["action"] != "open" || first["editable"] != true {
+	if first["id"] != "pfm-1" || first["cash_minor"] != float64(-10500) || first["trade_price_micros"] != float64(1250000) || first["trade_quantity_micros"] != float64(84000000) || first["note"] != "Corrected" || first["action"] != "open" || first["editable"] != true {
 		t.Fatalf("missing correction: %v", first)
 	}
 	c.mustOK("DELETE", path, nil)
@@ -245,8 +247,10 @@ func TestHoldingHistoryAllowsFamilyPFMCorrection(t *testing.T) {
 	if status, _ := c.do("DELETE", "/api/v1/investment-holdings/pfm-holding-8/imported-operations/pfm-3", nil); status != 404 {
 		t.Fatalf("out-of-holding delete returned %d", status)
 	}
-	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1;
-		INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
+	if _, err := database.Exec(`DELETE FROM investment_history WHERE source_id=1`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,wealth_holding_id)
 		SELECT id,1,'wealth','2026-11-01','wealth',-10000,'Refreshed again','pfm-holding-8' FROM households`); err != nil {
 		t.Fatal(err)
 	}

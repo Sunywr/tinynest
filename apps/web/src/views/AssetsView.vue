@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import PageControls from "../components/PageControls.vue"
 import SurfaceTransition from "../components/SurfaceTransition.vue"
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
+import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
@@ -58,6 +59,8 @@ const investmentHistoryBusy = ref(false)
 const investmentHistoryError = ref('')
 const investmentHistoryLabel = { transfer: '银证划转', security: '证券交易', wealth: '理财交易', dividend: '股息' }
 const investmentPage = ref(1)
+const investmentSize = ref(5)
+const investmentHistorySize = ref(20)
 const investmentOrder = ref<'asc' | 'desc' | 'dividend_desc'>('desc')
 const investmentQuery = ref('')
 const holdingDialog = ref<InstanceType<typeof HoldingDetailDialog>>()
@@ -77,9 +80,10 @@ const balanceAccount = ref<Account>()
 const journal = ref<JournalRow[]>([])
 const journalLoading = ref(false)
 const journalError = ref('')
-const journalCursors = ref<string[]>([])
-let journalRetryCursors: string[] = []
-const journalNext = ref<string | null>(null)
+const journalPage = ref(1)
+const journalSize = ref(20)
+let journalRetryPage = 1
+let journalRetrySize = 20
 const disableConfirm = ref(false)
 const disableBusy = ref(false)
 const disableError = ref('')
@@ -95,7 +99,7 @@ const assetsTotal = computed(() => cashTotal.value + investmentTotal.value)
 const liabilitiesTotal = computed(() => creditAccounts.value.reduce((sum, a) => sum + Math.max(-a.balance_minor, 0), 0))
 const netWorth = computed(() => assetsTotal.value - liabilitiesTotal.value)
 const investmentAccounts = computed(() => investments.value?.accounts ?? [])
-const investmentPages = computed(() => Math.max(1, Math.ceil((investments.value?.holding_count ?? 0) / 5)))
+const investmentPages = computed(() => Math.max(1, Math.ceil((investments.value?.holding_count ?? 0) / investmentSize.value)))
 const investmentHoldings = computed(() => {
   const items = investments.value?.page_items
   if (!items) return investmentAccounts.value.flatMap(account => account.holdings.map(holding =>
@@ -135,16 +139,17 @@ async function loadStatements(hasCards: boolean) {
   }
 }
 
-async function load(page = investmentPage.value, order = investmentOrder.value, query = investmentQuery.value) {
+async function load(page = investmentPage.value, order = investmentOrder.value, query = investmentQuery.value, size = investmentSize.value) {
   const seq = ++loadSeq
   loading.value = true
   error.value = ''
   try {
-    const body = await api.accountsOverview(page, order, query)
+    const body = await api.accountsOverview(page, order, query, size)
     if (seq !== loadSeq) return
     accounts.value = body.items
     plan.value = body.credit_debt
     investments.value = body.investments
+    investmentSize.value = size
     investmentPage.value = body.investments.page ?? 1
     investmentOrder.value = order
     if (investmentOpen.value && body.investments.page_items) await loadInvestmentDetails()
@@ -166,12 +171,13 @@ function openCreate() {
   formOpen.value = true
 }
 
-async function loadInvestmentDetails(page = investmentDetails.value?.history_page ?? 1) {
+async function loadInvestmentDetails(page = investmentDetails.value?.history_page ?? 1, size = investmentHistorySize.value) {
   if (investmentHistoryBusy.value) return
   investmentHistoryBusy.value = true
   investmentHistoryError.value = ''
   try {
-    investmentDetails.value = (await api.investments(page, investmentQuery.value)).investments
+    investmentDetails.value = (await api.investments(page, investmentQuery.value, size)).investments
+    investmentHistorySize.value = size
   } catch (e) {
     investmentHistoryError.value = e instanceof Error ? e.message : '投资详情加载失败'
   } finally {
@@ -293,30 +299,30 @@ function onBalanceAdjusted(balance: number) {
 function openJournal(account: Account) {
   journalFor.value = account
   journal.value = []
-  journalCursors.value = []
-  journalNext.value = null
+  journalPage.value = 1
   journalPages.value = undefined
   disableConfirm.value = false
   disableError.value = ''
   if (journalDialog.value && !journalDialog.value.open) journalDialog.value.showModal()
-  void loadJournalPage([])
+  void loadJournalPage(1)
 }
 
-async function loadJournalPage(cursors: string[]) {
-  journalRetryCursors = cursors
+async function loadJournalPage(number: number, size = journalSize.value) {
+  journalRetryPage = number
+  journalRetrySize = size
   const account = journalFor.value
   if (!account) return
   const request = ++journalRequest
   journalLoading.value = true
   journalError.value = ''
   try {
-    const page = await api.accountJournal(account.id, cursors.at(-1))
+    const page = await api.accountJournal(account.id, number, size)
     if (request === journalRequest) {
       journal.value = page.items
-      journalNext.value = page.next_cursor
       journalPages.value = page.total_pages
       if (journalScroll.value) journalScroll.value.scrollTop = 0
-      journalCursors.value = cursors
+      journalPage.value = Math.min(number, Math.max(1, page.total_pages ?? number))
+      journalSize.value = size
     }
   } catch (e) {
     if (request === journalRequest) journalError.value = e instanceof Error ? e.message : '账户流水加载失败'
@@ -452,7 +458,7 @@ onMounted(() => void load())
             </tr></tbody>
           </table></div>
         </div>
-        <div v-if="investments.page_items && (investmentPages > 1 || investmentHoldings.length > 1)"
+        <div v-if="investments.page_items"
           class="investment-list-controls">
           <div class="investment-sort-actions">
             <button type="button" class="btn-quiet investment-sort" :disabled="loading"
@@ -466,15 +472,7 @@ onMounted(() => void load())
               <ArrowDownWideNarrow :size="17" aria-hidden="true" /> 股息率从高到低
             </button>
           </div>
-          <nav v-if="investmentPages > 1" class="investment-pagination" aria-label="投资资产分页">
-            <button type="button" class="icon-btn" aria-label="上一页" :disabled="loading || investmentPage === 1"
-              @click="load(investmentPage - 1)"><ChevronLeft :size="20" aria-hidden="true" /></button>
-            <span class="investment-page-count" role="status">
-              <strong>{{ investmentPage }}</strong><span aria-hidden="true">/</span>{{ investmentPages }}
-            </span>
-            <button type="button" class="icon-btn" aria-label="下一页" :disabled="loading || investmentPage >= investmentPages"
-              @click="load(investmentPage + 1)"><ChevronRight :size="20" aria-hidden="true" /></button>
-          </nav>
+          <PageControls :page="investmentPage" :size="investmentSize" :pages="investmentPages" :busy="loading" @change="(page, size) => load(page, investmentOrder, investmentQuery, size)" />
         </div>
         <p v-if="investmentQuery && !investmentHoldings.length && investments.page_items && !loading" class="group-empty">
           没有匹配「{{ investmentQuery }}」的持仓。</p>
@@ -542,13 +540,7 @@ onMounted(() => void load())
               <td data-label="金额" class="record-number">{{ item.amount_minor > 0 ? '+' : '' }}{{ formatMinor(item.amount_minor) }}</td>
             </tr></tbody>
           </table></div>
-          <nav v-if="(investmentDetails?.history_pages ?? 0) > 1" class="investment-pagination" aria-label="投资流水分页">
-            <button type="button" class="icon-btn" aria-label="上一页" :disabled="investmentHistoryBusy || investmentDetails?.history_page === 1"
-              @click="loadInvestmentDetails((investmentDetails?.history_page ?? 1) - 1)"><ChevronLeft :size="20" /></button>
-            <span class="investment-page-count" role="status">{{ investmentDetails?.history_page }} / {{ investmentDetails?.history_pages }}</span>
-            <button type="button" class="icon-btn" aria-label="下一页" :disabled="investmentHistoryBusy || investmentDetails?.history_page === investmentDetails?.history_pages"
-              @click="loadInvestmentDetails((investmentDetails?.history_page ?? 1) + 1)"><ChevronRight :size="20" /></button>
-          </nav>
+          <PageControls v-if="investmentDetails" :page="investmentDetails.history_page ?? 1" :size="investmentHistorySize" :pages="investmentDetails.history_pages" :busy="investmentHistoryBusy" @change="loadInvestmentDetails" />
         </section>
         <StockMonitor ref="stockMonitor" v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
           :active="investmentOpen && investmentTab === 'stocks'" :details-active="investmentOpen" />
@@ -655,7 +647,7 @@ onMounted(() => void load())
       <div ref="journalScroll" class="journal-scroll">
         <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
         <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}
-          <button type="button" class="btn-quiet" @click="loadJournalPage(journalRetryCursors)">重试</button></p>
+          <button type="button" class="btn-quiet" @click="loadJournalPage(journalRetryPage, journalRetrySize)">重试</button></p>
         <div v-else-if="journal.length"><table class="record-table" aria-label="账户流水明细">
           <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
           <tbody><tr v-for="row in journal" :key="row.id">
@@ -666,13 +658,7 @@ onMounted(() => void load())
         </table></div>
         <p v-else class="group-empty">暂无账户流水</p>
       </div>
-      <footer v-if="journalPages !== undefined || journalNext || journalCursors.length" class="journal-pagination" aria-label="流水分页">
-        <button type="button" class="btn-quiet" :disabled="journalLoading || !journalCursors.length"
-          @click="loadJournalPage(journalCursors.slice(0, -1))">上一页</button>
-        <span aria-live="polite">{{ journalPages === 0 ? 0 : journalCursors.length + 1 }} / {{ journalPages ?? '—' }} 页</span>
-        <button type="button" class="btn-quiet" :disabled="journalLoading || !journalNext"
-          @click="journalNext && loadJournalPage([...journalCursors, journalNext])">下一页</button>
-      </footer>
+      <PageControls class="journal-pagination" aria-label="流水分页" v-if="journalPages !== undefined" :page="journalPage" :size="journalSize" :pages="Math.max(1, journalPages)" :busy="journalLoading" @change="loadJournalPage" />
     </dialog>
 
     <CashBalanceAdjustment v-if="balanceAccount" :account="balanceAccount"

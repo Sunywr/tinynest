@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import PageControls from "./PageControls.vue"
 import { formatMinor } from '../services/format'
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
-import { api, ApiError, idempotencyKey, prefetchHoldingOperations, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
+import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
 const props = withDefaults(defineProps<{ cashAccounts: Account[]; accounts?: InvestmentOverview['accounts']; canWrite?: boolean }>(), { canWrite: true })
@@ -13,10 +14,13 @@ const issue = ref('')
 const editingHolding = ref<InvestmentHolding>()
 const history = ref<HoldingOperations>()
 const historyPage = ref(1)
+const historySize = ref(5)
 const historyBusy = ref(false)
 const historyIssue = ref('')
 const confirmDelete = ref('')
 const replacement = ref('')
+const tradePrice = ref('')
+const importedTrade = computed(() => !!importedEdit.value && ['open', 'buy', 'sell', 'close'].includes(importedEdit.value.action))
 const importedEdit = ref<HoldingOperationRecord>()
 const importedNote = ref('')
 const editorHeading = ref<HTMLElement>()
@@ -33,7 +37,7 @@ function resetHistory() {
   confirmDelete.value = ''
 }
 
-async function loadHistory(page: number, afterDelete = false) {
+async function loadHistory(page: number, afterDelete = false, size = historySize.value) {
   const id = editingHolding.value?.id
   if (!id) return
   const requestId = ++historyRequest
@@ -41,10 +45,11 @@ async function loadHistory(page: number, afterDelete = false) {
   historyIssue.value = ''
   confirmDelete.value = ''
   try {
-    const result = await api.holdingOperations(id, page)
+    const result = await api.holdingOperations(id, page, size)
     if (requestId !== historyRequest) return
     history.value = result
-    historyPage.value = page
+    historySize.value = size
+    historyPage.value = result.page ?? page
     if (afterDelete) {
       const holding = result.holding
       form.breakEven = holding.quantity_micros
@@ -63,9 +68,6 @@ async function loadHistory(page: number, afterDelete = false) {
   }
 }
 
-function warmHistoryPage(page: number) {
-  if (editingHolding.value && page > 0) prefetchHoldingOperations(editingHolding.value.id, page)
-}
 
 async function removeOperation(item: HoldingOperationRecord) {
   if (busy.value || historyBusy.value || !item.deletable) return
@@ -204,10 +206,13 @@ function modifyOperation(item: HoldingOperationRecord) {
   if (busy.value || historyBusy.value || !item.editable) return
   confirmDelete.value = ''
   issue.value = ''
+  tradePrice.value = ''
   if (item.source === 'pfm') {
     replacement.value = ''
     importedEdit.value = item
     importedNote.value = item.note ?? ''
+    tradePrice.value = item.trade_price_micros ? (item.trade_price_micros / 1000000).toFixed(6) : ''
+    form.quantity = item.trade_quantity_micros ? (item.trade_quantity_micros / 1000000).toFixed(6) : ''
     form.date = item.occurred_on
     form.amount = (item.cash_minor / 100).toFixed(2)
     editorHeading.value?.focus()
@@ -222,9 +227,23 @@ function modifyOperation(item: HoldingOperationRecord) {
     breakEven: item.quantity_micros ? (item.net_cost_minor * 10000 / item.quantity_micros).toFixed(6) : '',
     cash: item.cash_account_id ?? '',
   })
+  if (needsQuantity.value && item.trade_quantity_micros > 0 && item.gross_amount_minor > 0) {
+    tradePrice.value = (item.gross_amount_minor * 10000 / item.trade_quantity_micros).toFixed(6)
+  }
   editorHeading.value?.focus()
 }
 
+function updateTradeAmount() {
+  try {
+    const price = scaled(tradePrice.value, 6)
+    const quantity = scaled(form.quantity, 6)
+    if (price <= 0 || quantity <= 0) return
+    const cents = (BigInt(price) * BigInt(quantity) + 5000000000n) / 10000000000n
+    form.amount = (Number(cents) / 100).toFixed(2)
+  } catch {
+    // Allow incomplete input while the user is typing.
+  }
+}
 
 function scaled(text: string, places: number): number {
   if (!/^-?\d+(\.\d+)?$/.test(text)) throw new Error('请输入有效数字')
@@ -258,6 +277,8 @@ async function save() {
       await request('/investment-holdings/' + holding + '/imported-operations/' + id, {
         method: 'PATCH', body: JSON.stringify({
           occurred_on: form.date, amount_minor: scaled(form.amount, 2), note: importedNote.value,
+          trade_price_micros: importedTrade.value && tradePrice.value ? scaled(tradePrice.value, 6) : undefined,
+          trade_quantity_micros: importedTrade.value && form.quantity ? scaled(form.quantity, 6) : undefined,
         }),
       })
       importedEdit.value = undefined
@@ -295,6 +316,10 @@ defineExpose({ edit, recordDividend })
       <template v-if="importedEdit">
         <label class="field-label">日期<input v-model="form.date" type="date" required></label>
         <label class="field-label">金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
+        <template v-if="importedTrade">
+          <label class="field-label">成交价（元）<input v-model="tradePrice" inputmode="decimal"></label>
+          <label class="field-label">成交数量<input v-model="form.quantity" inputmode="decimal"></label>
+        </template>
         <label class="field-label">备注<textarea v-model="importedNote" maxlength="2000" rows="3"></textarea></label>
         <p class="form-hint">修改适用于小家的交易历史。</p>
       </template>
@@ -325,7 +350,8 @@ defineExpose({ edit, recordDividend })
         <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
       </select></label>
       <label class="field-label">日期<input v-model="form.date" type="date" required></label>
-      <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required></label>
+      <label class="field-label" v-if="replacement && needsQuantity">成交价（元）<input v-model="tradePrice" inputmode="decimal" @input="updateTradeAmount"></label>
+      <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required @input="replacement && tradePrice && updateTradeAmount()"></label>
       <label class="field-label" v-if="needsAmount">{{ chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
       <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
       <p v-if="chargesFee" class="form-hint">交易手续费按万分之三计算，最低 ¥5.00。<span v-if="tradeFee">本笔 ¥{{ tradeFee }}</span></p>
@@ -365,11 +391,7 @@ defineExpose({ edit, recordDividend })
             </tr>
           </tbody>
         </table>
-        <div v-if="history && (historyPage > 1 || history.has_more)" class="history-pages">
-          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || historyPage === 1" @pointerenter="warmHistoryPage(historyPage - 1)" @focus="warmHistoryPage(historyPage - 1)" @click="loadHistory(historyPage - 1)">上一页</button>
-          <span>第 {{ historyPage }} 页</span>
-          <button type="button" class="btn-quiet" :disabled="busy || historyBusy || !history.has_more" @pointerenter="history.has_more && warmHistoryPage(historyPage + 1)" @focus="history.has_more && warmHistoryPage(historyPage + 1)" @click="loadHistory(historyPage + 1)">下一页</button>
-        </div>
+        <PageControls v-if="history" :page="historyPage" :size="historySize" :pages="history.total_pages" :more="history.has_more" :busy="busy || historyBusy" @change="(page, size) => loadHistory(page, false, size)" />
       </section>
       </div>
     </form>
