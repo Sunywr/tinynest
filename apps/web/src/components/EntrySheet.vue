@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
       <div class="amount-display">
         <span class="amount-currency" aria-hidden="true">¥</span>
         <input ref="amountBox" class="amount-value amount-input" type="text" inputmode="decimal"
-          autocomplete="off" enterkeyhint="done" :value="amount" :disabled="saving"
+          autocomplete="off" enterkeyhint="done" :value="amount" :disabled="loading || saving"
           :aria-label="`金额 ${display} 元`" @input="onAmountInput" @keydown.enter.prevent="save" />
       </div>
 

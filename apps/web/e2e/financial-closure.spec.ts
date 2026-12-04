@@ -2603,6 +2603,7 @@ test('credit statement reconciliation checks, corrects and supplements historica
   await expect(panel.getByText('已核对 1 / 1 笔')).toBeVisible()
   await panel.getByRole('button', { name: '更正' }).click()
   const correction = page.getByRole('dialog', { name: '更正流水' })
+  await expect(correction.getByRole('textbox', { name: /金额/ })).toHaveValue('90.00')
   await correction.getByRole('textbox', { name: /金额/ }).fill('80')
   await correction.getByRole('button', { name: '保存更正' }).click()
   await expect(row).toHaveAttribute('aria-pressed', 'false')
