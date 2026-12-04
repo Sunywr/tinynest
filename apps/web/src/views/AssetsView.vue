@@ -17,7 +17,7 @@ import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementReconciliation from '../components/StatementReconciliation.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
-import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtCard, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
+import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtCard, type CreditDebtPlan, type CreditRepaymentBill, type InvestmentOverview } from '../services/api'
 import { formatBasisPoints, formatCompactQuantity, formatDividendYield, formatMinor, dateLabel } from '../services/format'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../composables/useSession'
@@ -40,7 +40,7 @@ const error = ref('')
 const formOpen = ref(false)
 const formAccount = ref<Account | null>(null)
 const transferOpen = ref(false)
-const repayment = ref<{ card: Account; amount: number }>()
+const repayment = ref<{ card: Account; bills: CreditRepaymentBill[] }>()
 const placeholderFor = ref<CardStatement | null>(null)
 const placeholderBusy = ref(false)
 const yieldDialog = ref<InstanceType<typeof DividendYieldDialog>>()
@@ -90,10 +90,13 @@ const investmentHoldings = computed(() => {
     return account ? [{ key: holding.id, holding, account, wealth: account.kind === 'wealth' }] : []
   })
 })
+function repaymentDeadline(card: CreditDebtCard) {
+  return card.bills
+    ? card.bills[0]?.due_on ?? '9999-12-31'
+    : card.oldest_overdue_on ?? card.next_due_on ?? '9999-12-31'
+}
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
-  (a.oldest_overdue_on ?? a.next_due_on ?? '9999-12-31').localeCompare(
-    b.oldest_overdue_on ?? b.next_due_on ?? '9999-12-31',
-  )))
+  repaymentDeadline(a).localeCompare(repaymentDeadline(b))))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
 const nextDueTotal = computed(() => plan.value?.cards.reduce((total, card) =>
   total + (card.next_due_on ? card.next_due_minor : 0), 0) ?? 0)
@@ -205,10 +208,9 @@ const detailStatements = computed(() => {
 function openRepayment(card: CreditDebtCard) {
   const account = creditAccounts.value.find(item => item.id === card.account_id)
   if (!canWrite.value || !account || !cashAccounts.value.length) return
-  const dueToday = card.next_due_on === plan.value?.today ? card.next_due_minor : 0
-  const amount = card.overdue_minor + dueToday || card.next_due_minor || card.total_debt_minor - (card.unverified_debt_minor ?? 0)
+  if (!card.bills?.length) return
   debtDialog.value?.close()
-  repayment.value = { card: account, amount }
+  repayment.value = { card: account, bills: card.bills }
 }
 
 function openReconciliation(accountId: string) {
@@ -305,7 +307,6 @@ onMounted(() => void load())
     <header class="page-head">
       <div>
         <h1 class="page-title">资产</h1>
-        <p class="page-sub">净资产 = 现金 + 投资 − 负债；投资按导入市值计</p>
       </div>
       <button v-if="canWrite" type="button" class="btn-primary add-account" @click="openCreate">
         <Plus :size="17" aria-hidden="true" /> 新增账户
@@ -498,12 +499,6 @@ onMounted(() => void load())
           :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy"
           :can-repay="cashAccounts.length > 0" @repay="openRepayment"
           @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" @reconcile="openReconciliation" />
-        <p class="info-line">
-          现金与信用卡仍按复式记账；信用卡是负债账户，支出增加欠款、还款按账户转账处理。可为信用卡设置账单日与还款日，
-          页面按已入账流水估算发薪日前需准备的现金；不提供分期、利息、最低还款或自动扣款。
-          账单已出但明细没上传时，可按银行报出的应还金额生成一笔「待补明细」支出，记在还款截止日，让还款计划先把这笔现金占住；补录明细后删除这笔占位即可。
-          「上传账单明细」读取银行导出的 XLS/XLSX：只有识别为消费的行会入账，退款、还款或转入、费用利息与未识别行只记录不记账；同一行重复上传不会双计。
-        </p>
       </dialog>
     </template>
 

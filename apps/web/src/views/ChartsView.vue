@@ -43,7 +43,6 @@ const passiveCoverage = computed(() => {
 })
 const centreLabel = computed(() => (period.value === 'month' ? `本月${kindLabel.value}` : period.value === 'year' ? `本年${kindLabel.value}` : `期间${kindLabel.value}`))
 const empty = computed(() => !!summary.value && ranking.value.length === 0)
-const pageSub = computed(() => investmentView.value ? '股票月度盈亏、持仓和股息' : '看清钱花在了哪里')
 const investmentEmpty = computed(() => !!investments.value && investments.value.account_count === 0)
 const investmentTotalMinor = computed(() => investments.value?.total_market_value_minor ?? 0)
 const investmentDonut = computed<CategoryStat[]>(() => {
@@ -163,7 +162,6 @@ onMounted(() => void load())
     <header class="page-head">
       <div>
         <h1 class="page-title">图表</h1>
-        <p class="page-sub">{{ pageSub }}</p>
       </div>
       <div v-if="!investmentView" class="chart-period">
         <div class="segmented small" role="group" aria-label="统计周期">

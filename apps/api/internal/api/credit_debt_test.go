@@ -572,3 +572,42 @@ func TestCreditRepaymentAdvancesPastImportedHistory(t *testing.T) {
 		t.Fatalf("reversal should restore the overdue balance: %v", row)
 	}
 }
+
+func TestPayDesignatedCreditBill(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "指定账单", "statement_day": 5, "due_day": 23,
+	})["id"].(string)
+	cash := c.createAccount("cash", "还款现金", 30000)
+	category := c.firstCategory("expense")
+	c.createExpense(5000, "2026-09-20", category, card)
+	c.createExpense(6000, "2026-10-20", category, card)
+	c.createExpense(9000, "2026-11-20", category, card)
+	row := func() map[string]any { return findCreditCard(t, getCreditDebtPlan(t, c), card) }
+	before := row()["bills"].([]any)
+	if len(before) != 2 || before[1].(map[string]any)["start_on"] != "2026-10-06" {
+		t.Fatalf("expected two closed bills with dates: %v", before)
+	}
+	body := map[string]any{"from_account_id": cash, "to_account_id": card,
+		"bill_period_end_on": "2026-11-05", "amount_minor": 6000, "occurred_on": "2026-11-22"}
+	payment := c.mustOK("POST", "/api/v1/accounts/transfers", body)
+	bills := row()["bills"].([]any)
+	if len(bills) != 1 || bills[0].(map[string]any)["end_on"] != "2026-10-05" || c.accountBalance(cash) != 24000 {
+		t.Fatalf("targeted payment must leave the older bill open: %v", bills)
+	}
+	if status, _ := c.do("POST", "/api/v1/accounts/transfers", body); status != 400 {
+		t.Fatalf("closed bill accepted another payment: %d", status)
+	}
+	id := payment["id"].(string)
+	corrected := c.mustOK("PATCH", "/api/v1/transactions/"+id, map[string]any{"note": "仍是同一期"})
+	if bills := row()["bills"].([]any); len(bills) != 1 || bills[0].(map[string]any)["end_on"] != "2026-10-05" {
+		t.Fatalf("correction lost the selected statement: %v", bills)
+	}
+	c.mustOK("DELETE", "/api/v1/transactions/"+corrected["id"].(string), nil)
+	if len(row()["bills"].([]any)) != 2 || c.accountBalance(cash) != 30000 {
+		t.Fatal("reversal must restore the original schedule and balance")
+	}
+	journalBalanced(t, database)
+}

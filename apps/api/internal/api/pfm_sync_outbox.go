@@ -9,6 +9,7 @@ import (
 )
 
 type pfmLedgerEvent struct {
+	BillDueOn     string  `json:"bill_due_on,omitempty"`
 	Type          string  `json:"type"`
 	DiscountMinor int64   `json:"discount_minor,omitempty"`
 	AmountMinor   int64   `json:"amount_minor"`
@@ -99,6 +100,12 @@ func enqueuePFMLedgerEvent(ctx context.Context, tx *sql.Tx, householdID, operati
 	event.CategoryID, event.AccountID, event.ToAccountID = nullPtr(category), nullPtr(account), nullPtr(destination)
 	event.MemberID, event.Note = nullPtr(member), nullPtr(note)
 	if event.Type == "transfer" {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(SUBSTR(l.memo,17,10)),'')
+			FROM transactions t JOIN journal_lines l ON l.entry_id=t.entry_id
+			WHERE t.household_id=? AND t.id=? AND l.memo LIKE 'bill:%'`,
+			householdID, id).Scan(&event.BillDueOn); err != nil {
+			return err
+		}
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(l.credit_minor),0)
 			FROM transactions t JOIN journal_lines l ON l.entry_id=t.entry_id
 			WHERE t.household_id=? AND t.id=? AND l.account_code=?`,

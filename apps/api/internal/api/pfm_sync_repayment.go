@@ -28,17 +28,18 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 		return 0, errPFMSyncUnmapped
 	}
 	if requireChoice {
-		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor)
+		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor, posting.BillDueOn)
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT d.id, CAST(d.debt_amount AS CHAR),
 		CAST(ROUND(COALESCE(NULLIF(GREATEST(d.debt_per_cycle,0),0),d.debt_amount,0)*100) AS SIGNED)
 		FROM pfm.account_debt d JOIN pfm.account_debtcategory c ON c.id=d.debt_type_id
 		WHERE d.owner_id_id=? AND d.credit_card_id=? AND d.status=0
+          AND (NULLIF(?,'') IS NULL OR DATE(d.repayment_deadline)=?)
 		  AND d.id=COALESCE((SELECT b.pfm_debt_id FROM pfm_sync_bill_choices b
 			WHERE b.household_id=? AND b.transaction_id=?), d.id)
 		  AND (LOWER(COALESCE(c.name,''))='credit_card' OR c.display_name='信用卡')
 		  AND COALESCE(NULLIF(GREATEST(d.debt_per_cycle,0),0),d.debt_amount,0)>0
-		ORDER BY d.id LIMIT 2 FOR UPDATE`, card.Owner, card.ID, household, transactionID)
+		ORDER BY d.id LIMIT 2 FOR UPDATE`, card.Owner, card.ID, posting.BillDueOn, posting.BillDueOn, household, transactionID)
 	if err != nil {
 		return 0, err
 	}
@@ -50,7 +51,7 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 		if err != nil {
 			return 0, err
 		}
-		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor)
+		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor, posting.BillDueOn)
 	}
 	if err := rows.Scan(&bill, &previous, &remaining); err != nil {
 		rows.Close()
@@ -63,7 +64,7 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 		return 0, err
 	}
 	if ambiguous || posting.AmountMinor > remaining {
-		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor)
+		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor, posting.BillDueOn)
 	}
 	if posting.DiscountMinor < 0 || posting.DiscountMinor > posting.AmountMinor {
 		return 0, errPFMSyncUnsupported
@@ -133,15 +134,16 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 	return id, err
 }
 
-func pfmBillChoices(ctx context.Context, tx *sql.Tx, card pfmAccountBinding, amount int64) error {
+func pfmBillChoices(ctx context.Context, tx *sql.Tx, card pfmAccountBinding, amount int64, dueOn string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT CAST(d.id AS CHAR),
 		COALESCE(DATE_FORMAT(d.repayment_deadline,'%Y-%m-%d'),''),
 		CAST(ROUND(COALESCE(NULLIF(GREATEST(d.debt_per_cycle,0),0),d.debt_amount,0)*100) AS SIGNED)
 		FROM pfm.account_debt d JOIN pfm.account_debtcategory c ON c.id=d.debt_type_id
 		WHERE d.owner_id_id=? AND d.credit_card_id=? AND d.status=0
+          AND (NULLIF(?,'') IS NULL OR DATE(d.repayment_deadline)=?)
 		  AND (LOWER(COALESCE(c.name,''))='credit_card' OR c.display_name='信用卡')
 		  AND ROUND(COALESCE(NULLIF(GREATEST(d.debt_per_cycle,0),0),d.debt_amount,0)*100)>=?
-		ORDER BY d.repayment_deadline, d.id LIMIT 50`, card.Owner, card.ID, amount)
+		ORDER BY d.repayment_deadline, d.id LIMIT 50`, card.Owner, card.ID, dueOn, dueOn, amount)
 	if err != nil {
 		return err
 	}

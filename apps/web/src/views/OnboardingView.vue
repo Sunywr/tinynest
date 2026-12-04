@@ -107,7 +107,7 @@ function refresh() {
           <button class="btn-primary" :disabled="busy">申请加入家庭</button>
         </form>
       </template>
-      <p v-if="session.me.value?.join_pending" role="status">加入申请等待管理员审批。批准后即可使用家庭账本。</p>
+      <p v-if="session.me.value?.join_pending" role="status">加入申请待管理员审批。</p>
       <p v-if="error" class="err" role="alert">{{ error }}</p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <div class="onboarding-actions">

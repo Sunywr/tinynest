@@ -23,8 +23,8 @@ html[data-theme="cream"] {
   --green: #85a995;
   --badge: #f7e7dd;
   --radius: 21px;
-  --radius-card: 21px;
-  --shadow: 0 8px 32px rgba(118, 91, 65, .055);
+  --radius-card: 16px;
+  --shadow: none;
 
   /* Bookkeeping layout tokens (V2 module spec §2) */
   --tab-h: 56px;

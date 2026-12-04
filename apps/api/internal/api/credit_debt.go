@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"tinynest/api/internal/db"
 	"tinynest/api/internal/money"
 )
 
@@ -30,25 +31,33 @@ type creditDebtPlanResponse struct {
 	Cards              []creditDebtCard `json:"cards"`
 }
 
+type creditRepaymentBill struct {
+	StartOn     string `json:"start_on"`
+	EndOn       string `json:"end_on"`
+	DueOn       string `json:"due_on"`
+	AmountMinor int64  `json:"amount_minor"`
+}
+
 type creditDebtCard struct {
-	OldestOverdueOn     *string      `json:"oldest_overdue_on"`
-	UnverifiedDebtMinor int64        `json:"unverified_debt_minor"`
-	AccountID           string       `json:"account_id"`
-	Name                string       `json:"name"`
-	Status              string       `json:"status"`
-	Configured          bool         `json:"configured"`
-	StatementDay        *int64       `json:"statement_day"`
-	DueDay              *int64       `json:"due_day"`
-	TotalDebtMinor      int64        `json:"total_debt_minor"`
-	UnbilledMinor       int64        `json:"unbilled_minor"`
-	OverdueMinor        int64        `json:"overdue_minor"`
-	CreditBalanceMinor  int64        `json:"credit_balance_minor"`
-	CashNeededMinor     *int64       `json:"cash_needed_minor"`
-	NextDueOn           *string      `json:"next_due_on"`
-	NextDueMinor        int64        `json:"next_due_minor"`
-	NextDuePeriodStart  *string      `json:"next_due_period_start_on"`
-	NextDuePeriodEnd    *string      `json:"next_due_period_end_on"`
-	CurrentCycle        *creditCycle `json:"current_cycle"`
+	Bills               []creditRepaymentBill `json:"bills"`
+	OldestOverdueOn     *string               `json:"oldest_overdue_on"`
+	UnverifiedDebtMinor int64                 `json:"unverified_debt_minor"`
+	AccountID           string                `json:"account_id"`
+	Name                string                `json:"name"`
+	Status              string                `json:"status"`
+	Configured          bool                  `json:"configured"`
+	StatementDay        *int64                `json:"statement_day"`
+	DueDay              *int64                `json:"due_day"`
+	TotalDebtMinor      int64                 `json:"total_debt_minor"`
+	UnbilledMinor       int64                 `json:"unbilled_minor"`
+	OverdueMinor        int64                 `json:"overdue_minor"`
+	CreditBalanceMinor  int64                 `json:"credit_balance_minor"`
+	CashNeededMinor     *int64                `json:"cash_needed_minor"`
+	NextDueOn           *string               `json:"next_due_on"`
+	NextDueMinor        int64                 `json:"next_due_minor"`
+	NextDuePeriodStart  *string               `json:"next_due_period_start_on"`
+	NextDuePeriodEnd    *string               `json:"next_due_period_end_on"`
+	CurrentCycle        *creditCycle          `json:"current_cycle"`
 }
 
 type creditCycle struct {
@@ -71,14 +80,15 @@ type creditCardState struct {
 }
 
 type creditCharge struct {
-	importedHistory bool
-	bankStatement   bool
-	placeholder     bool
-	amount          money.Minor
-	occurredOn      time.Time
-	periodStart     time.Time
-	periodEnd       time.Time
-	dueOn           time.Time
+	repaymentPeriodEnd string
+	importedHistory    bool
+	bankStatement      bool
+	placeholder        bool
+	amount             money.Minor
+	occurredOn         time.Time
+	periodStart        time.Time
+	periodEnd          time.Time
+	dueOn              time.Time
 }
 
 type creditDueBucket struct {
@@ -103,15 +113,15 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 	}
 	validPayday := payday.Valid && payday.Int64 >= 1 && payday.Int64 <= 31
 
-	cards, order, err := a.loadCreditCards(ctx, householdID)
+	cards, order, err := loadCreditCards(ctx, a.DB, householdID)
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
-	if err := a.loadCreditEvents(ctx, householdID, todayText, cards); err != nil {
+	if err := loadCreditEvents(ctx, a.DB, householdID, todayText, cards); err != nil {
 		return creditDebtPlanResponse{}, err
 	}
 
-	forecasts, err := a.loadStatementForecasts(ctx, householdID, todayText)
+	forecasts, err := loadStatementForecasts(ctx, a.DB, householdID, todayText)
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
@@ -199,6 +209,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		}
 		row := creditDebtCard{
 			AccountID:           card.id,
+			Bills:               payableCreditBills(buckets, today),
 			Name:                card.name,
 			Status:              card.status,
 			Configured:          card.configured,
@@ -257,6 +268,17 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
+	scheduled, err := a.cashScheduledDues(ctx, householdID, today, horizon)
+	if err != nil {
+		return creditDebtPlanResponse{}, err
+	}
+	dues = append(dues, scheduled...)
+	sort.SliceStable(dues, func(i, j int) bool {
+		if dues[i].On == dues[j].On {
+			return dues[i].Name < dues[j].Name
+		}
+		return dues[i].On < dues[j].On
+	})
 	for _, due := range dues {
 		if due.On <= out.CashFlow.EndOn {
 			out.CashFlow.Dues = append(out.CashFlow.Dues, due)
@@ -268,8 +290,8 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 // loadCreditCards returns every non-deleted credit account, preserving creation
 // order for a stable UI. Cards without events still appear so the user can see
 // the current cycle or discover missing configuration.
-func (a *API) loadCreditCards(ctx context.Context, householdID string) (map[string]*creditCardState, []string, error) {
-	rows, err := a.DB.QueryContext(ctx, `
+func loadCreditCards(ctx context.Context, q db.Queryer, householdID string) (map[string]*creditCardState, []string, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT id,name,status,statement_day,due_day,COALESCE(owner_member_id, '')
 		FROM accounts
 		WHERE household_id=? AND kind='credit' AND status<>'deleted'
@@ -317,13 +339,14 @@ func (a *API) loadCreditCards(ctx context.Context, householdID string) (map[stri
 // therefore read from the stored bank summary instead of the card's cycle grid, so
 // the amount bills for the cycle it actually covers rather than the one the
 // deadline date happens to fall in.
-func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, cards map[string]*creditCardState) error {
-	rows, err := a.DB.QueryContext(ctx, `
+func loadCreditEvents(ctx context.Context, q db.Queryer, householdID, today string, cards map[string]*creditCardState) error {
+	rows, err := q.QueryContext(ctx, `
 		SELECT a.id,e.occurred_on,e.biz_type,
 		       COALESCE(SUM(l.credit_minor-l.debit_minor),0) AS delta_minor,
 		       MAX(p.period_start_on) AS placeholder_period_start,
 		       MAX(p.period_end_on) AS placeholder_period_end,
 		       MAX(p.due_on) AS placeholder_due_on,
+ MAX(CASE WHEN l.memo LIKE 'bill:%' THEN SUBSTR(l.memo,6,10) END) AS repayment_end,
 		       MAX(CASE WHEN t.id LIKE 'pfm-tx-%' OR (t.type='expense' AND t.created_by='pfm-sync') THEN 1 ELSE 0 END) AS imported_history
 		FROM accounts a
 		JOIN journal_lines l ON l.account_code=a.ledger_code
@@ -350,9 +373,9 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 		var accountID, occurredOn, bizType string
 		var delta int64
 		var importedHistory bool
-		var placeholderStart, placeholderEnd, placeholderDue sql.NullString
+		var placeholderStart, placeholderEnd, placeholderDue, repaymentEnd sql.NullString
 		if err := rows.Scan(&accountID, &occurredOn, &bizType, &delta,
-			&placeholderStart, &placeholderEnd, &placeholderDue, &importedHistory); err != nil {
+			&placeholderStart, &placeholderEnd, &placeholderDue, &repaymentEnd, &importedHistory); err != nil {
 			return err
 		}
 		card := cards[accountID]
@@ -396,7 +419,7 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 			card.charges = append(card.charges, charge)
 		} else {
 			card.reductions += money.Minor(-delta)
-			card.payments = append(card.payments, creditCharge{amount: money.Minor(-delta), occurredOn: on, importedHistory: importedHistory})
+			card.payments = append(card.payments, creditCharge{amount: money.Minor(-delta), occurredOn: on, importedHistory: importedHistory, repaymentPeriodEnd: repaymentEnd.String})
 		}
 	}
 	return rows.Err()
@@ -444,7 +467,7 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 		}
 		found := false
 		for i := range buckets {
-			if buckets[i].dueOn.Equal(charge.dueOn) {
+			if buckets[i].dueOn.Equal(charge.dueOn) && buckets[i].periodEnd.Equal(charge.periodEnd) {
 				buckets[i].amount += outstanding
 				buckets[i].unbilledAmount += estimated
 				buckets[i].unverifiedAmount += unverified
@@ -480,6 +503,16 @@ func allocateCreditPayments(charges, payments []creditCharge, reductions money.M
 	for _, payment := range payments {
 		unattributed -= payment.amount
 		left := payment.amount
+		if payment.repaymentPeriodEnd != "" {
+			for i := range charges {
+				charge := &charges[i]
+				if charge.periodEnd.Format(time.DateOnly) == payment.repaymentPeriodEnd {
+					offset := min(charge.amount, left)
+					charge.amount -= offset
+					left -= offset
+				}
+			}
+		}
 		if !payment.importedHistory {
 			left = applyCreditPayment(charges, left, payment.occurredOn)
 		}
@@ -502,6 +535,21 @@ func applyCreditPayment(charges []creditCharge, amount money.Minor, skipUnverifi
 		amount -= offset
 	}
 	return amount
+}
+
+func payableCreditBills(buckets []creditDueBucket, today time.Time) []creditRepaymentBill {
+	bills := []creditRepaymentBill{}
+	for _, bucket := range buckets {
+		amount := bucket.amount - bucket.unbilledAmount - bucket.unverifiedAmount
+		if amount <= 0 || bucket.periodEnd.After(today) {
+			continue
+		}
+		bills = append(bills, creditRepaymentBill{
+			StartOn: bucket.periodStart.Format(time.DateOnly), EndOn: bucket.periodEnd.Format(time.DateOnly),
+			DueOn: bucket.dueOn.Format(time.DateOnly), AmountMinor: int64(amount),
+		})
+	}
+	return bills
 }
 
 func totalCharges(card *creditCardState) money.Minor {

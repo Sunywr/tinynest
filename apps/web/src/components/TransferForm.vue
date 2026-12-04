@@ -3,18 +3,18 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ArrowRight, X } from 'lucide-vue-next'
 import DatePicker from './DatePicker.vue'
 import SmartSelect from './SmartSelect.vue'
-import { api, idempotencyKey, type Account } from '../services/api'
+import { api, idempotencyKey, type Account, type CreditRepaymentBill } from '../services/api'
 import { formatMinor, parseMinor, today } from '../services/format'
 import { useToast } from '../composables/useToast'
 
-const props = defineProps<{ accounts: Account[]; repayment?: { card: Account; amount: number } }>()
+const props = defineProps<{ accounts: Account[]; repayment?: { card: Account; bills: CreditRepaymentBill[] } }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { toast } = useToast()
 
 const busy = ref(false)
 const error = ref('')
 const form = reactive({
-  from: '', to: '', amount: props.repayment?.amount ? (props.repayment.amount / 100).toFixed(2) : '',
+  from: '', to: '', amount: '', billEnd: props.repayment?.bills[0]?.end_on ?? '',
   discount: '', date: today(), note: '',
 })
 const key = ref(idempotencyKey())
@@ -26,13 +26,18 @@ else if (props.accounts.length > 1) form.to = props.accounts[1].id
 const accountOptions = computed(() =>
   props.accounts.map(a => ({ id: a.id, name: a.name, hint: a.kind === 'credit' ? '信用卡' : '现金' })),
 )
+const selectedBill = computed(() => props.repayment?.bills.find(bill => bill.end_on === form.billEnd))
+watch(selectedBill, bill => {
+  if (bill) form.amount = (bill.amount_minor / 100).toFixed(2)
+}, { immediate: true })
 const amountMinor = computed(() => parseMinor(form.amount))
 const discountMinor = computed(() => form.discount.trim() ? parseMinor(form.discount.trim()) : 0)
 const validDiscount = computed(() => discountMinor.value !== null && discountMinor.value >= 0 &&
   discountMinor.value <= (amountMinor.value ?? 0))
 const sameAccount = computed(() => !!form.from && form.from === form.to)
 const canSubmit = computed(() => !busy.value && !!form.from && !!form.to && !sameAccount.value
-  && !!amountMinor.value && amountMinor.value > 0 && validDiscount.value)
+  && !!amountMinor.value && amountMinor.value > 0 && validDiscount.value
+  && (!props.repayment || !!selectedBill.value && amountMinor.value <= selectedBill.value.amount_minor))
 
 async function submit() {
   if (!canSubmit.value) return
@@ -44,6 +49,7 @@ async function submit() {
       to_account_id: form.to,
       amount_minor: amountMinor.value as number,
       discount_minor: props.repayment ? discountMinor.value ?? 0 : undefined,
+      bill_period_end_on: selectedBill.value?.end_on,
       occurred_on: form.date,
       note: form.note.trim() || (props.repayment ? '信用卡还款' : null),
     }, key.value)
@@ -66,8 +72,6 @@ async function submit() {
         <button type="button" class="icon-btn" aria-label="关闭表单" :disabled="busy" @click="emit('close')"><X :size="20" /></button>
       </header>
       <div class="form-body">
-        <p v-if="repayment" class="form-hint">请在付款后登记还款与实际使用的优惠。</p>
-        <p v-else class="form-hint">转账只在账户之间移动资金，不计入收入或支出。信用卡还款请用「现金账户 → 信用卡」方向。</p>
         <div class="form-row">
           <span class="field-label">{{ repayment ? '付款账户' : '从账户' }}</span>
           <SmartSelect v-model="form.from" :options="accountOptions" placeholder="选择转出账户" :disabled="busy" />
@@ -78,6 +82,14 @@ async function submit() {
           <strong v-if="repayment">{{ repayment.card.name }}</strong>
           <SmartSelect v-else v-model="form.to" :options="accountOptions" placeholder="选择转入账户" :disabled="busy" />
         </div>
+        <label v-if="repayment" class="field-label">指定账单
+          <select v-model="form.billEnd" :disabled="busy">
+            <option v-for="bill in repayment.bills" :key="bill.end_on" :value="bill.end_on">
+              {{ bill.start_on }} 至 {{ bill.end_on }} · {{ formatMinor(bill.amount_minor) }}
+            </option>
+          </select>
+        </label>
+        <p v-if="selectedBill" class="form-hint">{{ selectedBill.due_on }} 到期</p>
         <label class="field-label">{{ repayment ? '还款金额（元）' : '金额（元）' }}
           <input v-model="form.amount" inputmode="decimal" placeholder="0.00" :disabled="busy" />
         </label>
@@ -89,8 +101,9 @@ async function submit() {
           <p v-if="validDiscount && amountMinor" class="form-hint">现金实付 {{ formatMinor(amountMinor - (discountMinor ?? 0)) }}</p>
         </template>
         <p v-if="form.amount && (!amountMinor || amountMinor <= 0)" class="inline-error" role="alert">请输入正确的金额</p>
+        <p v-if="selectedBill && amountMinor && amountMinor > selectedBill.amount_minor" class="inline-error" role="alert">金额超过账单剩余应还</p>
         <p v-if="sameAccount" class="inline-error" role="alert">转出与转入账户不能相同</p>
-        <div class="form-row">
+        <div v-if="!repayment" class="form-row">
           <span class="field-label">日期</span>
           <DatePicker v-model="form.date" :max="today()" />
         </div>
@@ -104,7 +117,7 @@ async function submit() {
             {{ repayment ? (busy ? '记账中…' : '确认还款') : (busy ? '转账中…' : '确认转账') }}
           </button>
         </div>
-        <p class="form-hint">可用余额：{{ accounts.map(a => `${a.name} ${formatMinor(a.balance_minor)}`).join(' · ') }}</p>
+
       </div>
     </section>
   </div>

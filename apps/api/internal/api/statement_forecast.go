@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"tinynest/api/internal/db"
 	"tinynest/api/internal/money"
 )
 
@@ -12,8 +13,8 @@ type statementForecast struct {
 	amount          money.Minor
 }
 
-func (a *API) loadStatementForecasts(ctx context.Context, householdID, today string) (map[string]statementForecast, error) {
-	rows, err := a.DB.QueryContext(ctx, `
+func loadStatementForecasts(ctx context.Context, q db.Queryer, householdID, today string) (map[string]statementForecast, error) {
+	rows, err := q.QueryContext(ctx, `
  SELECT s.account_id, COALESCE(s.period_start_on,s.period_end_on), s.period_end_on, s.due_on, s.amount_due_minor
  FROM card_statements s
  WHERE s.household_id=? AND s.currency='CNY' AND s.period_end_on<=? AND s.due_on IS NOT NULL
@@ -53,17 +54,24 @@ func (a *API) loadStatementForecasts(ctx context.Context, householdID, today str
 func useBankDeadline(card *creditCardState, bill statementForecast) {
 	for i := range card.charges {
 		charge := &card.charges[i]
-		inPeriod := !charge.occurredOn.Before(bill.start) && !charge.occurredOn.After(bill.end)
+		inPeriod := !charge.occurredOn.Before(bankPeriodStart(card, bill)) && !charge.occurredOn.After(bill.end)
 		if !charge.placeholder && (charge.periodEnd.Equal(bill.end) || inPeriod) {
-			charge.dueOn = bill.due
+			charge.periodStart, charge.periodEnd, charge.dueOn = bankPeriodStart(card, bill), bill.end, bill.due
 		}
 	}
+}
+
+func bankPeriodStart(card *creditCardState, bill statementForecast) time.Time {
+	if bill.start.Equal(bill.end) && card.configured {
+		return previousStatementClose(bill.end, card.statementDay).AddDate(0, 0, 1)
+	}
+	return bill.start
 }
 
 func forecastCreditCard(card *creditCardState, bill statementForecast) creditCardState {
 	projected := *card
 	projected.charges = []creditCharge{{
-		bankStatement: true, amount: bill.amount, occurredOn: bill.end, periodStart: bill.start, periodEnd: bill.end, dueOn: bill.due,
+		bankStatement: true, amount: bill.amount, occurredOn: bill.end, periodStart: bankPeriodStart(card, bill), periodEnd: bill.end, dueOn: bill.due,
 	}}
 	for _, charge := range card.charges {
 		if charge.occurredOn.After(bill.end) && (!charge.placeholder || charge.periodEnd.After(bill.end)) {
@@ -73,7 +81,7 @@ func forecastCreditCard(card *creditCardState, bill statementForecast) creditCar
 	projected.reductions = 0
 	projected.payments = nil
 	for _, payment := range card.payments {
-		if payment.occurredOn.After(bill.end) {
+		if payment.occurredOn.After(bill.end) || payment.repaymentPeriodEnd == bill.end.Format(time.DateOnly) {
 			projected.reductions += payment.amount
 			projected.payments = append(projected.payments, payment)
 		}

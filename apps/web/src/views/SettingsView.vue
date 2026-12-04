@@ -41,7 +41,6 @@ async function profileSaved(message: string) {
       <button type="button" class="icon-btn" aria-label="返回我的" @click="back"><ArrowLeft :size="20" /></button>
       <div>
         <h1 class="page-title">邮箱与密码</h1>
-        <p class="page-sub">账号安全与邮件通知</p>
       </div>
     </header>
 

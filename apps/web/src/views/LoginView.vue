@@ -133,7 +133,7 @@ onBeforeUnmount(() => {
       <button type="button" class="dialog-close" aria-label="关闭登录" @click="emit('close')">×</button>
       <img src="/icons/tinynest-original.png" alt="" class="dialog-logo" />
       <h2 id="login-title">{{ mode === 'join' ? '加入家庭' : '欢迎回家' }}</h2>
-      <p id="login-desc">{{ mode === 'join' ? '使用已注册但尚未加入本家庭的账号与邀请码提交申请。' : mode === 'register' ? '注册后即可登录，验证邮箱后可创建或加入家庭。' : '登录后继续使用小家。' }}</p>
+      <p id="login-desc">{{ mode === 'join' ? '使用账号和邀请码申请加入。' : mode === 'register' ? '验证邮箱后可创建或加入家庭。' : '登录小家。' }}</p>
 
       <PasswordRecovery v-if="mode === 'recover'" class="flow-in" @close="switchMode('login')" />
 

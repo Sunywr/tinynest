@@ -44,19 +44,22 @@ func (a *API) lookupReplay(r *http.Request, householdID, key string) (string, er
 
 // transactionValues is one fully-resolved "流水" row (used by POST and PATCH).
 type transactionValues struct {
-	BudgetID    *string
-	Type        string
-	Amount      money.Minor
-	Discount    money.Minor
-	OccurredOn  string
-	CategoryID  *string
-	AccountID   *string
-	ToAccountID *string
-	MemberID    *string
-	Note        *string
+	BillPeriodEnd string
+	BillDueOn     string
+	BudgetID      *string
+	Type          string
+	Amount        money.Minor
+	Discount      money.Minor
+	OccurredOn    string
+	CategoryID    *string
+	AccountID     *string
+	ToAccountID   *string
+	MemberID      *string
+	Note          *string
 }
 
 type transferInput struct {
+	BillPeriodEnd string
 	FromAccountID string
 	ToAccountID   string
 	Amount        money.Minor
@@ -113,9 +116,13 @@ func (a *API) buildTransactionEntry(ctx context.Context, q db.Queryer, household
 		}
 		if to.Kind == "credit" {
 			// Repayment of a credit account: 借 信用卡欠款 / 贷 现金.
-			return ledger.RepayCreditWithDiscount(c, from.ID, to.ID, v.Amount, v.Discount)
+			entry, err := ledger.RepayCreditWithDiscount(c, from.ID, to.ID, v.Amount, v.Discount)
+			if err == nil && v.BillPeriodEnd != "" {
+				entry.Lines[0].Memo = "bill:" + v.BillPeriodEnd + ":" + v.BillDueOn
+			}
+			return entry, err
 		}
-		if v.Discount != 0 {
+		if v.Discount != 0 || v.BillPeriodEnd != "" {
 			return nil, errors.New("优惠仅适用于信用卡还款")
 		}
 		return ledger.Transfer(c, from.ID, to.ID, v.Amount)
@@ -179,15 +186,25 @@ func (a *API) saveTransfer(r *http.Request, tx *sql.Tx, p Principal, in transfer
 	if err := a.validateMemberInput(r, tx, p.HouseholdID, in.MemberID); err != nil {
 		return err
 	}
+	var dueOn string
+	if in.BillPeriodEnd != "" {
+		var err error
+		dueOn, err = a.validateRepaymentBill(r.Context(), tx, p.HouseholdID, in)
+		if err != nil {
+			return err
+		}
+	}
 	values := transactionValues{
-		Type:        "transfer",
-		Amount:      in.Amount,
-		Discount:    in.Discount,
-		OccurredOn:  in.OccurredOn,
-		AccountID:   &in.FromAccountID,
-		ToAccountID: &in.ToAccountID,
-		MemberID:    in.MemberID,
-		Note:        in.Note,
+		BillDueOn:     dueOn,
+		BillPeriodEnd: in.BillPeriodEnd,
+		Type:          "transfer",
+		Amount:        in.Amount,
+		Discount:      in.Discount,
+		OccurredOn:    in.OccurredOn,
+		AccountID:     &in.FromAccountID,
+		ToAccountID:   &in.ToAccountID,
+		MemberID:      in.MemberID,
+		Note:          in.Note,
 	}
 	entry, err := a.buildTransactionEntry(r.Context(), tx, p.HouseholdID, values, txID, entryID)
 	if err != nil {
@@ -762,6 +779,14 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.Type == "transfer" {
 			values.CategoryID = nil
+			if row.ToAccountID.Valid && values.ToAccountID != nil && *values.ToAccountID == row.ToAccountID.String {
+				if err := tx.QueryRowContext(r.Context(), `SELECT COALESCE(MAX(SUBSTR(l.memo,6,10)),''),COALESCE(MAX(SUBSTR(l.memo,17,10)),'')
+					FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+					WHERE e.household_id=? AND e.id=? AND l.memo LIKE 'bill:%'`,
+					p.HouseholdID, row.EntryID).Scan(&values.BillPeriodEnd, &values.BillDueOn); err != nil {
+					return err
+				}
+			}
 			if err := tx.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(l.credit_minor),0)
 				FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
 				WHERE e.household_id=? AND e.id=? AND l.account_code=?`,
@@ -781,6 +806,13 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		reversalID := newID("je")
 		if err := a.reversePosted(r.Context(), tx, p, row, reversalID); err != nil {
 			return err
+		}
+		if values.BillPeriodEnd != "" {
+			if _, err := a.validateRepaymentBill(r.Context(), tx, p.HouseholdID, transferInput{
+				ToAccountID: *values.ToAccountID, Amount: values.Amount, BillPeriodEnd: values.BillPeriodEnd,
+			}); err != nil {
+				return err
+			}
 		}
 		if err := db.SaveEntry(r.Context(), tx, replacement, p.HouseholdID, "", p.Username); err != nil {
 			return err

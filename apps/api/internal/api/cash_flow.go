@@ -13,6 +13,7 @@ type cashHistoryPoint struct {
 }
 
 type cashDue struct {
+	Kind          string `json:"kind,omitempty"`
 	OwnerMemberID string `json:"owner_member_id"`
 	Unbilled      bool   `json:"unbilled"`
 	Name          string `json:"name"`

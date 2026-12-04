@@ -41,7 +41,7 @@ const accountId = computed({
 })
 const visibleAccountIds = computed(() => new Set(visibleAccounts.value.map(item => item.id)))
 const dues = computed(() => props.trend.dues.filter(due =>
-  (allMembers.value || due.owner_member_id === props.memberId) &&
+  (allMembers.value || due.kind === 'mortgage' || due.owner_member_id === props.memberId) &&
   (includeUnbilled.value || !due.unbilled)).sort((a, b) => a.on.localeCompare(b.on)))
 const points = computed(() => {
   const changes = new Map<string, number>()
@@ -101,9 +101,8 @@ function selectPoint(event: PointerEvent) {
       <label v-if="memberId"><input v-model="allMembers" type="checkbox" @change="selectedDay = ''"> 所有人</label>
       <label><input v-model="includeUnbilled" type="checkbox"> 计入最新未出账单</label>
     </div>
-    <p class="trend-note">近 30 天至 {{ trend.end_on }} · 工资按已入账流水计入，信用卡按到期日扣除</p>
-    <p v-if="account" class="trend-note">以所选账户的余额推算当前成员范围内的全部到期款。</p>
-    <p v-if="unconfigured" class="trend-note">家庭有 {{ unconfigured }} 张卡缺少还款计划所需信息，预测可能低估支出。</p>
+    <p class="trend-note">预测至 {{ trend.end_on }} · 信用卡、房贷实付、现金保费</p>
+    <p v-if="unconfigured" class="trend-note">{{ unconfigured }} 张卡未配置还款计划</p>
     <p v-if="lowest" class="minimum" :class="{ deficit: lowest.balance < 0 }">
       最低预计余额 <strong>{{ formatMinor(lowest.balance) }}</strong> · {{ lowest.on }}
       <span v-if="lowest.balance < 0"> · 资金缺口</span>
@@ -120,7 +119,7 @@ function selectPoint(event: PointerEvent) {
     <div v-if="focus" class="timeline">
       <span>{{ trend.start_on.slice(5) }}</span>
       <span>今天 {{ today.slice(5) }}</span>
-      <span v-if="!account">{{ trend.end_on.slice(5) }}</span>
+      <span>{{ trend.end_on.slice(5) }}</span>
     </div>
     <label v-if="focus" class="day-picker">
       <span>{{ focus.on }} · {{ focus.on >= today ? '预计余额' : '记账余额' }} <strong>{{ formatMinor(focus.balance) }}</strong></span>
@@ -128,7 +127,7 @@ function selectPoint(event: PointerEvent) {
         :aria-valuetext="`${focus.on} ${formatMinor(focus.balance)}`"
         @input="selectedDay = points[Number(($event.target as HTMLInputElement).value)].on">
     </label>
-    <p class="trend-note legend"><span>实线 记账余额</span><span v-if="!account">虚线 到期款推算</span><span>横虚线 零余额</span></p>
+    <p class="trend-note legend"><span>实线 记账余额</span><span>虚线 预计余额</span><span>横虚线 零余额</span></p>
     <details v-if="dues.length">
       <summary>查看还款明细</summary>
       <ul>

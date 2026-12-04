@@ -503,6 +503,7 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		FromAccountID string  `json:"from_account_id"`
 		DiscountMinor int64   `json:"discount_minor"`
+		BillPeriodEnd string  `json:"bill_period_end_on"`
 		ToAccountID   string  `json:"to_account_id"`
 		AmountMinor   int64   `json:"amount_minor"`
 		OccurredOn    string  `json:"occurred_on"`
@@ -521,14 +522,19 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_amount", "优惠金额须在零与还款金额之间")
 		return
 	}
-	if in.DiscountMinor > 0 && in.OccurredOn > a.businessToday().Format("2006-01-02") {
-		writeErr(w, 400, "invalid_request", "优惠还款日期不能晚于今天")
+	if (in.DiscountMinor > 0 || in.BillPeriodEnd != "") && in.OccurredOn > a.businessDate() {
+		writeErr(w, 400, "invalid_request", "还款日期不能晚于今天")
 		return
 	}
 	key := idempotencyKey(r)
 	txID, entryID := newID("tx"), newID("je")
 	var replayID string
 	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
+		if in.BillPeriodEnd != "" {
+			if err := a.lockRepaymentCard(r.Context(), tx, p.HouseholdID, in.ToAccountID); err != nil {
+				return err
+			}
+		}
 		if key != "" {
 			existing, err := findReplayedTransaction(r, tx, p.HouseholdID, key)
 			if err != nil {
@@ -551,6 +557,7 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 			ToAccountID:   in.ToAccountID,
 			Amount:        amount,
 			Discount:      money.Minor(in.DiscountMinor),
+			BillPeriodEnd: in.BillPeriodEnd,
 			OccurredOn:    in.OccurredOn,
 			Note:          &note,
 			Key:           key,

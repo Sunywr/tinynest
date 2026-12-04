@@ -112,7 +112,7 @@ async function profileSaved() {
     <header class="page-head">
       <div>
         <h1 class="page-title">我的</h1>
-        <p class="page-sub">{{ session.household.value?.name || '我的小家' }} · 家庭账本</p>
+        <p class="page-sub">{{ session.household.value?.name || '我的小家' }}</p>
       </div>
     </header>
 

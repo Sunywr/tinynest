@@ -107,7 +107,7 @@ onMounted(() => { void loadProjects(); void loadMonth() })
         <h2 id="monthly-heading">月度预算</h2>
         <input :value="month" type="month" aria-label="预算月份" :disabled="monthLoading" :aria-busy="monthLoading" @change="changeMonth" />
       </div>
-      <p class="budget-hint">当月所有支出自动计入，包括已关联项目的支出。</p>
+      <p class="budget-hint">本月全部支出</p>
       <p v-if="monthLoading" class="budget-hint" role="status">正在读取月度预算…</p>
       <p v-if="monthError" class="inline-error" role="alert">{{ monthError }}</p>
       <BudgetBar :budget="monthly" :spent-minor="monthly?.spent_minor ?? 0"
@@ -119,7 +119,7 @@ onMounted(() => { void loadProjects(); void loadMonth() })
         <h2 id="projects-heading">项目预算</h2>
         <button v-if="canWrite" class="btn-primary" type="button" @click="edit()">新增项目</button>
       </div>
-      <p class="budget-hint">仅统计已关联的支出，可跨月累计。</p>
+      <p class="budget-hint">累计关联支出</p>
       <SmartSelect v-if="projects.length" v-model="selection" :options="options" placeholder="搜索项目预算" />
       <p v-if="error" class="inline-error" role="alert">{{ error }}</p>
       <p v-if="loading" role="status">正在读取预算…</p>
