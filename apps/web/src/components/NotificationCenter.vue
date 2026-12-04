@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Bell, X } from 'lucide-vue-next'
+import { Bell, Trash2, X } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { api, type AccountsOverview } from '../services/api'
 
@@ -12,6 +12,7 @@ const loading = ref(false)
 const failed = ref(false)
 const studyKey = `tinynest:stocks:${props.scope}:study`
 const readKey = `tinynest:notifications:${props.scope}:read`
+const dismissedKey = `tinynest:notifications:${props.scope}:dismissed`
 function stored<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback }
   catch { return fallback }
@@ -20,6 +21,7 @@ type Change = { text: string; unread: boolean; at?: string }
 type Notice = { id: string; title: string; detail: string; target: 'credit' | 'dividend' | 'stocks' }
 const changes = ref<Record<string, Change>>({})
 const read = ref(new Set(stored<string[]>(readKey, [])))
+const dismissed = ref(new Set(stored<string[]>(dismissedKey, [])))
 const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
 const amount = (minor: number) => money.format(minor / 100)
 const notices = computed(() => {
@@ -48,9 +50,11 @@ const notices = computed(() => {
       detail: change.text.slice('新增通过 · '.length), target: 'stocks',
     })
   }
-  return items
+  return items.filter(item => !dismissed.value.has(item.id))
 })
 const unread = computed(() => notices.value.filter(item => !read.value.has(item.id)).length)
+
+const readNotices = computed(() => notices.value.filter(item => read.value.has(item.id)))
 
 function syncStock() {
   changes.value = stored<{ changes?: Record<string, Change> }>(studyKey, {}).changes ?? {}
@@ -58,12 +62,19 @@ function syncStock() {
 function syncStorage(event: StorageEvent) {
   if (!event.key || event.key === studyKey) syncStock()
   if (!event.key || event.key === readKey) read.value = new Set(stored<string[]>(readKey, []))
+  if (!event.key || event.key === dismissedKey) dismissed.value = new Set(stored<string[]>(dismissedKey, []))
 }
 function markRead(items: Notice[]) {
   const next = new Set([...stored<string[]>(readKey, []), ...read.value, ...items.map(item => item.id)])
   read.value = next
   try { localStorage.setItem(readKey, JSON.stringify([...next].slice(-2000))) }
   catch { /* Keep the current session's read state. */ }
+}
+function dismiss(items: Notice[]) {
+  const next = new Set([...stored<string[]>(dismissedKey, []), ...dismissed.value, ...items.map(item => item.id)])
+  dismissed.value = next
+  try { localStorage.setItem(dismissedKey, JSON.stringify([...next])) }
+  catch { /* Keep the current session's cleared state. */ }
 }
 async function refresh() {
   syncStock()
@@ -107,6 +118,7 @@ watch(() => route.path, refresh)
         <button v-if="unread" type="button" class="btn-quiet" @click="markRead(notices)">全部标为已读</button>
         <button type="button" class="icon-btn" aria-label="关闭消息中心" @click="dialog?.close()"><X :size="20" /></button>
       </header>
+      <button v-if="readNotices.length" type="button" class="btn-quiet clear-read" @click="dismiss(readNotices)">清理已读</button>
       <p v-if="failed" role="status">还款和分红提醒更新失败。<button class="btn-quiet" @click="refresh">重试</button></p>
       <p v-else-if="loading && !data" role="status">正在更新提醒…</p>
       <p v-else-if="!notices.length">暂无提醒</p>
@@ -116,6 +128,9 @@ watch(() => route.path, refresh)
             <strong>{{ item.title }}<span v-if="!read.has(item.id)" class="unread-dot" aria-label="未读" /></strong>
             <small>{{ item.detail }}</small>
           </RouterLink>
+          <button type="button" class="icon-btn dismiss-button" aria-label="移除消息" @click="dismiss([item])">
+            <Trash2 :size="16" aria-hidden="true" />
+          </button>
         </li>
       </ul>
     </div>
@@ -145,8 +160,11 @@ watch(() => route.path, refresh)
 header { display: flex; align-items: center; gap: 6px; }
 h2 { font-size: 18px; margin: 0 auto 0 0; }
 ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.clear-read { margin-block-start: 6px; }
+li { display: flex; align-items: center; gap: 4px; }
+.dismiss-button { flex: 0 0 44px; min-height: 44px; }
 li + li { border-top: 1px solid var(--border); }
-a { display: grid; gap: 3px; padding: 10px 4px; color: inherit; text-decoration: none; }
+a { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 10px 4px; color: inherit; text-decoration: none; }
 small { color: var(--muted); overflow-wrap: anywhere; }
 .unread-dot { display: inline-block; width: 7px; height: 7px; margin-inline-start: 7px; border-radius: 50%; background: #a34132; }
 </style>

@@ -65,7 +65,7 @@ async function gotoBills(page: Page): Promise<string> {
   return csrf
 }
 
-test('message center groups reminders and retains read state', async ({ page }) => {
+test('message center retains read state and cleared reminders', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)
   const response = await page.request.get('/api/v1/auth/me')
@@ -99,6 +99,14 @@ test('message center groups reminders and retains read state', async ({ page }) 
   await bell.click()
   await expect(panel.getByRole('link')).toHaveCount(4)
   await expect(bell).toHaveAccessibleName('消息中心')
+  await panel.getByRole('listitem').filter({ hasText: '股票筛选通过' }).getByRole('button', { name: '移除消息' }).click()
+  await expect(panel.getByRole('link')).toHaveCount(3)
+  await panel.getByRole('button', { name: '清理已读' }).click()
+  await expect(panel.getByText('暂无提醒')).toBeVisible()
+  await page.reload()
+  await bell.click()
+  await expect(panel.getByText('暂无提醒')).toBeVisible()
+  await expect(panel.getByRole('link')).toHaveCount(0)
 })
 
 function writeHeaders(csrf: string) {
