@@ -1102,7 +1102,7 @@ test.describe('E 资产', () => {
     const dueRow = panel.locator('.credit-debt-row', { hasText: cardName })
     await expect(dueRow).toContainText('下次还款')
     await expect(dueRow).toContainText('账单')
-    await expect(dueRow.getByRole('button', { name: '对账 / 上传账单明细' })).toBeVisible()
+    await expect(dueRow.getByRole('button', { name: '上传账单明细', exact: true })).toBeVisible()
     await dueRow.getByRole('button', { name: '还款', exact: true }).click()
     const repayment = page.getByRole('dialog', { name: '信用卡还款' })
     await expect(repayment.getByLabel('还款金额（元）', { exact: true })).toHaveValue('123.45')
@@ -2554,6 +2554,79 @@ test.describe('J 账单明细补录', () => {
     await expect(sheet.getByTestId('detail-import')).toBeDisabled()
     expect((await bookedExpenses(page)).length).toBe(before.length)
   })
+})
+
+test('credit statement reconciliation checks, corrects and supplements historical ledger rows', async ({ page }) => {
+  const csrf = await signIn(page)
+  const from = shanghaiDate(-60)
+  const end = shanghaiDate(-40)
+  const card = await (await page.request.post('/api/v1/accounts', {
+    data: { kind: 'credit', name: '逐笔核对测试卡', statement_day: 1, due_day: 25 },
+    headers: writeHeaders(csrf),
+  })).json()
+  const category = await ensureCategory(page.request, csrf, 'expense')
+  const charge = await page.request.post('/api/v1/transactions', {
+    data: { type: 'expense', account_id: card.id, category_id: category.id,
+      amount_minor: 9000, occurred_on: end, note: '历史消费' },
+    headers: writeHeaders(csrf),
+  })
+  expect(charge.ok()).toBeTruthy()
+  const cash = await (await page.request.post('/api/v1/accounts', {
+    data: { kind: 'cash', name: '核对测试付款账户', opening_minor: 10000 },
+    headers: writeHeaders(csrf),
+  })).json()
+  const payment = await page.request.post('/api/v1/accounts/transfers', {
+    data: { from_account_id: cash.id, to_account_id: card.id, amount_minor: 10000, occurred_on: shanghaiDate(-20) },
+    headers: writeHeaders(csrf),
+  })
+  expect(payment.ok()).toBeTruthy()
+  await page.route('**/api/v1/credit-statements', route => route.fulfill({ json: { items: [
+    { id: 'current', account_id: card.id, currency: 'CNY', period_start_on: shanghaiDate(-29),
+      period_end_on: shanghaiDate(-1), due_on: shanghaiDate(5), amount_due_minor: 300 },
+    { id: 'historical', account_id: card.id, currency: 'CNY', period_start_on: from,
+      period_end_on: end, due_on: shanghaiDate(-20), amount_due_minor: 10000 },
+  ] } }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/assets')
+  const open = async () => {
+    await page.getByRole('button', { name: '查看信用卡债务详情' }).click()
+    await page.locator('.credit-debt-row', { hasText: '逐笔核对测试卡' })
+      .getByRole('button', { name: '账单对账' }).click()
+  }
+  await open()
+  const panel = page.getByRole('dialog', { name: '信用卡账单对账' })
+  await expect(panel.getByLabel('选择银行账单')).toHaveValue('current')
+  await panel.getByLabel('选择银行账单').selectOption('historical')
+  const row = panel.getByRole('button', { name: /历史消费/ })
+  await row.click()
+  await expect(row).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByText('已核对 1 / 1 笔')).toBeVisible()
+  await panel.getByRole('button', { name: '更正' }).click()
+  const correction = page.getByRole('dialog', { name: '更正流水' })
+  await correction.getByRole('textbox', { name: /金额/ }).fill('80')
+  await correction.getByRole('button', { name: '保存更正' }).click()
+  await expect(row).toHaveAttribute('aria-pressed', 'false')
+  await expect(panel.getByText('¥20.00', { exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: '补记流水' }).click()
+  const entry = page.getByRole('dialog', { name: '记一笔' })
+  await entry.getByRole('listbox', { name: '选择分类' }).getByRole('option').first().click()
+  await entry.getByRole('textbox', { name: /金额/ }).fill('20')
+  await entry.getByLabel('备注').fill('历史补记')
+  await entry.getByRole('button', { name: '完成' }).click()
+  await panel.getByRole('button', { name: /历史补记/ }).click()
+  await row.click()
+  await expect(panel.getByText('账单已对齐')).toBeVisible()
+  await panel.getByRole('button', { name: '关闭账单对账' }).click()
+  await page.reload()
+  await open()
+  await panel.getByLabel('选择银行账单').selectOption('historical')
+  await expect(panel.getByText('账单已对齐')).toBeVisible()
+  await panel.getByLabel('选择银行账单').selectOption('')
+  await panel.getByLabel('账期开始').fill(from)
+  await panel.getByLabel('账期结束').fill(end)
+  await panel.getByLabel('银行账单金额（元）').fill('100')
+  await panel.getByRole('button', { name: '查看账期' }).click()
+  await expect(panel.getByText('账单已对齐')).toBeVisible()
 })
 
 test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, testInfo) => {

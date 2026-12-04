@@ -14,6 +14,7 @@ import HoldingDetailDialog from '../components/HoldingDetailDialog.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
+import StatementReconciliation from '../components/StatementReconciliation.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
 import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtCard, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
@@ -62,6 +63,7 @@ let loadSeq = 0
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
+const reconcileAccount = ref<Account>()
 const detailCard = ref<{ id: string; name: string } | null>(null)
 const journalFor = ref<Account | null>(null)
 const journal = ref<JournalRow[]>([])
@@ -207,6 +209,13 @@ function openRepayment(card: CreditDebtCard) {
   const amount = card.overdue_minor + dueToday || card.next_due_minor || card.total_debt_minor - (card.unverified_debt_minor ?? 0)
   debtDialog.value?.close()
   repayment.value = { card: account, amount }
+}
+
+function openReconciliation(accountId: string) {
+  const account = accounts.value.find(item => item.id === accountId && item.kind === 'credit')
+  if (!account) return
+  debtDialog.value?.close()
+  reconcileAccount.value = account
 }
 
 function openDetails(accountId: string) {
@@ -488,7 +497,7 @@ onMounted(() => void load())
         <CreditDebtPanel :plan="{ ...plan, cards: repaymentCards }" :can-write="canWrite"
           :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy"
           :can-repay="cashAccounts.length > 0" @repay="openRepayment"
-          @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" />
+          @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" @reconcile="openReconciliation" />
         <p class="info-line">
           现金与信用卡仍按复式记账；信用卡是负债账户，支出增加欠款、还款按账户转账处理。可为信用卡设置账单日与还款日，
           页面按已入账流水估算发薪日前需准备的现金；不提供分期、利息、最低还款或自动扣款。
@@ -559,6 +568,10 @@ onMounted(() => void load())
       <TransferForm v-if="repayment" :accounts="cashAccounts" :repayment="repayment" @close="repayment = undefined" @saved="load" />
       <TransferForm v-else-if="transferOpen" :accounts="active" @close="transferOpen = false" @saved="load" />
     </SurfaceTransition>
+    <StatementReconciliation v-if="reconcileAccount && plan" :account="reconcileAccount"
+      :card="plan.cards.find(card => card.account_id === reconcileAccount?.id)" :today="plan.today"
+      :statements="statements.filter(item => item.account_id === reconcileAccount?.id)" :scope="stockScope"
+      :can-write="canWrite" :statements-failed="statementsFailed" @close="reconcileAccount = undefined" @saved="load()" />
     <SurfaceTransition>
       <StatementDetailImport v-if="detailCard" :account-id="detailCard.id" :card-name="detailCard.name"
         :statements="detailStatements" @close="detailCard = null" @imported="loadStatements(creditAccounts.length > 0)" />

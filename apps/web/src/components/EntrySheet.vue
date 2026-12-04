@@ -17,6 +17,8 @@ const props = withDefaults(defineProps<{
   transaction?: Transaction | null
   copySource?: Transaction | null
   presetType?: string
+  presetAccountId?: string
+  presetDate?: string
 }>(), { transaction: null, presetType: '' })
 const emit = defineEmits<{ close: []; saved: [transaction: Transaction | null] }>()
 
@@ -25,6 +27,8 @@ const form = useEntryForm({
   transaction: () => props.transaction,
   copySource: () => props.copySource,
   presetType: () => props.presetType,
+  presetAccountId: () => props.presetAccountId,
+  presetDate: () => props.presetDate,
   onSaved: transaction => {
     entrySheet.notifySaved()
     emit('saved', transaction)

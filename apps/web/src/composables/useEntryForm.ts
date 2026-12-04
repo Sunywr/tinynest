@@ -13,6 +13,8 @@ export type EntryFormOptions = {
   transaction: () => Transaction | null
   copySource: () => Transaction | null | undefined
   presetType: () => string
+  presetAccountId?: () => string | undefined
+  presetDate?: () => string | undefined
   onSaved: (transaction: Transaction) => void
 }
 
@@ -109,6 +111,8 @@ export function useEntryForm(options: EntryFormOptions) {
       : ['expense', 'income', 'transfer'].includes(prefs.lastType.value as TransactionType)
         ? prefs.lastType.value as TransactionType : 'expense'
     type.value = preset
+    accountId.value = options.presetAccountId?.() ?? ''
+    date.value = options.presetDate?.() ?? today()
     if (session.me.value?.member_id) memberId.value = session.me.value.member_id
     ensureDefaults()
   }

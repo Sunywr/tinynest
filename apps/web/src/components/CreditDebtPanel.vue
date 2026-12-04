@@ -16,6 +16,7 @@ const emit = defineEmits<{
   configure: [accountId: string]
   placeholder: [accountId: string, statementId: string]
   details: [accountId: string]
+  reconcile: [accountId: string]
   repay: [card: CreditDebtCard]
 }>()
 const router = useRouter()
@@ -181,14 +182,16 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
           <p v-else class="credit-debt-placeholder">银行未报出应还金额，无法生成待补流水。</p>
         </div>
 
-        <div v-if="canWrite" class="credit-debt-actions">
-          <button type="button" class="btn-quiet credit-debt-action" data-testid="detail-upload"
+        <div class="credit-debt-actions">
+          <button type="button" class="btn-quiet credit-debt-action"
+            @click="emit('reconcile', row.card.account_id)">账单对账</button>
+          <button v-if="canWrite" type="button" class="btn-quiet credit-debt-action" data-testid="detail-upload"
             @click="emit('details', row.card.account_id)">
-            对账 / 上传账单明细
+            上传账单明细
           </button>
-          <button v-if="canRepay && row.card.status === 'active' && row.card.total_debt_minor > (row.card.unverified_debt_minor ?? 0)"
+          <button v-if="canWrite && canRepay && row.card.status === 'active' && row.card.total_debt_minor > (row.card.unverified_debt_minor ?? 0)"
             type="button" class="btn-primary" @click="emit('repay', row.card)">还款</button>
-          <button type="button" class="btn-quiet credit-debt-action" @click="emit('configure', row.card.account_id)">
+          <button v-if="canWrite" type="button" class="btn-quiet credit-debt-action" @click="emit('configure', row.card.account_id)">
             {{ row.card.configured ? '调整' : '设置账单日' }}
           </button>
         </div>
