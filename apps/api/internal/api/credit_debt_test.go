@@ -515,3 +515,23 @@ func TestCreditDebtUsesBankDeadlineForOverdue(t *testing.T) {
 		now = now.Add(time.Minute)
 	}
 }
+
+func TestImportedCreditHistoryWithoutStatementIsNotOverdue(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "导入信用卡", "statement_day": 5, "due_day": 20,
+	})["id"].(string)
+	category := c.firstCategory("expense")
+	imported := c.createExpense(50000, "2026-08-20", category, card)
+	if _, err := database.Exec(`UPDATE transactions SET created_by='pfm-sync' WHERE id=?`, imported); err != nil {
+		t.Fatal(err)
+	}
+	c.createExpense(3000, "2026-10-20", category, card)
+	row := findCreditCard(t, getCreditDebtPlan(t, c), card)
+	if number(row["overdue_minor"]) != 3000 || number(row["unverified_debt_minor"]) != 50000 ||
+		number(row["total_debt_minor"]) != 53000 {
+		t.Fatalf("expected native overdue plus separately unverified imported history: %v", row)
+	}
+}

@@ -31,22 +31,23 @@ type creditDebtPlanResponse struct {
 }
 
 type creditDebtCard struct {
-	AccountID          string       `json:"account_id"`
-	Name               string       `json:"name"`
-	Status             string       `json:"status"`
-	Configured         bool         `json:"configured"`
-	StatementDay       *int64       `json:"statement_day"`
-	DueDay             *int64       `json:"due_day"`
-	TotalDebtMinor     int64        `json:"total_debt_minor"`
-	UnbilledMinor      int64        `json:"unbilled_minor"`
-	OverdueMinor       int64        `json:"overdue_minor"`
-	CreditBalanceMinor int64        `json:"credit_balance_minor"`
-	CashNeededMinor    *int64       `json:"cash_needed_minor"`
-	NextDueOn          *string      `json:"next_due_on"`
-	NextDueMinor       int64        `json:"next_due_minor"`
-	NextDuePeriodStart *string      `json:"next_due_period_start_on"`
-	NextDuePeriodEnd   *string      `json:"next_due_period_end_on"`
-	CurrentCycle       *creditCycle `json:"current_cycle"`
+	UnverifiedDebtMinor int64        `json:"unverified_debt_minor"`
+	AccountID           string       `json:"account_id"`
+	Name                string       `json:"name"`
+	Status              string       `json:"status"`
+	Configured          bool         `json:"configured"`
+	StatementDay        *int64       `json:"statement_day"`
+	DueDay              *int64       `json:"due_day"`
+	TotalDebtMinor      int64        `json:"total_debt_minor"`
+	UnbilledMinor       int64        `json:"unbilled_minor"`
+	OverdueMinor        int64        `json:"overdue_minor"`
+	CreditBalanceMinor  int64        `json:"credit_balance_minor"`
+	CashNeededMinor     *int64       `json:"cash_needed_minor"`
+	NextDueOn           *string      `json:"next_due_on"`
+	NextDueMinor        int64        `json:"next_due_minor"`
+	NextDuePeriodStart  *string      `json:"next_due_period_start_on"`
+	NextDuePeriodEnd    *string      `json:"next_due_period_end_on"`
+	CurrentCycle        *creditCycle `json:"current_cycle"`
 }
 
 type creditCycle struct {
@@ -69,21 +70,23 @@ type creditCardState struct {
 }
 
 type creditCharge struct {
-	bankStatement bool
-	placeholder   bool
-	amount        money.Minor
-	occurredOn    time.Time
-	periodStart   time.Time
-	periodEnd     time.Time
-	dueOn         time.Time
+	importedHistory bool
+	bankStatement   bool
+	placeholder     bool
+	amount          money.Minor
+	occurredOn      time.Time
+	periodStart     time.Time
+	periodEnd       time.Time
+	dueOn           time.Time
 }
 
 type creditDueBucket struct {
-	unbilledAmount money.Minor
-	dueOn          time.Time
-	periodStart    time.Time
-	periodEnd      time.Time
-	amount         money.Minor
+	unverifiedAmount money.Minor
+	unbilledAmount   money.Minor
+	dueOn            time.Time
+	periodStart      time.Time
+	periodEnd        time.Time
+	amount           money.Minor
 }
 
 // creditDebtPlan builds the household credit-card repayment plan for the
@@ -158,6 +161,10 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 			useBankDeadline(card, bill)
 		}
 		buckets, unbilled, overdue, total, creditBalance := allocateCreditDebt(card, today)
+		var unverified money.Minor
+		for _, bucket := range buckets {
+			unverified += bucket.unverifiedAmount
+		}
 		if hasBankStatement {
 			projected := forecastCreditCard(card, bill)
 			buckets, _, _, _, _ = allocateCreditDebt(&projected, today)
@@ -185,14 +192,15 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 			}
 		}
 		row := creditDebtCard{
-			AccountID:          card.id,
-			Name:               card.name,
-			Status:             card.status,
-			Configured:         card.configured,
-			TotalDebtMinor:     int64(total),
-			UnbilledMinor:      int64(unbilled),
-			OverdueMinor:       int64(overdue),
-			CreditBalanceMinor: int64(creditBalance),
+			AccountID:           card.id,
+			Name:                card.name,
+			Status:              card.status,
+			Configured:          card.configured,
+			TotalDebtMinor:      int64(total),
+			UnbilledMinor:       int64(unbilled),
+			OverdueMinor:        int64(overdue),
+			UnverifiedDebtMinor: int64(unverified),
+			CreditBalanceMinor:  int64(creditBalance),
 		}
 		if card.configured {
 			s, d := int64(card.statementDay), int64(card.dueDay)
@@ -308,7 +316,8 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 		       COALESCE(SUM(l.credit_minor-l.debit_minor),0) AS delta_minor,
 		       MAX(p.period_start_on) AS placeholder_period_start,
 		       MAX(p.period_end_on) AS placeholder_period_end,
-		       MAX(p.due_on) AS placeholder_due_on
+		       MAX(p.due_on) AS placeholder_due_on,
+		       MAX(CASE WHEN t.id LIKE 'pfm-tx-%' OR t.created_by='pfm-sync' THEN 1 ELSE 0 END) AS imported_history
 		FROM accounts a
 		JOIN journal_lines l ON l.account_code=a.ledger_code
 		JOIN journal_entries e ON e.id=l.entry_id AND e.household_id=a.household_id
@@ -333,9 +342,10 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 	for rows.Next() {
 		var accountID, occurredOn, bizType string
 		var delta int64
+		var importedHistory bool
 		var placeholderStart, placeholderEnd, placeholderDue sql.NullString
 		if err := rows.Scan(&accountID, &occurredOn, &bizType, &delta,
-			&placeholderStart, &placeholderEnd, &placeholderDue); err != nil {
+			&placeholderStart, &placeholderEnd, &placeholderDue, &importedHistory); err != nil {
 			return err
 		}
 		card := cards[accountID]
@@ -347,7 +357,7 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 			return err
 		}
 		if delta > 0 {
-			charge := creditCharge{amount: money.Minor(delta), occurredOn: on, placeholder: placeholderEnd.Valid}
+			charge := creditCharge{amount: money.Minor(delta), occurredOn: on, placeholder: placeholderEnd.Valid, importedHistory: importedHistory}
 			switch {
 			case placeholderEnd.Valid:
 				if charge.periodEnd, err = time.Parse("2006-01-02", placeholderEnd.String); err != nil {
@@ -426,22 +436,30 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 		if charge.periodEnd.After(today) && !charge.placeholder && !charge.bankStatement {
 			estimated = outstanding
 		}
+		// Historical imports can lack earlier settlements. Keep their residual
+		// balances visible, but an inferred past date cannot establish arrears.
+		var unverified money.Minor
+		if charge.importedHistory && !charge.placeholder && charge.dueOn.Before(today) {
+			unverified = outstanding
+		}
 		found := false
 		for i := range buckets {
 			if buckets[i].dueOn.Equal(charge.dueOn) {
 				buckets[i].amount += outstanding
 				buckets[i].unbilledAmount += estimated
+				buckets[i].unverifiedAmount += unverified
 				found = true
 				break
 			}
 		}
 		if !found {
 			buckets = append(buckets, creditDueBucket{
-				dueOn:          charge.dueOn,
-				periodStart:    charge.periodStart,
-				periodEnd:      charge.periodEnd,
-				amount:         outstanding,
-				unbilledAmount: estimated,
+				dueOn:            charge.dueOn,
+				periodStart:      charge.periodStart,
+				periodEnd:        charge.periodEnd,
+				amount:           outstanding,
+				unbilledAmount:   estimated,
+				unverifiedAmount: unverified,
 			})
 		}
 	}
@@ -450,7 +468,7 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 	}
 	for _, bucket := range buckets {
 		if bucket.dueOn.Before(today) {
-			overdue += bucket.amount
+			overdue += bucket.amount - bucket.unverifiedAmount
 		}
 	}
 	return buckets, unbilled, overdue, total, creditBalance

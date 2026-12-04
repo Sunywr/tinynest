@@ -122,8 +122,7 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
     </p>
 
     <ul class="credit-debt-list">
-      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row"
-        :class="{ overdue: row.card.overdue_minor > 0, due: row.card.next_due_on === plan.today }">
+      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row">
         <div class="credit-debt-row-head">
           <strong class="credit-debt-name">{{ row.card.name }}</strong>
           <span v-if="row.card.configured" class="credit-debt-config">账单日 {{ row.card.statement_day }} 日 · 还款日 {{ row.card.due_day }} 日</span>
@@ -131,7 +130,10 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
         </div>
 
         <p v-if="row.card.overdue_minor > 0" class="debt-alert">已逾期 {{ formatMinor(row.card.overdue_minor) }}</p>
-        <p v-if="row.card.next_due_on === plan.today" class="debt-alert">今日到期 {{ formatMinor(row.card.next_due_minor) }}</p>
+        <p v-if="row.card.next_due_on === plan.today" class="debt-due">今日到期 {{ formatMinor(row.card.next_due_minor) }}</p>
+        <p v-if="row.card.unverified_debt_minor" class="debt-due">
+          历史账目待核对 {{ formatMinor(row.card.unverified_debt_minor) }}
+        </p>
         <template v-if="row.card.configured">
           <table class="record-table credit-debt-data credit-debt-row-main" :aria-label="`${row.card.name}还款明细`">
             <tbody>
@@ -184,7 +186,7 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
             @click="emit('details', row.card.account_id)">
             对账 / 上传账单明细
           </button>
-          <button v-if="canRepay && row.card.status === 'active' && row.card.total_debt_minor > 0"
+          <button v-if="canRepay && row.card.status === 'active' && row.card.total_debt_minor > (row.card.unverified_debt_minor ?? 0)"
             type="button" class="btn-primary" @click="emit('repay', row.card)">还款</button>
           <button type="button" class="btn-quiet credit-debt-action" @click="emit('configure', row.card.account_id)">
             {{ row.card.configured ? '调整' : '设置账单日' }}
@@ -200,10 +202,8 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
 </template>
 
 <style scoped>
-.credit-debt-row.due { background: #fff3d8; }
-.credit-debt-row.overdue { background: #fff0ed; }
-.debt-alert { color: #855214; font-weight: 700; margin: 0; }
-.overdue .debt-alert { color: #a13b32; }
+.debt-alert { justify-self: start; color: #a13b32; background: #fff0ed; border-radius: 6px; padding: 2px 6px; font-weight: 700; margin: 0; }
+.debt-due { margin: 0; color: var(--muted); }
 .credit-debt-card { display: grid; gap: 12px; padding: 16px; }
 .credit-debt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .credit-debt-head h2 { margin: 0; font-size: 16px; }

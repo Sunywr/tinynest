@@ -203,7 +203,7 @@ function openRepayment(card: CreditDebtCard) {
   const account = creditAccounts.value.find(item => item.id === card.account_id)
   if (!canWrite.value || !account || !cashAccounts.value.length) return
   const dueToday = card.next_due_on === plan.value?.today ? card.next_due_minor : 0
-  const amount = card.overdue_minor + dueToday || card.next_due_minor || card.total_debt_minor
+  const amount = card.overdue_minor + dueToday || card.next_due_minor || card.total_debt_minor - (card.unverified_debt_minor ?? 0)
   debtDialog.value?.close()
   repayment.value = { card: account, amount }
 }
@@ -467,12 +467,14 @@ onMounted(() => void load())
         </span>
         <span class="asset-detail-items">
           <span v-for="card in repaymentCards" :key="card.account_id" class="asset-detail-item repayment-item"
-            :class="{ overdue: card.overdue_minor > 0, due: card.next_due_on === plan.today }">
+            >
             <span><strong>{{ card.name }}</strong></span>
-            <span v-if="card.overdue_minor > 0 || card.next_due_on" class="repayment-values">
-              <span v-if="card.overdue_minor > 0"><small>已逾期</small><strong>{{ formatMinor(card.overdue_minor) }}</strong></span>
+            <span v-if="card.overdue_minor > 0 || card.next_due_on || card.unverified_debt_minor" class="repayment-values">
+              <span v-if="card.overdue_minor > 0" class="repayment-overdue"><small>已逾期</small><strong>{{ formatMinor(card.overdue_minor) }}</strong></span>
               <span v-if="card.next_due_on"><small>{{ card.next_due_on === plan.today ? '今日到期' : dateLabel(card.next_due_on) + ' 到期' }}</small>
                 <strong>{{ formatMinor(card.next_due_minor) }}</strong></span>
+              <span v-if="card.unverified_debt_minor"><small>历史账目待核对</small>
+                <strong>{{ formatMinor(card.unverified_debt_minor) }}</strong></span>
             </span>
             <small v-else>{{ card.configured ? '暂无未到期应还' : '未设置账单日或还款日' }}</small>
           </span>
@@ -721,10 +723,8 @@ onMounted(() => void load())
 .asset-detail-item > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .asset-detail-item > :not(:first-child) { text-align: end; }
 .asset-detail-item small { color: var(--muted); font-size: 11px; }
-.repayment-item.due { background: #fff3d8; }
-.repayment-item.overdue { background: #fff0ed; }
-.repayment-item.due small { color: #855214; font-weight: 700; }
-.repayment-item.overdue small { color: #a13b32; font-weight: 700; }
+.repayment-overdue { background: #fff0ed; color: #a13b32; border-radius: 6px; padding: 2px 6px; }
+.repayment-overdue small { color: inherit; font-weight: 700; }
 .asset-detail-item .repayment-values { display: grid; gap: 4px; }
 .asset-detail-item.repayment-item { grid-template-columns: minmax(0, 1fr) auto; }
 .return-positive { color: #a04e43; }
