@@ -452,7 +452,7 @@ func (a *API) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleAccountJournal returns the last 100 journal lines that touched this
+// handleAccountJournal returns a page of journal entries that touched this
 // account's ledger code. change_minor is signed: positive = debit.
 func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
@@ -472,6 +472,13 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "invalid_request", "流水每页须为 1 至 100 条")
 			return
 		}
+	}
+	var total int
+	if err := a.DB.QueryRowContext(r.Context(), `SELECT COUNT(DISTINCT l.entry_id)
+		FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+		WHERE e.household_id=? AND l.account_code=?`, p.HouseholdID, info.Code).Scan(&total); err != nil {
+		internalErr(w, err)
+		return
 	}
 	filter := ""
 	args := []any{p.HouseholdID, info.Code}
@@ -542,7 +549,7 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		items = items[:limit]
 		next = &items[limit-1].ID
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "limit": limit, "next_cursor": next})
+	writeJSON(w, 200, map[string]any{"items": items, "limit": limit, "next_cursor": next, "total_pages": (total + limit - 1) / limit})
 }
 
 // handleAccountTransfer moves money between accounts:

@@ -67,6 +67,8 @@ const debtDialog = ref<HTMLDialogElement | null>(null)
 const reconcileAccount = ref<Account>()
 const detailCard = ref<{ id: string; name: string } | null>(null)
 const journalDialog = ref<HTMLDialogElement>()
+const journalScroll = ref<HTMLElement>()
+const journalPages = ref<number>()
 let journalRequest = 0
 const journalFor = ref<Account | null>(null)
 const balanceAccount = ref<Account>()
@@ -284,6 +286,7 @@ function openJournal(account: Account) {
   journal.value = []
   journalCursors.value = []
   journalNext.value = null
+  journalPages.value = undefined
   disableConfirm.value = false
   disableError.value = ''
   if (journalDialog.value && !journalDialog.value.open) journalDialog.value.showModal()
@@ -302,6 +305,8 @@ async function loadJournalPage(cursors: string[]) {
     if (request === journalRequest) {
       journal.value = page.items
       journalNext.value = page.next_cursor
+      journalPages.value = page.total_pages
+      if (journalScroll.value) journalScroll.value.scrollTop = 0
       journalCursors.value = cursors
     }
   } catch (e) {
@@ -608,40 +613,44 @@ onMounted(() => void load())
       :action-label="canWrite ? '新增账户' : ''" @action="openCreate" />
 
     <dialog ref="journalDialog" class="asset-detail-dialog journal-dialog" aria-label="账户流水" @close="clearJournal" @cancel="disableBusy && $event.preventDefault()">
-      <header class="group-head">
-        <div><h2>{{ journalFor?.name }}</h2>
-          <small v-if="journalFor">{{ journalFor.kind === 'cash' ? '余额' : '账面余额' }} {{ formatMinor(journalFor.balance_minor) }}</small>
+      <div class="journal-heading">
+        <header class="group-head">
+          <div><h2>{{ journalFor?.name }}</h2>
+            <small v-if="journalFor">{{ journalFor.kind === 'cash' ? '余额' : '账面余额' }} {{ formatMinor(journalFor.balance_minor) }}</small>
+          </div>
+          <div class="journal-actions">
+            <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active'" type="button"
+              class="btn-quiet" :disabled="journalLoading || disableBusy" @click="balanceAccount = journalFor">调整余额</button>
+            <button v-if="canWrite && journalFor?.status === 'active'" type="button" class="btn-quiet"
+              :disabled="disableBusy" @click="disableConfirm = !disableConfirm">停用</button>
+            <button type="button" class="icon-btn" aria-label="关闭账户流水" :disabled="disableBusy" autofocus @click="journalDialog?.close()"><X :size="18" /></button>
+          </div>
+        </header>
+        <div v-if="disableConfirm" class="journal-confirm">
+          <span>停用后从账户列表隐藏，历史流水仍可查询。</span>
+          <button type="button" class="btn-quiet" :disabled="disableBusy" @click="disableConfirm = false">取消</button>
+          <button type="button" class="btn-primary" :disabled="disableBusy" @click="disableAccount">确认停用</button>
         </div>
-        <div class="journal-actions">
-          <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active'" type="button"
-            class="btn-quiet" :disabled="journalLoading || disableBusy" @click="balanceAccount = journalFor">调整余额</button>
-          <button v-if="canWrite && journalFor?.status === 'active'" type="button" class="btn-quiet"
-            :disabled="disableBusy" @click="disableConfirm = !disableConfirm">停用</button>
-          <button type="button" class="icon-btn" aria-label="关闭账户流水" :disabled="disableBusy" autofocus @click="journalDialog?.close()"><X :size="18" /></button>
-        </div>
-      </header>
-      <div v-if="disableConfirm" class="journal-confirm">
-        <span>停用后从账户列表隐藏，历史流水仍可查询。</span>
-        <button type="button" class="btn-quiet" :disabled="disableBusy" @click="disableConfirm = false">取消</button>
-        <button type="button" class="btn-primary" :disabled="disableBusy" @click="disableAccount">确认停用</button>
+        <p v-if="disableError" class="inline-error" role="alert">{{ disableError }}</p>
       </div>
-      <p v-if="disableError" class="inline-error" role="alert">{{ disableError }}</p>
-      <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
-      <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}
-        <button type="button" class="btn-quiet" @click="loadJournalPage(journalRetryCursors)">重试</button></p>
-      <div v-else-if="journal.length" class="record-table-scroll"><table class="record-table" aria-label="账户流水明细">
-        <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
-        <tbody><tr v-for="row in journal" :key="row.id">
-          <td>{{ row.occurred_on }}</td>
-          <td class="journal-note"><strong>{{ journalLabel(row) }}</strong><small v-if="row.note">{{ row.note }}</small></td>
-          <td class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
-        </tr></tbody>
-      </table></div>
-      <p v-else class="group-empty">暂无账户流水</p>
-      <footer v-if="journalNext || journalCursors.length" class="journal-pagination">
+      <div ref="journalScroll" class="journal-scroll">
+        <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
+        <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}
+          <button type="button" class="btn-quiet" @click="loadJournalPage(journalRetryCursors)">重试</button></p>
+        <div v-else-if="journal.length"><table class="record-table" aria-label="账户流水明细">
+          <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
+          <tbody><tr v-for="row in journal" :key="row.id">
+            <td>{{ row.occurred_on }}</td>
+            <td class="journal-note"><strong>{{ journalLabel(row) }}</strong><small v-if="row.note">{{ row.note }}</small></td>
+            <td class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
+          </tr></tbody>
+        </table></div>
+        <p v-else class="group-empty">暂无账户流水</p>
+      </div>
+      <footer v-if="journalPages !== undefined || journalNext || journalCursors.length" class="journal-pagination" aria-label="流水分页">
         <button type="button" class="btn-quiet" :disabled="journalLoading || !journalCursors.length"
           @click="loadJournalPage(journalCursors.slice(0, -1))">上一页</button>
-        <span>第 {{ journalCursors.length + 1 }} 页</span>
+        <span aria-live="polite">{{ journalPages === 0 ? 0 : journalCursors.length + 1 }} / {{ journalPages ?? '—' }} 页</span>
         <button type="button" class="btn-quiet" :disabled="journalLoading || !journalNext"
           @click="journalNext && loadJournalPage([...journalCursors, journalNext])">下一页</button>
       </footer>
@@ -672,11 +681,19 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.journal-dialog { padding: 0 14px 14px; }
-.journal-dialog .group-head { position: sticky; top: 0; z-index: 2; background: var(--surface, #fffaf4); padding: 10px 0; }
+.journal-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(760px, calc(100dvh - 24px));
+  padding: 0;
+}
+.journal-heading { padding: 12px clamp(16px, 4vw, 24px) 8px; }
+.journal-scroll { min-height: 0; overflow: auto; margin-inline: clamp(16px, 4vw, 24px); }
+.journal-scroll th { position: sticky; inset-block-start: 0; z-index: 1; }
+.journal-dialog .group-head { margin: 0; gap: 8px; flex-wrap: wrap; }
 .journal-dialog .group-head h2 { min-width: 0; overflow-wrap: anywhere; }
 .journal-confirm, .journal-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; }
-.journal-pagination { justify-content: space-between; }
+.journal-pagination { justify-content: space-between; padding: 8px clamp(16px, 4vw, 24px); border-top: 1px solid var(--border); }
 .journal-note small { display: block; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
 .journal-dialog .record-table { min-width: 0; }
 .journal-dialog .record-table td:first-child, .journal-dialog .record-number { white-space: nowrap; }

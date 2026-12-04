@@ -1020,6 +1020,13 @@ test.describe('E 资产', () => {
     const csrf = await signIn(page)
     const cash = await ensureAccount(page.request, csrf, 'cash')
     const credit = await ensureAccount(page.request, csrf, 'credit')
+    await page.setViewportSize({ width: 390, height: 600 })
+    await page.route(`**/api/v1/accounts/${cash.id}/journal?*`, route => {
+      const next = new URL(route.request().url()).searchParams.has('cursor')
+      return route.fulfill({ json: { total_pages: 2, next_cursor: next ? null : 'older', items: Array.from({ length: next ? 1 : 20 }, (_, index) => ({
+        id: String(index), occurred_on: '2026-12-04', kind: 'expense', change_minor: -100,
+      })) } })
+    })
     await page.goto('/assets')
     const cashButton = page.getByRole('button', { name: cash.name, exact: true })
     await cashButton.hover()
@@ -1030,6 +1037,19 @@ test.describe('E 资产', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText(cash.name)
     await expect(dialog.getByRole('button', { name: '调整余额' })).toBeVisible()
+    const footer = dialog.getByLabel('流水分页')
+    await expect(footer).toContainText('1 / 2 页')
+    const head = dialog.getByRole('columnheader', { name: '日期' })
+    const before = (await head.boundingBox())!
+    const bottom = (await footer.boundingBox())!
+    expect(before.x - (await dialog.boundingBox())!.x).toBeGreaterThanOrEqual(16)
+    await dialog.locator('.journal-scroll').evaluate(el => { el.scrollTop = el.scrollHeight })
+    expect(await dialog.locator('.journal-scroll').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    expect((await head.boundingBox())!.y).toBeCloseTo(before.y, 0)
+    expect((await footer.boundingBox())!.y).toBeCloseTo(bottom.y, 0)
+    await footer.getByRole('button', { name: '下一页' }).click()
+    await expect(footer).toContainText('2 / 2 页')
+    await expect(footer.getByRole('button', { name: '下一页' })).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(cashButton).toBeFocused()

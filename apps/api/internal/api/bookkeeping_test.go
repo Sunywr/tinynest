@@ -719,7 +719,7 @@ func TestAccountJournalCursorBindsToAccountAndKeepsNotes(t *testing.T) {
 	cursor := first["next_cursor"].(string)
 	second := c.mustOK("GET", path+"&cursor="+cursor, nil)
 	items = second["items"].([]any)
-	if len(items) != 2 || second["next_cursor"] != nil || items[0].(map[string]any)["id"] == cursor {
+	if len(items) != 2 || number(second["total_pages"]) != 2 || second["next_cursor"] != nil || items[0].(map[string]any)["id"] == cursor {
 		t.Fatalf("second page duplicated or missed entries: %v", second)
 	}
 	if code, _ := c.do("GET", "/api/v1/accounts/"+other+"/journal?cursor="+cursor, nil); code != 400 {
