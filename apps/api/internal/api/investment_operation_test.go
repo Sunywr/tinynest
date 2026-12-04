@@ -187,6 +187,16 @@ func TestReconcileWealthPositionWithoutCashMovement(t *testing.T) {
 	if number(item["total_return_minor"]) != 18540 || number(item["total_return_bp"]) != 212 {
 		t.Fatalf("corrected cost basis and imported dividends were counted together: %v", item)
 	}
+	if _, err := database.Exec(`INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,quantity_micros,market_value_minor)
+        SELECT 'different-wealth',id,'reconcile-fund','OTHER','Other',1000000,999999 FROM households`); err != nil {
+		t.Fatal(err)
+	}
+	filtered := c.mustOK("GET", "/api/v1/accounts?include=investments&investment_page=1&investment_q=007466", nil)["investments"].(map[string]any)
+	filteredItem := filtered["page_items"].([]any)[0].(map[string]any)["holding"].(map[string]any)
+	if number(filteredItem["total_return_minor"]) != 18540 || number(filteredItem["total_return_bp"]) != 212 {
+		t.Fatalf("search lost reconciled cost basis: %v", filteredItem)
+	}
+
 	var entries int
 	if err := database.QueryRow("SELECT COUNT(*) FROM journal_entries").Scan(&entries); err != nil || entries != 0 {
 		t.Fatalf("reconciliation wrote journal entries: %d %v", entries, err)

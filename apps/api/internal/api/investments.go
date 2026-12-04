@@ -16,6 +16,7 @@ type annualReturnPoint struct {
 }
 
 type investmentHoldingDTO struct {
+	reconciledValuation     bool
 	ObservedDividendsMinor  int64                 `json:"observed_dividends_minor"`
 	DividendInvestedMinor   int64                 `json:"dividend_invested_minor"`
 	RecordedDividendYieldBP *int64                `json:"recorded_dividend_yield_bp"`
@@ -226,7 +227,6 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 	holdings := []investmentHoldingDTO{}
 	holder := []string{}
 	statuses := []string{}
-	reconciled := []bool{}
 	hrows, err := a.DB.QueryContext(ctx, `
 		SELECT h.id, h.account_id, h.status, h.symbol, h.name, h.asset_class, h.asset_label,
 		       h.quantity_micros, h.price_micros, h.cost_minor, h.market_value_minor,
@@ -252,11 +252,10 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		var v investmentHoldingDTO
 		var accountID, status string
 		var lastTrade sql.NullString
-		var hasReconciliation bool
 		if err := hrows.Scan(&v.ID, &accountID, &status, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
 			&v.QuantityMicros, &v.PriceMicros, &v.CostMinor, &v.MarketValueMinor,
 			&v.UnrealizedPNLMinor, &v.ReturnBP, &v.DividendsMinor, &v.DividendYieldBP,
-			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP, &hasReconciliation); err != nil {
+			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP, &v.reconciledValuation); err != nil {
 			_ = hrows.Close()
 			return nil, err
 		}
@@ -277,7 +276,6 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		holdings = append(holdings, v)
 		holder = append(holder, accountID)
 		statuses = append(statuses, status)
-		reconciled = append(reconciled, hasReconciliation)
 	}
 	if err := hrows.Close(); err != nil {
 		return nil, err
@@ -373,7 +371,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 			continue
 		}
 		h.DividendsMinor = h.ObservedDividendsMinor
-		if reconciled[i] {
+		if h.reconciledValuation {
 			// A broker-reconciled basis is already net of historical distributions.
 			h.UnrealizedPNLMinor = h.MarketValueMinor - h.NetCostMinor - h.DividendsMinor
 			h.ReturnBP = invBasisPoints(h.UnrealizedPNLMinor, h.CostMinor)
