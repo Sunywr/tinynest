@@ -5,6 +5,7 @@ import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, Ch
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
+import CashBalanceAdjustment from '../components/CashBalanceAdjustment.vue'
 import CashFlowTrend from '../components/CashFlowTrend.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
@@ -23,7 +24,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
 
-type JournalRow = { id: string; occurred_on: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }
+type JournalRow = { id: string; occurred_on: string; kind?: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }
 
 const route = useRoute()
 const router = useRouter()
@@ -66,6 +67,7 @@ const debtDialog = ref<HTMLDialogElement | null>(null)
 const reconcileAccount = ref<Account>()
 const detailCard = ref<{ id: string; name: string } | null>(null)
 const journalFor = ref<Account | null>(null)
+const balanceAccount = ref<Account>()
 const journal = ref<JournalRow[]>([])
 const journalLoading = ref(false)
 const journalError = ref('')
@@ -259,6 +261,13 @@ async function confirmPlaceholder() {
   } finally {
     placeholderBusy.value = false
   }
+}
+
+function onBalanceAdjusted(balance: number) {
+  const account = balanceAccount.value
+  if (!account) return
+  void openJournal({ ...account, balance_minor: balance })
+  void load()
 }
 
 async function openJournal(account: Account) {
@@ -541,7 +550,11 @@ onMounted(() => void load())
     <section v-if="journalFor" class="card journal-card flow-in" aria-label="账户流水">
       <header class="group-head">
         <h2>{{ journalFor.name }} · 账户流水</h2>
-        <button type="button" class="icon-btn" aria-label="关闭账户流水" @click="journalFor = null"><X :size="18" /></button>
+        <div class="journal-actions">
+          <button v-if="canWrite && journalFor.kind === 'cash' && journalFor.status === 'active'" type="button"
+            class="btn-quiet" :disabled="journalLoading" @click="balanceAccount = journalFor">调整余额</button>
+          <button type="button" class="icon-btn" aria-label="关闭账户流水" @click="journalFor = null"><X :size="18" /></button>
+        </div>
       </header>
       <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
       <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}</p>
@@ -549,13 +562,15 @@ onMounted(() => void load())
         <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
         <tbody><tr v-for="row in journal" :key="row.id">
           <td>{{ row.occurred_on }}</td>
-          <td class="journal-note">{{ row.note || (row.reversal_of ? '冲正流水' : '账户变动') }}</td>
+          <td class="journal-note">{{ row.kind === 'cash_balance_adjustment' ? '余额调整' + (row.note ? ' · ' + row.note : '') : row.note || (row.reversal_of ? '冲正流水' : '账户变动') }}</td>
           <td class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
         </tr></tbody>
       </table></div>
       <p v-else class="group-empty">暂无账户流水</p>
     </section>
 
+    <CashBalanceAdjustment v-if="balanceAccount" :account="balanceAccount"
+      @close="balanceAccount = undefined" @saved="onBalanceAdjusted" />
     <SurfaceTransition>
       <AccountForm v-if="formOpen" :account="formAccount" @close="closeForm" @saved="load" />
     </SurfaceTransition>
@@ -579,6 +594,7 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
+.journal-actions { display: flex; align-items: center; gap: 6px; }
 .investment-dialog-head {
   position: sticky;
   inset-block-start: 0;

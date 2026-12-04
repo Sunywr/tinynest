@@ -138,6 +138,7 @@
 | PATCH | `/accounts/{id}` | `name?` / `subtype?` / `owner_member_id?` / `note?` / `status?`（`active` / `disabled`）/ `statement_day?` / `due_day?`（1–31 或显式 `null`；合并后两字段必须同时有值或同时为空，仅 `credit`） | 200 `{id}` | 400、404 |
 | DELETE | `/accounts/{id}` | 无 | 200 `{id,status:"deleted"}`；软删除，历史分录与余额保留 | 404 |
 | GET | `/accounts/{id}/journal` | 无 | 200 `{items:[{id,occurred_on,kind,reversal_of,change_minor}],limit:100}`；最多最近 100 条，`change_minor` 正数=借方净增 | 404 |
+| POST | `/accounts/{id}/balance-adjustments` | 启用中的现金账户，`expected_minor` 原余额、`balance_minor` 实际余额、`note?`；可选 `Idempotency-Key` | 201 `{balance_minor,change_minor,entry_id}`；余额相同或幂等重放返回 200 | 400 无效金额或账户类型、404 账户不存在、409 `balance_changed` |
 | POST | `/accounts/transfers` | `from_account_id`、`to_account_id`、`amount_minor`（>0）、`occurred_on`、`note?`；可选 `Idempotency-Key` | 201 `{id,entry_id,status:"posted"}`；重复幂等键返回 200 `{id,status:"posted",replayed:true}` | 400 `invalid_amount` / `invalid_request`（同账户、信用卡作为转出账户被拒）、500 |
 
 `credit_debt.cash_flow` 返回起止日期 `start_on` / `end_on`、按现金账户和日期汇总的净变动 `history`（首日合并更早分录），以及今天至预测期末的未还款项 `dues`（含成员归属和未出账标记）。预测期末取有效用户下下次发薪日与最新未出账单到期日的最晚日期。发薪日依次取个人配置、已入账工资的常见日期、每月 10 日，仅用于确定区间。金额均为整数分。

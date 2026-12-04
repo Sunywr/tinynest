@@ -100,6 +100,7 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 	a.route(mux, "PATCH /api/v1/accounts/{id}", a.handleUpdateAccount)
 	a.route(mux, "DELETE /api/v1/accounts/{id}", a.handleDeleteAccount)
 	a.route(mux, "GET /api/v1/accounts/{id}/journal", a.handleAccountJournal)
+	a.route(mux, "POST /api/v1/accounts/{id}/balance-adjustments", a.handleCashBalanceAdjustment)
 	a.route(mux, "POST /api/v1/accounts/transfers", a.handleAccountTransfer)
 
 	// Transactions (public "流水" on the double-entry kernel)

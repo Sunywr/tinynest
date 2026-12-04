@@ -99,6 +99,20 @@ func OpeningCash(c Context, accountID string, amount money.Minor) (*Entry, error
 	return OpeningBalance(c, CashSubject(accountID), amount)
 }
 
+// AdjustCashBalance books the signed difference against adjustment equity.
+func AdjustCashBalance(c Context, subject string, diff money.Minor, note string) (*Entry, error) {
+	if diff > 0 {
+		return c.entry(BizCashBalanceAdjustment, Line{Account: subject, Debit: diff, Memo: note},
+			Line{Account: SubjBalanceAdjustment, Credit: diff})
+	}
+	amount, err := money.Sub(0, diff)
+	if err != nil {
+		return nil, err
+	}
+	return c.entry(BizCashBalanceAdjustment, Line{Account: subject, Credit: amount, Memo: note},
+		Line{Account: SubjBalanceAdjustment, Debit: amount})
+}
+
 // --- daily bookkeeping ------------------------------------------------------
 
 // CashExpense: 借 费用分类 / 贷 现金账户.

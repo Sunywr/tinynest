@@ -456,7 +456,8 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := a.DB.QueryContext(r.Context(), `
-		SELECT e.id,e.occurred_on,e.biz_type,e.reversal_of,SUM(l.debit_minor-l.credit_minor)
+		SELECT e.id,e.occurred_on,e.biz_type,e.reversal_of,SUM(l.debit_minor-l.credit_minor),
+ MAX(CASE WHEN e.biz_type='cash_balance_adjustment' THEN l.memo END)
 		FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
 		WHERE e.household_id=? AND l.account_code=?
 		GROUP BY e.id,e.occurred_on,e.biz_type,e.reversal_of,e.created_at
@@ -472,18 +473,20 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		Kind       string  `json:"kind"`
 		ReversalOf *string `json:"reversal_of"`
 		Change     int64   `json:"change_minor"`
+		Note       string  `json:"note,omitempty"`
 	}
 	items := []item{}
 	for rows.Next() {
 		var line item
-		var reversal sql.NullString
-		if err := rows.Scan(&line.ID, &line.Date, &line.Kind, &reversal, &line.Change); err != nil {
+		var reversal, note sql.NullString
+		if err := rows.Scan(&line.ID, &line.Date, &line.Kind, &reversal, &line.Change, &note); err != nil {
 			internalErr(w, err)
 			return
 		}
 		if reversal.Valid {
 			line.ReversalOf = &reversal.String
 		}
+		line.Note = note.String
 		items = append(items, line)
 	}
 	if err := rows.Err(); err != nil {

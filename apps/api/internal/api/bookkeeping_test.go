@@ -651,3 +651,50 @@ func TestHouseholdIsolationTransactionsAndStats(t *testing.T) {
 		t.Fatalf("owner stats wrong: %v", aliceSummary.Body)
 	}
 }
+
+func TestCashBalanceAdjustmentBooksOnlyDifference(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	cash := c.createAccount("cash", "余额校准账户", 10000)
+	card := c.createAccount("credit", "不可调整余额的信用卡", 10000)
+	path := "/api/v1/accounts/" + cash + "/balance-adjustments"
+	req := map[string]any{"expected_minor": 10000, "balance_minor": 12500, "note": "对照银行余额"}
+	headers := map[string]string{"Idempotency-Key": "adjustment-test"}
+	code, result := c.doHeaders("POST", path, req, headers)
+	if code != 201 || number(result["change_minor"]) != 2500 || c.accountBalance(cash) != 12500 {
+		t.Fatalf("unexpected adjustment: %d %v", code, result)
+	}
+	if code, _ := c.doHeaders("POST", path, req, headers); code != 200 {
+		t.Fatalf("replay status = %d", code)
+	}
+	if code, _ := c.do("POST", path, req); code != 409 {
+		t.Fatalf("stale balance status = %d", code)
+	}
+	if code, _ := c.do("POST", "/api/v1/accounts/"+card+"/balance-adjustments", req); code != 400 {
+		t.Fatalf("credit card adjustment status = %d", code)
+	}
+	result = c.mustOK("POST", path, map[string]any{"expected_minor": 12500, "balance_minor": -500})
+	if number(result["change_minor"]) != -13000 || c.accountBalance(cash) != -500 {
+		t.Fatalf("unexpected downward adjustment: %v", result)
+	}
+	items := c.mustOK("GET", "/api/v1/accounts/"+cash+"/journal", nil)["items"].([]any)
+	if len(items) != 3 {
+		t.Fatalf("expected opening and two adjustment entries, got %v", items)
+	}
+	found := false
+	for _, raw := range items {
+		item := raw.(map[string]any)
+		if item["kind"] == "cash_balance_adjustment" && item["note"] == "对照银行余额" && item["occurred_on"] == "2026-11-22" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("adjustment reason and date not visible: %v", items)
+	}
+	summary := c.mustOK("GET", "/api/v1/stats/summary?from=2026-11-01&to=2026-11-30", nil)
+	if number(summary["income_minor"]) != 0 || number(summary["expense_minor"]) != 0 {
+		t.Fatalf("balance adjustments must stay outside income and expense: %v", summary)
+	}
+	journalBalanced(t, database)
+}

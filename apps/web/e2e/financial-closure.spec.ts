@@ -2658,6 +2658,31 @@ test('credit statement reconciliation checks, corrects and supplements historica
   await expect(panel.getByRole('option', { name: `${year}-02-01 至 ${februaryEnd}`, exact: current >= februaryEnd })).toBeAttached()
 })
 
+test('cash balance adjustment records a signed difference in the account journal', async ({ page }) => {
+  const csrf = await signIn(page)
+  const response = await page.request.post('/api/v1/accounts', {
+    data: { name: '调整余额测试账户', kind: 'cash', opening_minor: 10000 },
+    headers: writeHeaders(csrf),
+  })
+  expect(response.ok()).toBeTruthy()
+  const account = await response.json()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/assets')
+  await page.getByRole('button', { name: account.name, exact: true }).click()
+  const journal = page.getByRole('region', { name: '账户流水' })
+  await journal.getByRole('button', { name: '调整余额' }).click()
+  const form = page.getByRole('dialog', { name: '调整余额' })
+  await expect(form.getByText('¥100.00')).toBeVisible()
+  await form.getByLabel('实际余额（元）').fill('80.50')
+  await expect(form.getByText('-¥19.50')).toBeVisible()
+  await form.getByLabel('备注（可选）').fill('银行实盘核对')
+  await form.getByRole('button', { name: '确认调整' }).click()
+  await expect(form).toBeHidden()
+  await expect(journal.getByText('余额调整 · 银行实盘核对')).toBeVisible()
+  const fresh = await page.request.get(`/api/v1/accounts/${account.id}`)
+  expect((await fresh.json()).balance_minor).toBe(8050)
+})
+
 test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, testInfo) => {
   const csrf = await signIn(page)
   const account = await page.request.post('/api/v1/accounts', {

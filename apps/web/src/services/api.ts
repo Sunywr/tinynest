@@ -712,8 +712,12 @@ export const api = {
     due_day?: number | null
   }) => patch<Account>(`/accounts/${encodeURIComponent(id)}`, body),
   deleteAccount: (id: string) => del(`/accounts/${encodeURIComponent(id)}`),
+  adjustCashBalance: (id: string, body: { expected_minor: number; balance_minor: number; note?: string }, key: string) =>
+    post<{ balance_minor: number; change_minor: number }>(
+      `/accounts/${encodeURIComponent(id)}/balance-adjustments`, body, { 'Idempotency-Key': key },
+    ),
   accountJournal: (id: string) =>
-    get<{ items: { id: string; occurred_on: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[] }>(
+    get<{ items: { id: string; occurred_on: string; kind?: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[] }>(
       `/accounts/${encodeURIComponent(id)}/journal`,
     ),
   transfer: (body: { from_account_id: string; to_account_id: string; amount_minor: number; discount_minor?: number; bill_period_end_on?: string; occurred_on: string; note?: string | null }, key?: string) =>
