@@ -207,3 +207,43 @@ func TestReconcileWealthPositionWithoutCashMovement(t *testing.T) {
 		t.Fatalf("incorrect restored valuation: %v", h)
 	}
 }
+
+func TestSellFullWealthPosition(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer ts.Close()
+	defer database.Close()
+	for _, statement := range []string{
+		"INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'redeem-fund',id,'wealth','Fund' FROM households",
+		"INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,quantity_micros,cost_minor,price_micros) SELECT 'redeem-holding',id,'redeem-fund','XY040227','Fund',58391890000,6000000,1032040 FROM households",
+	} {
+		if _, err := database.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/v1/investment-operations"
+	trade := map[string]any{"id": "full-redemption", "account_id": "redeem-fund", "holding_id": "redeem-holding", "action": "sell", "occurred_on": "2026-09-16", "quantity_micros": 58391890001, "amount_minor": 6010277}
+	if status, _ := c.do("POST", path, trade); status != 400 {
+		t.Fatalf("oversell returned %d", status)
+	}
+	trade["quantity_micros"] = 58391890000
+	c.mustOK("POST", path, trade)
+	c.mustOK("POST", path, trade)
+	historyPath := "/api/v1/investment-holdings/redeem-holding/operations"
+	data := c.mustOK("GET", historyPath, nil)
+	h := data["holding"].(map[string]any)
+	items := data["items"].([]any)
+	if len(items) != 1 || h["status"] != "closed" || number(h["quantity_micros"]) != 0 ||
+		number(items[0].(map[string]any)["cash_minor"]) != 6008474 {
+		t.Fatalf("wrong full redemption result: %v", data)
+	}
+	c.mustOK("POST", path, map[string]any{"id": "reopen-after-sale", "account_id": "redeem-fund", "symbol": "XY040227", "name": "Fund", "action": "open", "occurred_on": "2026-09-17", "quantity_micros": 1000000, "amount_minor": 1000})
+	c.mustOK("DELETE", path+"/reopen-after-sale", nil)
+	if h := c.mustOK("GET", historyPath, nil)["holding"].(map[string]any); h["status"] != "closed" {
+		t.Fatalf("full redemption status lost after reversing reopen: %v", h)
+	}
+	c.mustOK("DELETE", path+"/full-redemption", nil)
+	h = c.mustOK("GET", historyPath, nil)["holding"].(map[string]any)
+	if h["status"] != "active" || number(h["quantity_micros"]) != 58391890000 || number(h["net_cost_minor"]) != 6000000 {
+		t.Fatalf("wrong position after undoing sale: %v", h)
+	}
+}

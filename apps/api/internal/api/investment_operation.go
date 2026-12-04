@@ -33,6 +33,7 @@ type investmentOperationInput struct {
 }
 
 var errInvestmentOperation = errors.New("持仓操作无效，请检查份额、金额、账户和投资代码")
+var errInvestmentSellQuantity = errors.New("减仓份额不能超过当前持有份额")
 var errInvestmentConflict = errors.New("持仓已更新，请刷新后重试")
 
 func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +82,7 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 	case errors.Is(err, errInvestmentConflict), errors.Is(err, errInvestmentOperationLatest),
 		errors.Is(err, errInvestmentOperationLegacy), errors.Is(err, errInvestmentOperationFee), errors.Is(err, errInvestmentOperationReversed):
 		writeErr(w, 409, "investment_conflict", err.Error())
-	case errors.Is(err, errInvestmentOperation):
+	case errors.Is(err, errInvestmentOperation), errors.Is(err, errInvestmentSellQuantity):
 		writeErr(w, 400, "invalid_request", err.Error())
 	case err != nil:
 		internalErr(w, err)
@@ -170,6 +171,9 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		}
 	}
 	openingQuantity := position.quantityMicros
+	if in.Action == "sell" && in.Quantity > openingQuantity {
+		return errInvestmentSellQuantity
+	}
 	var valuationPrice, openingPrice *int64
 	if in.Action == "reconcile" {
 		if kind != "wealth" || in.ValuationPrice <= 0 || in.CashAccountID != "" {
@@ -246,7 +250,7 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		return errInvestmentOperation
 	}
 	status := "active"
-	if in.Action == "close" {
+	if in.Action == "close" || (in.Action == "sell" && next.quantityMicros == 0) {
 		status = "closed"
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET status=?,quantity_micros=?,price_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,

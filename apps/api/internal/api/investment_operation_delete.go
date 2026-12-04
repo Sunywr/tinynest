@@ -109,13 +109,13 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		return err
 	}
 
-	var prevAction, prevOn string
+	var prevOn string
 	var prevQuantity, prevNetCost int64
 	hasPrev := true
-	err = tx.QueryRowContext(ctx, `SELECT action,occurred_on,quantity_micros,net_cost_minor
+	err = tx.QueryRowContext(ctx, `SELECT occurred_on,quantity_micros,net_cost_minor
 			FROM investment_operations WHERE household_id=? AND holding_id=? AND sequence_no<?
 			ORDER BY sequence_no DESC LIMIT 1`,
-		p.HouseholdID, op.holdingID, op.sequence).Scan(&prevAction, &prevOn, &prevQuantity, &prevNetCost)
+		p.HouseholdID, op.holdingID, op.sequence).Scan(&prevOn, &prevQuantity, &prevNetCost)
 	if errors.Is(err, sql.ErrNoRows) {
 		hasPrev = false
 	} else if err != nil {
@@ -243,7 +243,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		}
 	} else {
 		status := "active"
-		if hasPrev && prevAction == "close" {
+		if hasPrev && priorQuantity == 0 {
 			status = "closed"
 		}
 		if op.openingPrice.Valid {

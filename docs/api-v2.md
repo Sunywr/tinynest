@@ -375,6 +375,7 @@
 
 - `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，具备账本写权限的成员可删除最新写入的本地操作。家庭成员可修改 PFM 导入记录的历史展示。
 - `PUT /investment-holdings/{id}/trade-fee` 保存单个持仓的交易费率。整数 `rate_ppm` 为百分数乘以 10,000，范围 0–1,000,000，`null` 恢复默认，0 免手续费。自定义费率按成交总额四舍五入到分，无最低收费，覆盖建仓、加仓、减仓和清仓；历史交易更正使用原交易的费率。持仓详情及本地交易记录返回 `trade_fee_rate_ppm`。
+- `POST /investment-operations` 的 `sell` 支持减仓或赎回全部份额。全部赎回后持仓状态为 `closed`，成交金额和手续费沿用减仓规则；超过可售份额时拒绝入账。
 - `POST /investment-operations` 的 `reconcile` 操作按对账结果校准现有理财的份额、净值和总持仓成本，分别使用 `quantity_micros`、`valuation_price_micros` 和 `amount_minor`。校准存为独立估值操作并写审计，原交易与分录保持不变。
 - `POST /investment-operations` 可传 `replaces_id` 修改同一持仓的本地操作，保留操作类型且使用新的请求 ID。旧分录冲正、新记录入账和后续持仓快照重算在同一事务完成，后续交易的已入账分录保留。若更正会使后续交易无效，整笔回滚。历史查询通过 `editable` 标识可修改记录。
 - `PATCH /investment-holdings/{id}/imported-operations/{operation}` 接受 `occurred_on`、有符号整数 `amount_minor` 和 `note`，可选填正整数 `trade_price_micros`（每单位成交价乘 1,000,000）和 `trade_quantity_micros`（成交数量乘 1,000,000）。旧记录的成交价和数量留空，省略参数保留原值。同一家庭所有成员均可更正属于该标的的 PFM 历史行，含只读成员。更正随 PFM 源 ID 保留，适用于标的历史展示，原始投影、分录和统计口径不变。

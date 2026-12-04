@@ -26,10 +26,10 @@ func TestInvestmentNetCost(t *testing.T) {
 	}
 }
 
-func TestInvestmentSellCannotClosePosition(t *testing.T) {
+func TestInvestmentSellCannotExceedPosition(t *testing.T) {
 	position := investmentPosition{quantityMicros: 2_000_000, netCostMinor: 500}
-	change := investmentChange{action: "sell", quantityMicros: 2_000_000, amountMinor: 500}
+	change := investmentChange{action: "sell", quantityMicros: 2_000_001, amountMinor: 500}
 	if _, _, err := position.apply(change); err == nil {
-		t.Fatal("selling the entire position must use close")
+		t.Fatal("selling more than the position must fail")
 	}
 }

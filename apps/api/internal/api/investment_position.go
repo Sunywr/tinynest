@@ -37,7 +37,7 @@ func (p investmentPosition) apply(c investmentChange) (investmentPosition, int64
 		next.quantityMicros = quantity.Int64()
 		cash = -c.amountMinor
 	case "sell":
-		if c.quantityMicros == 0 || c.quantityMicros >= p.quantityMicros || c.amountMinor == 0 {
+		if c.quantityMicros == 0 || c.quantityMicros > p.quantityMicros || c.amountMinor == 0 {
 			return p, 0, invalid
 		}
 		next.quantityMicros -= c.quantityMicros
