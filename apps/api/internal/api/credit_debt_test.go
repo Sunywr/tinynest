@@ -480,3 +480,38 @@ func TestCreditRepaymentCoupon(t *testing.T) {
 	}
 	journalBalanced(t, database)
 }
+
+func TestCreditDebtUsesBankDeadlineForOverdue(t *testing.T) {
+	now := time.Date(2026, 11, 22, 15, 59, 0, 0, time.UTC)
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: func() time.Time { return now }})
+	defer database.Close()
+	defer ts.Close()
+
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "银行账单", "statement_day": 5, "due_day": 20,
+	})["id"].(string)
+	c.createExpense(10000, "2026-10-20", c.firstCategory("expense"), card)
+	if _, err := database.Exec(`INSERT INTO card_statements
+		(id,household_id,account_id,period_end_on,due_on,amount_due_minor,created_at,updated_at)
+		SELECT 'deadline-boundary',household_id,id,'2026-11-05','2026-11-22',10000,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+		FROM accounts WHERE id=?`, card); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		date    string
+		overdue int64
+		due     any
+	}{
+		{"2026-11-22", 0, "2026-11-22"},
+		{"2026-11-23", 10000, nil},
+	} {
+		plan := getCreditDebtPlan(t, c)
+		row := findCreditCard(t, plan, card)
+		if plan["today"] != want.date || row["next_due_on"] != want.due ||
+			number(row["overdue_minor"]) != want.overdue || number(plan["overdue_minor"]) != want.overdue {
+			t.Fatalf("on %s: card due=%v overdue=%v, aggregate overdue=%v", want.date,
+				row["next_due_on"], row["overdue_minor"], plan["overdue_minor"])
+		}
+		now = now.Add(time.Minute)
+	}
+}

@@ -157,7 +157,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		_, hasBankStatement := forecasts[id]
 		if hasBankStatement {
 			projected := forecastCreditCard(card, forecasts[id])
-			buckets, _, _, _, _ = allocateCreditDebt(&projected, today)
+			buckets, _, overdue, _, _ = allocateCreditDebt(&projected, today)
 		}
 
 		for _, bucket := range buckets {
