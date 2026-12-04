@@ -16,7 +16,7 @@ import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
-import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
+import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtCard, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
 import { formatBasisPoints, formatCompactQuantity, formatDividendYield, formatMinor, dateLabel } from '../services/format'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../composables/useSession'
@@ -39,6 +39,7 @@ const error = ref('')
 const formOpen = ref(false)
 const formAccount = ref<Account | null>(null)
 const transferOpen = ref(false)
+const repayment = ref<{ card: Account; amount: number }>()
 const placeholderFor = ref<CardStatement | null>(null)
 const placeholderBusy = ref(false)
 const yieldDialog = ref<InstanceType<typeof DividendYieldDialog>>()
@@ -88,6 +89,7 @@ const investmentHoldings = computed(() => {
   })
 })
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
+  Number(b.overdue_minor > 0) - Number(a.overdue_minor > 0) ||
   (a.next_due_on ?? '9999-12-31').localeCompare(b.next_due_on ?? '9999-12-31')))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
 const nextDueTotal = computed(() => plan.value?.cards.reduce((total, card) =>
@@ -196,6 +198,15 @@ const detailStatements = computed(() => {
   const id = detailCard.value?.id
   return id ? statements.value.filter(item => item.account_id === id) : []
 })
+
+function openRepayment(card: CreditDebtCard) {
+  const account = creditAccounts.value.find(item => item.id === card.account_id)
+  if (!canWrite.value || !account || !cashAccounts.value.length) return
+  const dueToday = card.next_due_on === plan.value?.today ? card.next_due_minor : 0
+  const amount = card.overdue_minor + dueToday || card.next_due_minor || card.total_debt_minor
+  debtDialog.value?.close()
+  repayment.value = { card: account, amount }
+}
 
 function openDetails(accountId: string) {
   const account = accounts.value.find(item => item.id === accountId && item.kind === 'credit')
@@ -455,10 +466,14 @@ onMounted(() => void load())
           <span><span>可用现金</span><strong>{{ formatMinor(plan.cash_available_minor) }}</strong></span>
         </span>
         <span class="asset-detail-items">
-          <span v-for="card in repaymentCards" :key="card.account_id" class="asset-detail-item repayment-item">
+          <span v-for="card in repaymentCards" :key="card.account_id" class="asset-detail-item repayment-item"
+            :class="{ overdue: card.overdue_minor > 0, due: card.next_due_on === plan.today }">
             <span><strong>{{ card.name }}</strong></span>
-            <span v-if="card.next_due_on"><small>{{ dateLabel(card.next_due_on) }} 到期</small>
-              <strong>{{ formatMinor(card.next_due_minor) }}</strong></span>
+            <span v-if="card.overdue_minor > 0 || card.next_due_on" class="repayment-values">
+              <span v-if="card.overdue_minor > 0"><small>已逾期</small><strong>{{ formatMinor(card.overdue_minor) }}</strong></span>
+              <span v-if="card.next_due_on"><small>{{ card.next_due_on === plan.today ? '今日到期' : dateLabel(card.next_due_on) + ' 到期' }}</small>
+                <strong>{{ formatMinor(card.next_due_minor) }}</strong></span>
+            </span>
             <small v-else>{{ card.configured ? '暂无未到期应还' : '未设置账单日或还款日' }}</small>
           </span>
         </span>
@@ -469,6 +484,7 @@ onMounted(() => void load())
         </form>
         <CreditDebtPanel :plan="{ ...plan, cards: repaymentCards }" :can-write="canWrite"
           :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy"
+          :can-repay="cashAccounts.length > 0" @repay="openRepayment"
           @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" />
         <p class="info-line">
           现金与信用卡仍按复式记账；信用卡是负债账户，支出增加欠款、还款按账户转账处理。可为信用卡设置账单日与还款日，
@@ -537,7 +553,8 @@ onMounted(() => void load())
       <AccountForm v-if="formOpen" :account="formAccount" @close="closeForm" @saved="load" />
     </SurfaceTransition>
     <SurfaceTransition>
-      <TransferForm v-if="transferOpen" :accounts="active" @close="transferOpen = false" @saved="load" />
+      <TransferForm v-if="repayment" :accounts="cashAccounts" :repayment="repayment" @close="repayment = undefined" @saved="load" />
+      <TransferForm v-else-if="transferOpen" :accounts="active" @close="transferOpen = false" @saved="load" />
     </SurfaceTransition>
     <SurfaceTransition>
       <StatementDetailImport v-if="detailCard" :account-id="detailCard.id" :card-name="detailCard.name"
@@ -704,6 +721,11 @@ onMounted(() => void load())
 .asset-detail-item > span { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .asset-detail-item > :not(:first-child) { text-align: end; }
 .asset-detail-item small { color: var(--muted); font-size: 11px; }
+.repayment-item.due { background: #fff3d8; }
+.repayment-item.overdue { background: #fff0ed; }
+.repayment-item.due small { color: #855214; font-weight: 700; }
+.repayment-item.overdue small { color: #a13b32; font-weight: 700; }
+.asset-detail-item .repayment-values { display: grid; gap: 4px; }
 .asset-detail-item.repayment-item { grid-template-columns: minmax(0, 1fr) auto; }
 .return-positive { color: #a04e43; }
 .return-negative { color: #47705a; }

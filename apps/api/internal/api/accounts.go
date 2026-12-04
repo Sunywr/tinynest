@@ -502,6 +502,7 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
 	var in struct {
 		FromAccountID string  `json:"from_account_id"`
+		DiscountMinor int64   `json:"discount_minor"`
 		ToAccountID   string  `json:"to_account_id"`
 		AmountMinor   int64   `json:"amount_minor"`
 		OccurredOn    string  `json:"occurred_on"`
@@ -514,6 +515,14 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 	amount := money.Minor(in.AmountMinor)
 	if err := money.MustPositive(amount); err != nil || !validDate(in.OccurredOn) {
 		writeErr(w, 400, "invalid_amount", "金额必须为正整数分，日期须为 YYYY-MM-DD")
+		return
+	}
+	if in.DiscountMinor < 0 || in.DiscountMinor > in.AmountMinor {
+		writeErr(w, 400, "invalid_amount", "优惠金额须在零与还款金额之间")
+		return
+	}
+	if in.DiscountMinor > 0 && in.OccurredOn > a.businessToday().Format("2006-01-02") {
+		writeErr(w, 400, "invalid_request", "优惠还款日期不能晚于今天")
 		return
 	}
 	key := idempotencyKey(r)
@@ -541,6 +550,7 @@ func (a *API) handleAccountTransfer(w http.ResponseWriter, r *http.Request) {
 			FromAccountID: in.FromAccountID,
 			ToAccountID:   in.ToAccountID,
 			Amount:        amount,
+			Discount:      money.Minor(in.DiscountMinor),
 			OccurredOn:    in.OccurredOn,
 			Note:          &note,
 			Key:           key,

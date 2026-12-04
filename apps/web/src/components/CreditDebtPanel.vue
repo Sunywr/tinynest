@@ -10,11 +10,13 @@ const props = defineProps<{
   statements?: CardStatement[]
   statementsFailed?: boolean
   placeholderBusy?: boolean
+  canRepay?: boolean
 }>()
 const emit = defineEmits<{
   configure: [accountId: string]
   placeholder: [accountId: string, statementId: string]
   details: [accountId: string]
+  repay: [card: CreditDebtCard]
 }>()
 const router = useRouter()
 
@@ -23,7 +25,8 @@ const router = useRouter()
 const cardRows = computed(() => {
   const latest = new Map<string, CardStatement>()
   for (const item of props.statements ?? []) {
-    if (item.due_on && item.due_on < props.plan.today) continue
+    const card = props.plan.cards.find(card => card.account_id === item.account_id)
+    if (item.due_on && item.due_on < props.plan.today && !card?.overdue_minor) continue
     if (!latest.has(item.account_id)) latest.set(item.account_id, item)
   }
   return props.plan.cards.map(card => ({ card, bank: latest.get(card.account_id) ?? null }))
@@ -119,13 +122,16 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
     </p>
 
     <ul class="credit-debt-list">
-      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row">
+      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row"
+        :class="{ overdue: row.card.overdue_minor > 0, due: row.card.next_due_on === plan.today }">
         <div class="credit-debt-row-head">
           <strong class="credit-debt-name">{{ row.card.name }}</strong>
           <span v-if="row.card.configured" class="credit-debt-config">账单日 {{ row.card.statement_day }} 日 · 还款日 {{ row.card.due_day }} 日</span>
           <span v-else class="credit-debt-config missing">未设置账单日/还款日</span>
         </div>
 
+        <p v-if="row.card.overdue_minor > 0" class="debt-alert">已逾期 {{ formatMinor(row.card.overdue_minor) }}</p>
+        <p v-if="row.card.next_due_on === plan.today" class="debt-alert">今日到期 {{ formatMinor(row.card.next_due_minor) }}</p>
         <template v-if="row.card.configured">
           <table class="record-table credit-debt-data credit-debt-row-main" :aria-label="`${row.card.name}还款明细`">
             <tbody>
@@ -176,8 +182,10 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
         <div v-if="canWrite" class="credit-debt-actions">
           <button type="button" class="btn-quiet credit-debt-action" data-testid="detail-upload"
             @click="emit('details', row.card.account_id)">
-            上传账单明细
+            对账 / 上传账单明细
           </button>
+          <button v-if="canRepay && row.card.status === 'active' && row.card.total_debt_minor > 0"
+            type="button" class="btn-primary" @click="emit('repay', row.card)">还款</button>
           <button type="button" class="btn-quiet credit-debt-action" @click="emit('configure', row.card.account_id)">
             {{ row.card.configured ? '调整' : '设置账单日' }}
           </button>
@@ -192,6 +200,10 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
 </template>
 
 <style scoped>
+.credit-debt-row.due { background: #fff3d8; }
+.credit-debt-row.overdue { background: #fff0ed; }
+.debt-alert { color: #855214; font-weight: 700; margin: 0; }
+.overdue .debt-alert { color: #a13b32; }
 .credit-debt-card { display: grid; gap: 12px; padding: 16px; }
 .credit-debt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .credit-debt-head h2 { margin: 0; font-size: 16px; }

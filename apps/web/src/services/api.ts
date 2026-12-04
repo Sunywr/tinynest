@@ -712,7 +712,7 @@ export const api = {
     get<{ items: { id: string; occurred_on: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[] }>(
       `/accounts/${encodeURIComponent(id)}/journal`,
     ),
-  transfer: (body: { from_account_id: string; to_account_id: string; amount_minor: number; occurred_on: string; note?: string | null }, key?: string) =>
+  transfer: (body: { from_account_id: string; to_account_id: string; amount_minor: number; discount_minor?: number; occurred_on: string; note?: string | null }, key?: string) =>
     post('/accounts/transfers', body, key ? { 'Idempotency-Key': key } : undefined),
 
   transactions: (params: TransactionQuery = {}) => get<TransactionList>(`/transactions${query(params)}`),

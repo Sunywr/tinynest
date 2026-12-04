@@ -4,18 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+
+	"tinynest/api/internal/ledger"
 )
 
 type pfmLedgerEvent struct {
-	Type        string  `json:"type"`
-	AmountMinor int64   `json:"amount_minor"`
-	Currency    string  `json:"currency"`
-	OccurredOn  string  `json:"occurred_on"`
-	CategoryID  *string `json:"category_id"`
-	AccountID   *string `json:"account_id"`
-	ToAccountID *string `json:"to_account_id"`
-	MemberID    *string `json:"member_id"`
-	Note        *string `json:"note"`
+	Type          string  `json:"type"`
+	DiscountMinor int64   `json:"discount_minor,omitempty"`
+	AmountMinor   int64   `json:"amount_minor"`
+	Currency      string  `json:"currency"`
+	OccurredOn    string  `json:"occurred_on"`
+	CategoryID    *string `json:"category_id"`
+	AccountID     *string `json:"account_id"`
+	ToAccountID   *string `json:"to_account_id"`
+	MemberID      *string `json:"member_id"`
+	Note          *string `json:"note"`
 }
 
 // enqueuePFMLedgerEvent snapshots a user-created transaction in its writing
@@ -95,6 +98,14 @@ func enqueuePFMLedgerEvent(ctx context.Context, tx *sql.Tx, householdID, operati
 	}
 	event.CategoryID, event.AccountID, event.ToAccountID = nullPtr(category), nullPtr(account), nullPtr(destination)
 	event.MemberID, event.Note = nullPtr(member), nullPtr(note)
+	if event.Type == "transfer" {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(l.credit_minor),0)
+			FROM transactions t JOIN journal_lines l ON l.entry_id=t.entry_id
+			WHERE t.household_id=? AND t.id=? AND l.account_code=?`,
+			householdID, id, ledger.SubjRepaymentDiscount).Scan(&event.DiscountMinor); err != nil {
+			return err
+		}
+	}
 	payload, err := json.Marshal(event)
 	if err != nil {
 		return err

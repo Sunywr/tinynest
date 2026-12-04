@@ -65,8 +65,18 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 	if ambiguous || posting.AmountMinor > remaining {
 		return 0, pfmBillChoices(ctx, tx, card, posting.AmountMinor)
 	}
-	if err := ensurePFMCashAvailable(ctx, tx, cash.ID, posting.AmountMinor); err != nil {
-		return 0, err
+	if posting.DiscountMinor < 0 || posting.DiscountMinor > posting.AmountMinor {
+		return 0, errPFMSyncUnsupported
+	}
+	cashPaid := posting.AmountMinor - posting.DiscountMinor
+	if cashPaid > 0 {
+		if err := ensurePFMCashAvailable(ctx, tx, cash.ID, cashPaid); err != nil {
+			return 0, err
+		}
+	}
+	remark := ""
+	if posting.DiscountMinor > 0 {
+		remark = "优惠券抵扣 " + pfmDecimalAmount(posting.DiscountMinor)
 	}
 	var category int64
 	err = tx.QueryRowContext(ctx, `SELECT id FROM pfm.account_category
@@ -81,8 +91,8 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO pfm.account_account
 		(account_date,account_type_id,expenditure,is_cash,owner_id_id,description,remark,cash_account_id,credit_card_id,debt_id)
-		VALUES(CONCAT(?,' 12:00:00'),?,?,1,?,?, '',?,?,?)`,
-		posting.OccurredOn, category, pfmDecimalAmount(posting.AmountMinor), cash.Owner, derefString(posting.Note),
+		VALUES(CONCAT(?,' 12:00:00'),?,?,1,?,?,?,?,?,?)`,
+		posting.OccurredOn, category, pfmDecimalAmount(cashPaid), cash.Owner, derefString(posting.Note), remark,
 		cash.ID, card.ID, bill)
 	if err != nil {
 		return 0, err
@@ -99,8 +109,8 @@ func insertPFMCreditRepayment(ctx context.Context, tx *sql.Tx, household, transa
 		nextAmount = sql.NullString{String: pfmDecimalAmount(remaining - posting.AmountMinor), Valid: true}
 		result, err := tx.ExecContext(ctx, `INSERT INTO pfm.account_creditcard_prepayment
 			(debt_id,credit_card_id,cash_account_id,owner_id_id,gross_amount,coupon_amount,cash_amount,repayment_date)
-			VALUES(?,?,?,?,?,0,?,CONCAT(?,' 12:00:00'))`,
-			bill, card.ID, cash.ID, cash.Owner, pfmDecimalAmount(posting.AmountMinor), pfmDecimalAmount(posting.AmountMinor), posting.OccurredOn)
+			VALUES(?,?,?,?,?,?,?,CONCAT(?,' 12:00:00'))`,
+			bill, card.ID, cash.ID, cash.Owner, pfmDecimalAmount(posting.AmountMinor), pfmDecimalAmount(posting.DiscountMinor), pfmDecimalAmount(cashPaid), posting.OccurredOn)
 		if err != nil {
 			return 0, err
 		}

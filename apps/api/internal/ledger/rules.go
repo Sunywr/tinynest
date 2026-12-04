@@ -152,12 +152,26 @@ func Transfer(c Context, fromAccountID, toAccountID string, amount money.Minor) 
 
 // RepayCredit: 借 信用负债 / 贷 现金. Settlement only, NEVER a second expense.
 func RepayCredit(c Context, accountID, instrumentID string, amount money.Minor) (*Entry, error) {
+	return RepayCreditWithDiscount(c, accountID, instrumentID, amount, 0)
+}
+
+// RepayCreditWithDiscount settles the gross card balance and credits only the
+// cash paid. The coupon is a separate settlement adjustment.
+func RepayCreditWithDiscount(c Context, accountID, instrumentID string, amount, discount money.Minor) (*Entry, error) {
 	if err := money.MustPositive(amount); err != nil {
 		return nil, err
 	}
-	return c.entry(BizCreditRepayment,
-		Line{Account: CreditSubject(instrumentID), Debit: amount},
-		Line{Account: CashSubject(accountID), Credit: amount})
+	if discount < 0 || discount > amount {
+		return nil, ErrInvalidComponents
+	}
+	lines := []Line{{Account: CreditSubject(instrumentID), Debit: amount}}
+	if cash := amount - discount; cash > 0 {
+		lines = append(lines, Line{Account: CashSubject(accountID), Credit: cash})
+	}
+	if discount > 0 {
+		lines = append(lines, Line{Account: SubjRepaymentDiscount, Credit: discount})
+	}
+	return c.entry(BizCreditRepayment, lines...)
 }
 
 // --- refunds ----------------------------------------------------------------

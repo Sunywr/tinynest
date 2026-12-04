@@ -47,6 +47,7 @@ type transactionValues struct {
 	BudgetID    *string
 	Type        string
 	Amount      money.Minor
+	Discount    money.Minor
 	OccurredOn  string
 	CategoryID  *string
 	AccountID   *string
@@ -59,6 +60,7 @@ type transferInput struct {
 	FromAccountID string
 	ToAccountID   string
 	Amount        money.Minor
+	Discount      money.Minor
 	OccurredOn    string
 	Note          *string
 	MemberID      *string
@@ -111,7 +113,10 @@ func (a *API) buildTransactionEntry(ctx context.Context, q db.Queryer, household
 		}
 		if to.Kind == "credit" {
 			// Repayment of a credit account: 借 信用卡欠款 / 贷 现金.
-			return ledger.RepayCredit(c, from.ID, to.ID, v.Amount)
+			return ledger.RepayCreditWithDiscount(c, from.ID, to.ID, v.Amount, v.Discount)
+		}
+		if v.Discount != 0 {
+			return nil, errors.New("优惠仅适用于信用卡还款")
 		}
 		return ledger.Transfer(c, from.ID, to.ID, v.Amount)
 
@@ -177,6 +182,7 @@ func (a *API) saveTransfer(r *http.Request, tx *sql.Tx, p Principal, in transfer
 	values := transactionValues{
 		Type:        "transfer",
 		Amount:      in.Amount,
+		Discount:    in.Discount,
 		OccurredOn:  in.OccurredOn,
 		AccountID:   &in.FromAccountID,
 		ToAccountID: &in.ToAccountID,
@@ -756,6 +762,12 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.Type == "transfer" {
 			values.CategoryID = nil
+			if err := tx.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(l.credit_minor),0)
+				FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+				WHERE e.household_id=? AND e.id=? AND l.account_code=?`,
+				p.HouseholdID, row.EntryID, ledger.SubjRepaymentDiscount).Scan(&values.Discount); err != nil {
+				return err
+			}
 		}
 		if err := a.validateMemberInput(r, tx, p.HouseholdID, values.MemberID); err != nil {
 			return err

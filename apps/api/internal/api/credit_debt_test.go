@@ -452,3 +452,31 @@ func TestCreditDebtPlanUsesUpcomingBillsAndAvailableBalances(t *testing.T) {
 		t.Fatalf("unexpected aggregates: %v", plan)
 	}
 }
+
+func TestCreditRepaymentCoupon(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	cash := c.createAccount("cash", "付款账户", 20000)
+	card := c.createAccount("credit", "优惠信用卡", 10000)
+	startDebt := c.accountBalance(card)
+	req := map[string]any{"from_account_id": cash, "to_account_id": card,
+		"amount_minor": 10000, "discount_minor": 1250, "occurred_on": "2026-11-01"}
+	result := c.mustOK("POST", "/api/v1/accounts/transfers", req)
+	if got := c.accountBalance(cash); got != 11250 {
+		t.Fatalf("cash after coupon = %d, want 11250", got)
+	}
+	if got := c.accountBalance(card); got != startDebt+10000 {
+		t.Fatalf("card balance after coupon = %d, want %d", got, startDebt+10000)
+	}
+	id := result["id"].(string)
+	corrected := c.mustOK("PATCH", "/api/v1/transactions/"+id, map[string]any{"note": "优惠还款"})
+	if got := c.accountBalance(cash); got != 11250 {
+		t.Fatalf("correction changed cash balance to %d", got)
+	}
+	c.mustOK("DELETE", "/api/v1/transactions/"+corrected["id"].(string), nil)
+	if c.accountBalance(cash) != 20000 || c.accountBalance(card) != startDebt {
+		t.Fatal("reversal did not restore both balances")
+	}
+	journalBalanced(t, database)
+}

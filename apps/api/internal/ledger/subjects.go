@@ -4,11 +4,12 @@ package ledger
 // 2 liability, 3 equity, 4 income, 5 expense). A concrete account is addressed
 // as "<code>:<business id>", e.g. "1010:<account_id>".
 const (
-	SubjCash          = "1010"
-	SubjCreditDebt    = "2010"
-	SubjOpeningEquity = "3010"
-	SubjIncomeBase    = "4010"
-	SubjExpenseBase   = "5010"
+	SubjCash              = "1010"
+	SubjCreditDebt        = "2010"
+	SubjOpeningEquity     = "3010"
+	SubjIncomeBase        = "4010"
+	SubjExpenseBase       = "5010"
+	SubjRepaymentDiscount = "5011"
 )
 
 // Business types recorded on journal entries.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ArrowRight, X } from 'lucide-vue-next'
 import DatePicker from './DatePicker.vue'
 import SmartSelect from './SmartSelect.vue'
@@ -7,23 +7,32 @@ import { api, idempotencyKey, type Account } from '../services/api'
 import { formatMinor, parseMinor, today } from '../services/format'
 import { useToast } from '../composables/useToast'
 
-const props = defineProps<{ accounts: Account[] }>()
+const props = defineProps<{ accounts: Account[]; repayment?: { card: Account; amount: number } }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const { toast } = useToast()
 
 const busy = ref(false)
 const error = ref('')
-const form = reactive({ from: '', to: '', amount: '', date: today(), note: '' })
+const form = reactive({
+  from: '', to: '', amount: props.repayment?.amount ? (props.repayment.amount / 100).toFixed(2) : '',
+  discount: '', date: today(), note: '',
+})
+const key = ref(idempotencyKey())
+watch(form, () => { key.value = idempotencyKey() }, { flush: 'sync' })
 if (props.accounts.length) form.from = props.accounts[0].id
-if (props.accounts.length > 1) form.to = props.accounts[1].id
+if (props.repayment) form.to = props.repayment.card.id
+else if (props.accounts.length > 1) form.to = props.accounts[1].id
 
 const accountOptions = computed(() =>
   props.accounts.map(a => ({ id: a.id, name: a.name, hint: a.kind === 'credit' ? '信用卡' : '现金' })),
 )
 const amountMinor = computed(() => parseMinor(form.amount))
+const discountMinor = computed(() => form.discount.trim() ? parseMinor(form.discount.trim()) : 0)
+const validDiscount = computed(() => discountMinor.value !== null && discountMinor.value >= 0 &&
+  discountMinor.value <= (amountMinor.value ?? 0))
 const sameAccount = computed(() => !!form.from && form.from === form.to)
 const canSubmit = computed(() => !busy.value && !!form.from && !!form.to && !sameAccount.value
-  && !!amountMinor.value && amountMinor.value > 0)
+  && !!amountMinor.value && amountMinor.value > 0 && validDiscount.value)
 
 async function submit() {
   if (!canSubmit.value) return
@@ -34,14 +43,15 @@ async function submit() {
       from_account_id: form.from,
       to_account_id: form.to,
       amount_minor: amountMinor.value as number,
+      discount_minor: props.repayment ? discountMinor.value ?? 0 : undefined,
       occurred_on: form.date,
-      note: form.note.trim() || null,
-    }, idempotencyKey())
-    toast('转账成功')
+      note: form.note.trim() || (props.repayment ? '信用卡还款' : null),
+    }, key.value)
+    toast(props.repayment ? '还款已记账' : '转账成功')
     emit('saved')
     emit('close')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '转账失败，请重试'
+    error.value = e instanceof Error ? e.message : (props.repayment ? '还款记账失败，请重试' : '转账失败，请重试')
   } finally {
     busy.value = false
   }
@@ -49,26 +59,35 @@ async function submit() {
 </script>
 
 <template>
-  <div class="sheet-backdrop form-backdrop" @click.self="emit('close')">
+  <div class="sheet-backdrop form-backdrop" @click.self="!busy && emit('close')">
     <section class="sheet form-sheet" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
       <header class="sheet-header">
-        <h2 id="transfer-title" class="sheet-title">账户转账</h2>
-        <button type="button" class="icon-btn" aria-label="关闭转账表单" @click="emit('close')"><X :size="20" /></button>
+        <h2 id="transfer-title" class="sheet-title">{{ repayment ? '信用卡还款' : '账户转账' }}</h2>
+        <button type="button" class="icon-btn" aria-label="关闭表单" :disabled="busy" @click="emit('close')"><X :size="20" /></button>
       </header>
       <div class="form-body">
-        <p class="form-hint">转账只在账户之间移动资金，不计入收入或支出。信用卡还款请用「现金账户 → 信用卡」方向。</p>
+        <p v-if="repayment" class="form-hint">请在付款后登记还款与实际使用的优惠。</p>
+        <p v-else class="form-hint">转账只在账户之间移动资金，不计入收入或支出。信用卡还款请用「现金账户 → 信用卡」方向。</p>
         <div class="form-row">
-          <span class="field-label">从账户</span>
+          <span class="field-label">{{ repayment ? '付款账户' : '从账户' }}</span>
           <SmartSelect v-model="form.from" :options="accountOptions" placeholder="选择转出账户" :disabled="busy" />
         </div>
         <p class="transfer-arrow" aria-hidden="true"><ArrowRight :size="18" /></p>
         <div class="form-row">
           <span class="field-label">到账户</span>
-          <SmartSelect v-model="form.to" :options="accountOptions" placeholder="选择转入账户" :disabled="busy" />
+          <strong v-if="repayment">{{ repayment.card.name }}</strong>
+          <SmartSelect v-else v-model="form.to" :options="accountOptions" placeholder="选择转入账户" :disabled="busy" />
         </div>
-        <label class="field-label">金额（元）
+        <label class="field-label">{{ repayment ? '还款金额（元）' : '金额（元）' }}
           <input v-model="form.amount" inputmode="decimal" placeholder="0.00" :disabled="busy" />
         </label>
+        <template v-if="repayment">
+          <label class="field-label">还款优惠（元，可选）
+            <input v-model="form.discount" inputmode="decimal" placeholder="0.00" :disabled="busy" />
+          </label>
+          <p v-if="form.discount && !validDiscount" class="inline-error" role="alert">优惠金额须在零与还款金额之间</p>
+          <p v-if="validDiscount && amountMinor" class="form-hint">现金实付 {{ formatMinor(amountMinor - (discountMinor ?? 0)) }}</p>
+        </template>
         <p v-if="form.amount && (!amountMinor || amountMinor <= 0)" class="inline-error" role="alert">请输入正确的金额</p>
         <p v-if="sameAccount" class="inline-error" role="alert">转出与转入账户不能相同</p>
         <div class="form-row">
@@ -82,7 +101,7 @@ async function submit() {
         <div class="form-actions">
           <button type="button" class="btn-quiet" :disabled="busy" @click="emit('close')">取消</button>
           <button type="button" class="btn-primary" :disabled="!canSubmit" @click="submit">
-            {{ busy ? '转账中…' : '确认转账' }}
+            {{ repayment ? (busy ? '记账中…' : '确认还款') : (busy ? '转账中…' : '确认转账') }}
           </button>
         </div>
         <p class="form-hint">可用余额：{{ accounts.map(a => `${a.name} ${formatMinor(a.balance_minor)}`).join(' · ') }}</p>
