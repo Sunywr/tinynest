@@ -1008,12 +1008,25 @@ test.describe('E 资产', () => {
     await expect(page.getByRole('status').filter({ hasText: '转账成功' })).toBeVisible()
   })
 
-  test('E05 账户行点击展开账户流水', async ({ page }) => {
+  test('E05 现金账户和信用卡都在浮窗显示流水', async ({ page }) => {
     const csrf = await signIn(page)
-    await ensureAccount(page.request, csrf, 'cash')
+    const cash = await ensureAccount(page.request, csrf, 'cash')
+    const credit = await ensureAccount(page.request, csrf, 'credit')
     await page.goto('/assets')
-    await page.locator('.account-row').first().click()
-    await expect(page.getByRole('region', { name: '账户流水' })).toBeVisible()
+    const cashButton = page.getByRole('button', { name: cash.name, exact: true })
+    await cashButton.click()
+    const dialog = page.getByRole('dialog', { name: '账户流水' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText(cash.name)
+    await expect(dialog.getByRole('button', { name: '调整余额' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(cashButton).toBeFocused()
+    await page.getByRole('button', { name: credit.name, exact: true }).click()
+    await expect(dialog).toContainText(credit.name)
+    await expect(dialog.getByRole('button', { name: '调整余额' })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '关闭账户流水' }).click()
+    await expect(dialog).toBeHidden()
   })
 
   test('E06 信用卡还款计划：配置账单日并计算发薪日前现金', async ({ page }) => {
@@ -2669,7 +2682,7 @@ test('cash balance adjustment records a signed difference in the account journal
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/assets')
   await page.getByRole('button', { name: account.name, exact: true }).click()
-  const journal = page.getByRole('region', { name: '账户流水' })
+  const journal = page.getByRole('dialog', { name: '账户流水' })
   await journal.getByRole('button', { name: '调整余额' }).click()
   const form = page.getByRole('dialog', { name: '调整余额' })
   await expect(form.getByText('¥100.00')).toBeVisible()

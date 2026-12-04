@@ -66,6 +66,8 @@ const cashFlowScope = computed(() => session.me.value?.household_id && session.m
 const debtDialog = ref<HTMLDialogElement | null>(null)
 const reconcileAccount = ref<Account>()
 const detailCard = ref<{ id: string; name: string } | null>(null)
+const journalDialog = ref<HTMLDialogElement>()
+let journalRequest = 0
 const journalFor = ref<Account | null>(null)
 const balanceAccount = ref<Account>()
 const journal = ref<JournalRow[]>([])
@@ -271,18 +273,28 @@ function onBalanceAdjusted(balance: number) {
 }
 
 async function openJournal(account: Account) {
-  if (journalLoading.value) return
+  const request = ++journalRequest
   journalFor.value = account
   journal.value = []
   journalLoading.value = true
   journalError.value = ''
+  if (journalDialog.value && !journalDialog.value.open) journalDialog.value.showModal()
   try {
-    journal.value = (await api.accountJournal(account.id)).items
+    const { items } = await api.accountJournal(account.id)
+    if (request === journalRequest) journal.value = items
   } catch (e) {
-    journalError.value = e instanceof Error ? e.message : '账户流水加载失败'
+    if (request === journalRequest) journalError.value = e instanceof Error ? e.message : '账户流水加载失败'
   } finally {
-    journalLoading.value = false
+    if (request === journalRequest) journalLoading.value = false
   }
+}
+
+function clearJournal() {
+  if (journalDialog.value?.open) return
+  journalRequest++
+  journalFor.value = null
+  journal.value = []
+  journalLoading.value = false
 }
 
 function openTransfer() {
@@ -523,7 +535,7 @@ onMounted(() => void load())
           <header class="group-head"><h2>现金账户</h2><span>{{ cashAccounts.length }} 个</span></header>
           <div v-if="cashAccounts.length" class="asset-account-icons">
             <AccountRow v-for="account in cashAccounts" :key="account.id" :account="account"
-              data-repeat-click :disabled="journalLoading" @select="openJournal(account)" />
+              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
           </div>
           <p v-if="!cashAccounts.length" class="group-empty">还没有现金账户</p>
         </section>
@@ -532,7 +544,7 @@ onMounted(() => void load())
           <header class="group-head"><h2>信用卡（负债）</h2><span>{{ creditAccounts.length }} 个</span></header>
           <div v-if="creditAccounts.length" class="asset-account-icons">
             <AccountRow v-for="account in creditAccounts" :key="account.id" :account="account"
-              data-repeat-click :disabled="journalLoading" @select="openJournal(account)" />
+              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
           </div>
           <p v-if="!creditAccounts.length" class="group-empty">还没有信用卡账户</p>
         </section>
@@ -547,13 +559,13 @@ onMounted(() => void load())
     <EmptyState v-if="empty" title="还没有资产账户" hint="先创建一个现金账户，或导入证券/理财账户。"
       :action-label="canWrite ? '新增账户' : ''" @action="openCreate" />
 
-    <section v-if="journalFor" class="card journal-card flow-in" aria-label="账户流水">
+    <dialog ref="journalDialog" class="asset-detail-dialog journal-dialog" aria-label="账户流水" @close="clearJournal">
       <header class="group-head">
-        <h2>{{ journalFor.name }} · 账户流水</h2>
+        <h2>{{ journalFor?.name }} · 账户流水</h2>
         <div class="journal-actions">
-          <button v-if="canWrite && journalFor.kind === 'cash' && journalFor.status === 'active'" type="button"
+          <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active'" type="button"
             class="btn-quiet" :disabled="journalLoading" @click="balanceAccount = journalFor">调整余额</button>
-          <button type="button" class="icon-btn" aria-label="关闭账户流水" @click="journalFor = null"><X :size="18" /></button>
+          <button type="button" class="icon-btn" aria-label="关闭账户流水" autofocus @click="journalDialog?.close()"><X :size="18" /></button>
         </div>
       </header>
       <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
@@ -567,7 +579,7 @@ onMounted(() => void load())
         </tr></tbody>
       </table></div>
       <p v-else class="group-empty">暂无账户流水</p>
-    </section>
+    </dialog>
 
     <CashBalanceAdjustment v-if="balanceAccount" :account="balanceAccount"
       @close="balanceAccount = undefined" @saved="onBalanceAdjusted" />
@@ -594,7 +606,10 @@ onMounted(() => void load())
 </template>
 
 <style scoped>
-.journal-actions { display: flex; align-items: center; gap: 6px; }
+.journal-dialog { padding: 0 14px 14px; }
+.journal-dialog .group-head { position: sticky; top: 0; z-index: 2; background: var(--surface, #fffaf4); padding: 10px 0; }
+.journal-dialog .group-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.journal-actions { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 .investment-dialog-head {
   position: sticky;
   inset-block-start: 0;
