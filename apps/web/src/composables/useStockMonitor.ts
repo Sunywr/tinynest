@@ -39,7 +39,7 @@ export function positionFrom(value: unknown): Position | null {
 }
 
 type ResearchType = ResearchRow['type']
-type Change = { text: string; unread: boolean }
+type Change = { text: string; unread: boolean; at?: string }
 type Study = {
   stocks: ResearchRow[]
   etf: (Omit<ETFResult, 'results'> & { results: ResearchRow[] }) | null
@@ -285,11 +285,12 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
     const failures = new Set(rows.filter(row => row.checked && !row.eligible).map(row => row.code))
     if (!positives.length && !failures.size) return
     const previousSet = new Set(previous ?? [])
-    if (previous) {
-      for (const row of rows) {
-        if (row.eligible && !previousSet.has(row.code)) study.value.changes[row.code] = { text: `新增通过 · ${row.name} ${row.code}`, unread: true }
-        if (failures.has(row.code) && previousSet.has(row.code)) study.value.changes[row.code] = { text: `退出通过名单 · ${row.name} ${row.code}`, unread: true }
-      }
+    const at = new Date().toISOString()
+    for (const row of positives) {
+      if (!previousSet.has(row.code)) study.value.changes[row.code] = { text: `新增通过 · ${row.name} ${row.code}`, unread: true, at }
+    }
+    for (const row of rows) {
+      if (failures.has(row.code) && previousSet.has(row.code)) study.value.changes[row.code] = { text: `退出通过名单 · ${row.name} ${row.code}`, unread: true }
     }
     study.value.baseline[type] = [...new Set([...previousSet].filter(code => !failures.has(code)).concat(positives.map(row => row.code)))]
   }
@@ -410,6 +411,7 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
       if (!mounted) return
       const labels = ['红利股', 'ETF'].filter((_, index) => outcomes[index]?.status === 'rejected')
       persist(studyKey, study.value)
+      window.dispatchEvent(new Event('tinynest:stock-study'))
       const notices = labels.length ? [`${labels.join('、')}扫描暂不可用，保留上次有效结果。`] : []
       scanNotice.value = notices.join(' ')
     } finally {

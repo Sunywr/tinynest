@@ -65,6 +65,42 @@ async function gotoBills(page: Page): Promise<string> {
   return csrf
 }
 
+test('message center groups reminders and retains read state', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page)
+  const response = await page.request.get('/api/v1/auth/me')
+  const profile = await response.json()
+  const scope = JSON.stringify([profile.household_id, profile.user_id])
+  await page.addInitScript(key => {
+    localStorage.setItem(key, JSON.stringify({ changes: { '600000': { text: '新增通过 · 样例股票 600000', unread: true } } }))
+  }, `tinynest:stocks:${scope}:study`)
+  await page.route('**/api/v1/accounts?include=credit_debt,investments', route => route.fulfill({ json: {
+    items: [],
+    credit_debt: { today: '2026-12-04', cards: [
+      { account_id: 'test', name: '测试信用卡', overdue_minor: 100, next_due_on: '2026-12-10', next_due_minor: 200 },
+      { account_id: 'later', name: '远期信用卡', overdue_minor: 0, next_due_on: '2026-12-12', next_due_minor: 300 },
+    ] },
+    investments: { ...sampleInvestmentOverview(), dividend_reminders: [
+      { id: 'example', name: '样例持仓', symbol: '600001', record_on: '2026-12-04', expected_minor: 600 },
+    ] },
+  } }))
+  await page.goto('/bills')
+  const bell = page.getByRole('button', { name: /^消息中心/ })
+  await expect(bell).toHaveAccessibleName('消息中心，4 条未读')
+  await bell.click()
+  const panel = page.getByRole('dialog', { name: '消息中心' })
+  await expect(panel.getByRole('link')).toHaveCount(4)
+  await expect(panel.getByText('股票筛选通过')).toBeVisible()
+  await panel.getByRole('button', { name: '全部标为已读' }).click()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await page.reload()
+  await expect(bell).toHaveAccessibleName('消息中心')
+  await bell.click()
+  await expect(panel.getByRole('link')).toHaveCount(4)
+  await expect(bell).toHaveAccessibleName('消息中心')
+})
+
 function writeHeaders(csrf: string) {
   return { 'X-CSRF-Token': csrf, 'Idempotency-Key': uid('idem') }
 }

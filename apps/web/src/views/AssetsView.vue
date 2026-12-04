@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import SurfaceTransition from "../components/SurfaceTransition.vue"
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
@@ -18,11 +18,15 @@ import StatementDetailImport from '../components/StatementDetailImport.vue'
 import TransferForm from '../components/TransferForm.vue'
 import { api, prefetchHoldingOperations, type Account, type CardStatement, type CreditDebtPlan, type InvestmentOverview } from '../services/api'
 import { formatBasisPoints, formatCompactQuantity, formatDividendYield, formatMinor, dateLabel } from '../services/format'
+import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../composables/useSession'
 import { useToast } from '../composables/useToast'
 
 type JournalRow = { id: string; occurred_on: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }
 
+const route = useRoute()
+const router = useRouter()
+const dividendSection = ref<HTMLElement>()
 const session = useSession()
 const { toast, error: toastError } = useToast()
 const accounts = ref<Account[]>([])
@@ -257,6 +261,21 @@ function openTransfer() {
   transferOpen.value = true
 }
 
+watch([() => route.query.reminder, loading], ([target, busy]) => {
+  if (busy || error.value) return
+  if (target === 'stocks' && investmentDialog.value) {
+    openInvestments()
+    investmentTab.value = 'stocks'
+  } else if (target === 'credit' && debtDialog.value) {
+    debtDialog.value.showModal()
+  } else if (target === 'dividend' && dividendSection.value) {
+    dividendSection.value.scrollIntoView({ block: 'center' })
+    dividendSection.value.focus({ preventScroll: true })
+  } else return
+  const query = { ...route.query }
+  delete query.reminder
+  void router.replace({ query })
+}, { flush: 'post' })
 onMounted(() => void load())
 </script>
 
@@ -314,7 +333,7 @@ onMounted(() => void load())
           <button v-if="investmentQuery" type="button" class="icon-btn" aria-label="清除投资搜索"
             @click="investmentQuery = ''; load(1)"><X :size="16" aria-hidden="true" /></button>
         </div>
-        <div v-if="investments.dividend_reminders?.length" class="dividend-reminders">
+        <div v-if="investments.dividend_reminders?.length" ref="dividendSection" class="dividend-reminders" tabindex="-1">
           <strong>待确认分红</strong>
           <div class="record-table-scroll"><table class="record-table" aria-label="待确认分红">
             <thead><tr><th>标的</th><th>登记日</th><th>预计税前</th><th v-if="canWrite">操作</th></tr></thead>

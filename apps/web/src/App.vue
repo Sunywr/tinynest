@@ -2,6 +2,7 @@
 import SurfaceTransition from "./components/SurfaceTransition.vue"
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import NotificationCenter from './components/NotificationCenter.vue'
 import AppToast from './components/AppToast.vue'
 import RequestProgress from './components/RequestProgress.vue'
 import EntrySheet from './components/EntrySheet.vue'
@@ -16,6 +17,7 @@ const session = useSession()
 const entry = useEntrySheet()
 const { authed, booted, hasHousehold } = session
 
+const notificationScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const onPublicRoute = computed(() => APP_ROUTES.has(String(route.name)))
 
 /** Public landing pages never render private data; protected pages need a session. */
@@ -60,6 +62,9 @@ onBeforeUnmount(() => {
   </router-view>
 
   <div v-else-if="hasHousehold" class="app-shell app-enter">
+    <div v-if="authed" class="app-notifications">
+      <NotificationCenter :key="notificationScope" :scope="notificationScope" />
+    </div>
     <TabBar @entry="entry.openEntry()" />
     <main class="app-main">
       <router-view v-slot="{ Component, route: current }">
@@ -98,6 +103,16 @@ onBeforeUnmount(() => {
 }
 .app-enter { animation: backdrop-in var(--motion-base) var(--ease-soft); }
 .app-shell { min-height: 100dvh; background: var(--bg); }
+.app-notifications {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  justify-content: flex-end;
+  padding: calc(env(safe-area-inset-top) + 6px) max(12px, env(safe-area-inset-right)) 0;
+  pointer-events: none;
+}
+.app-notifications > :deep(*) { pointer-events: auto; }
 .app-main {
   padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);
   min-height: 100dvh;
