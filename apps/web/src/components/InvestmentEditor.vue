@@ -219,7 +219,6 @@ async function modifyOperation(item: HoldingOperationRecord, event: MouseEvent) 
     replacement.value = ''
     importedEdit.value = item
     importedNote.value = item.note ?? ''
-    tradePrice.value = item.trade_price_micros ? (item.trade_price_micros / 1000000).toFixed(6) : ''
     form.quantity = item.trade_quantity_micros ? (item.trade_quantity_micros / 1000000).toFixed(6) : ''
     form.date = item.occurred_on
     form.amount = (item.cash_minor / 100).toFixed(2)
@@ -336,7 +335,6 @@ async function save() {
       await request('/investment-holdings/' + holding + '/imported-operations/' + id, {
         method: 'PATCH', body: JSON.stringify({
           occurred_on: form.date, amount_minor: scaled(form.amount, 2), note: importedNote.value,
-          trade_price_micros: importedTrade.value && tradePrice.value ? scaled(tradePrice.value, 6) : undefined,
           trade_quantity_micros: importedTrade.value && form.quantity ? scaled(form.quantity, 6) : undefined,
         }),
       })
@@ -377,10 +375,7 @@ defineExpose({ edit, recordDividend })
       <template v-if="importedEdit">
         <label class="field-label">日期<input v-model="form.date" type="date" required></label>
         <label class="field-label">金额（元）<input v-model="form.amount" inputmode="decimal" required></label>
-        <template v-if="importedTrade">
-          <label class="field-label">成交价（元）<input v-model="tradePrice" inputmode="decimal"></label>
-          <label class="field-label">成交数量<input v-model="form.quantity" inputmode="decimal"></label>
-        </template>
+        <label v-if="importedTrade" class="field-label">成交数量<input v-model="form.quantity" inputmode="decimal"></label>
         <label class="field-label">备注<textarea v-model="importedNote" maxlength="2000" rows="3"></textarea></label>
         <p class="form-hint">修改适用于小家的交易历史。</p>
       </template>
