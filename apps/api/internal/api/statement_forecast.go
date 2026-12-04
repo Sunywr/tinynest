@@ -48,6 +48,18 @@ func (a *API) loadStatementForecasts(ctx context.Context, householdID, today str
 	return forecasts, rows.Err()
 }
 
+// useBankDeadline dates ledger charges for the reported period using the
+// bank's deadline. Balances and repayments still come from the ledger.
+func useBankDeadline(card *creditCardState, bill statementForecast) {
+	for i := range card.charges {
+		charge := &card.charges[i]
+		inPeriod := !charge.occurredOn.Before(bill.start) && !charge.occurredOn.After(bill.end)
+		if !charge.placeholder && (charge.periodEnd.Equal(bill.end) || inPeriod) {
+			charge.dueOn = bill.due
+		}
+	}
+}
+
 func forecastCreditCard(card *creditCardState, bill statementForecast) creditCardState {
 	projected := *card
 	projected.charges = []creditCharge{{

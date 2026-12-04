@@ -153,11 +153,14 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 	var configuredCount int
 	for _, id := range order {
 		card := cards[id]
-		buckets, unbilled, overdue, total, creditBalance := allocateCreditDebt(card, today)
-		_, hasBankStatement := forecasts[id]
+		bill, hasBankStatement := forecasts[id]
 		if hasBankStatement {
-			projected := forecastCreditCard(card, forecasts[id])
-			buckets, _, overdue, _, _ = allocateCreditDebt(&projected, today)
+			useBankDeadline(card, bill)
+		}
+		buckets, unbilled, overdue, total, creditBalance := allocateCreditDebt(card, today)
+		if hasBankStatement {
+			projected := forecastCreditCard(card, bill)
+			buckets, _, _, _, _ = allocateCreditDebt(&projected, today)
 		}
 
 		for _, bucket := range buckets {
