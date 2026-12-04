@@ -56,6 +56,11 @@ func (p investmentPosition) apply(c investmentChange) (investmentPosition, int64
 		if c.action == "dividend_tax" {
 			cash = -cash
 		}
+	case "reconcile":
+		if p.quantityMicros == 0 || c.quantityMicros == 0 {
+			return p, 0, invalid
+		}
+		return investmentPosition{quantityMicros: c.quantityMicros, netCostMinor: c.amountMinor}, 0, nil
 	case "break_even":
 		if p.quantityMicros == 0 || c.amountMinor != 0 || c.quantityMicros != 0 {
 			return p, 0, invalid

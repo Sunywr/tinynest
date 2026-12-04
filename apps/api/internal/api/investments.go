@@ -226,6 +226,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 	holdings := []investmentHoldingDTO{}
 	holder := []string{}
 	statuses := []string{}
+	reconciled := []bool{}
 	hrows, err := a.DB.QueryContext(ctx, `
 		SELECT h.id, h.account_id, h.status, h.symbol, h.name, h.asset_class, h.asset_label,
 		       h.quantity_micros, h.price_micros, h.cost_minor, h.market_value_minor,
@@ -233,7 +234,8 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		       h.last_trade_on, h.last_trade_pnl_minor, h.last_trade_return_bp,
 		       COALESCE((SELECT o.net_cost_minor FROM investment_operations o
 		         WHERE o.household_id=h.household_id AND o.holding_id=h.id ORDER BY o.sequence_no DESC LIMIT 1),
-		         h.cost_minor-h.dividends_minor), y.yield_bp
+		         h.cost_minor-h.dividends_minor), y.yield_bp,
+           EXISTS (SELECT 1 FROM investment_operations o WHERE o.household_id=h.household_id AND o.holding_id=h.id AND o.action='reconcile')
 		FROM investment_holdings h
 		JOIN investment_accounts ia ON ia.id=h.account_id AND ia.household_id=h.household_id
 		LEFT JOIN investment_manual_yields y ON y.household_id=h.household_id AND y.holding_id=h.id
@@ -250,10 +252,11 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		var v investmentHoldingDTO
 		var accountID, status string
 		var lastTrade sql.NullString
+		var hasReconciliation bool
 		if err := hrows.Scan(&v.ID, &accountID, &status, &v.Symbol, &v.Name, &v.AssetClass, &v.AssetLabel,
 			&v.QuantityMicros, &v.PriceMicros, &v.CostMinor, &v.MarketValueMinor,
 			&v.UnrealizedPNLMinor, &v.ReturnBP, &v.DividendsMinor, &v.DividendYieldBP,
-			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP); err != nil {
+			&lastTrade, &v.LastTradePNLMinor, &v.LastTradeReturnBP, &v.NetCostMinor, &v.ManualDividendYieldBP, &hasReconciliation); err != nil {
 			_ = hrows.Close()
 			return nil, err
 		}
@@ -274,6 +277,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		holdings = append(holdings, v)
 		holder = append(holder, accountID)
 		statuses = append(statuses, status)
+		reconciled = append(reconciled, hasReconciliation)
 	}
 	if err := hrows.Close(); err != nil {
 		return nil, err
@@ -369,6 +373,11 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 			continue
 		}
 		h.DividendsMinor = h.ObservedDividendsMinor
+		if reconciled[i] {
+			// A broker-reconciled basis is already net of historical distributions.
+			h.UnrealizedPNLMinor = h.MarketValueMinor - h.NetCostMinor - h.DividendsMinor
+			h.ReturnBP = invBasisPoints(h.UnrealizedPNLMinor, h.CostMinor)
+		}
 		h.DividendYieldBP = invBasisPoints(h.DividendsMinor, h.CostMinor)
 		h.TotalReturnMinor = h.UnrealizedPNLMinor + h.DividendsMinor
 		h.TotalReturnBP = invBasisPoints(h.TotalReturnMinor, h.CostMinor)

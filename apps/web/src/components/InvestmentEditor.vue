@@ -115,10 +115,17 @@ function selectAction(action: string) {
   form.cash = ''
   form.amount = ''
   form.quantity = ''
+  if (action === 'reconcile' && history.value) {
+    const holding = history.value.holding
+    form.quantity = (holding.quantity_micros / 1000000).toFixed(6)
+    form.amount = (holding.net_cost_minor / 100).toFixed(2)
+    tradePrice.value = (holding.price_micros / 1000000).toFixed(6)
+  }
 }
 const form = reactive({ account: '', holding: '', kind: '', action: 'open', id: '', symbol: '', name: '', quantity: '', amount: '', breakEven: '', cash: '', date: '' })
-const actions: Record<string, string> = { break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
-const needsQuantity = computed(() => ['open', 'buy', 'sell'].includes(form.action))
+const actions: Record<string, string> = { reconcile: '校准持仓', break_even: '修改保本价', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税' }
+const isReconciliation = computed(() => form.action === 'reconcile')
+const needsQuantity = computed(() => ['open', 'buy', 'sell', 'reconcile'].includes(form.action))
 const chooseAccount = ref(false)
 const dividendReminder = ref(false)
 const kind = computed(() => chooseAccount.value ? props.accounts?.find(account => account.id === form.account)?.kind : form.kind)
@@ -235,7 +242,11 @@ async function modifyOperation(item: HoldingOperationRecord, event: MouseEvent) 
     breakEven: item.break_even_micros != null ? (item.break_even_micros / 1000000).toFixed(6) : item.quantity_micros ? (item.net_cost_minor * 10000 / item.quantity_micros).toFixed(6) : '',
     cash: item.cash_account_id ?? '',
   })
-  if (needsQuantity.value && item.trade_quantity_micros > 0 && item.gross_amount_minor > 0) {
+  if (item.action === 'reconcile') {
+    form.quantity = (item.quantity_micros / 1000000).toFixed(6)
+    form.amount = (item.net_cost_minor / 100).toFixed(2)
+    tradePrice.value = (Number(item.valuation_price_micros ?? 0) / 1000000).toFixed(6)
+  } else if (needsQuantity.value && item.trade_quantity_micros > 0 && item.gross_amount_minor > 0) {
     tradePrice.value = (item.gross_amount_minor * 10000 / item.trade_quantity_micros).toFixed(6)
   }
   await focusOperationEditor()
@@ -356,6 +367,7 @@ async function save() {
       amount_minor: needsAmount.value ? scaled(form.amount, 2) : 0,
       quantity_micros: needsQuantity.value ? scaled(form.quantity, 6) : 0,
       break_even_micros: needsAmount.value ? 0 : scaled(form.breakEven, 6),
+      valuation_price_micros: isReconciliation.value ? scaled(tradePrice.value, 6) : undefined,
       cash_account_id: needsAmount.value ? form.cash : '',
     }) })
     if (replacement.value) {
@@ -415,17 +427,21 @@ defineExpose({ edit, recordDividend })
           </li>
         </ul>
       </template>
-      <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder || !!replacement" @change="form.cash = ''; form.amount = ''; form.quantity = ''">
+      <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder || !!replacement" @change="selectAction(form.action)">
         <option v-if="replacement && form.action === 'open'" value="open">建仓</option>
-        <option v-for="(label, action) in actions" :key="action" :value="action">{{ label }}</option>
+        <template v-for="(label, action) in actions" :key="action">
+          <option v-if="action !== 'reconcile' || kind === 'wealth'" :value="action">{{ label }}</option>
+        </template>
       </select></label>
       <label class="field-label">日期<input v-model="form.date" type="date" required></label>
-      <label class="field-label" v-if="replacement && needsQuantity">成交价（元）<input v-model="tradePrice" inputmode="decimal" @input="updateTradeAmount"></label>
-      <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required @input="replacement && tradePrice && updateTradeAmount()"></label>
-      <label class="field-label" v-if="needsAmount">{{ chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
+      <label v-if="isReconciliation" class="field-label">最新净值（元）<input v-model="tradePrice" inputmode="decimal" required></label>
+      <label class="field-label" v-else-if="replacement && needsQuantity">成交价（元）<input v-model="tradePrice" inputmode="decimal" @input="updateTradeAmount"></label>
+      <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required @input="replacement && !isReconciliation && tradePrice && updateTradeAmount()"></label>
+      <label class="field-label" v-if="needsAmount">{{ isReconciliation ? '总持仓成本（元）' : chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
       <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
-      <p v-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
-      <label class="field-label" v-if="needsAmount && kind === 'wealth'">家庭账本<select v-model="form.cash">
+      <p v-if="isReconciliation" class="form-hint">按对账结果更新持仓估值，不产生资金流水。</p>
+      <p v-else-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
+      <label class="field-label" v-if="needsAmount && !isReconciliation && kind === 'wealth'">家庭账本<select v-model="form.cash">
         <option value="">不联动</option>
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>

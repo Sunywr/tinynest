@@ -426,6 +426,7 @@ export type InvestmentTopHolding = {
   dividend_yield_bp: number
 }
 export type HoldingOperationRecord = {
+  valuation_price_micros?: number
   break_even_micros?: number
   trade_fee_rate_ppm?: number | null
   id: string
@@ -444,6 +445,7 @@ export type HoldingOperationRecord = {
   deletable: boolean
 }
 export type InvestmentHoldingDetail = {
+  reconciled_valuation?: boolean
   trade_fee_rate_ppm?: number | null
   id: string
   account_id: string

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"strings"
@@ -27,6 +28,7 @@ type investmentOperationInput struct {
 	On               string `json:"occurred_on"`
 	Quantity         int64  `json:"quantity_micros"`
 	Amount           int64  `json:"amount_minor"`
+	ValuationPrice   int64  `json:"valuation_price_micros"`
 	BreakEven        int64  `json:"break_even_micros"`
 }
 
@@ -168,6 +170,15 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		}
 	}
 	openingQuantity := position.quantityMicros
+	var valuationPrice, openingPrice *int64
+	if in.Action == "reconcile" {
+		if kind != "wealth" || in.ValuationPrice <= 0 || in.CashAccountID != "" {
+			return errInvestmentOperation
+		}
+		previousPrice := price
+		openingPrice, valuationPrice = &previousPrice, &in.ValuationPrice
+		price = in.ValuationPrice
+	}
 	next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
 	if err != nil {
 		return errInvestmentOperation
@@ -215,6 +226,9 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		price = computed.Int64()
 	}
 	market := new(big.Int).Mul(big.NewInt(next.quantityMicros), big.NewInt(price))
+	if valuationPrice != nil {
+		market.Add(market, big.NewInt(5_000_000_000))
+	}
 	market.Quo(market, big.NewInt(10_000_000_000))
 	if in.Action == "dividend" || in.Action == "dividend_tax" {
 		netDividends := new(big.Int).Add(big.NewInt(dividends), big.NewInt(cash))
@@ -290,13 +304,18 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 	if terms.reminderID != "" {
 		reminderID = &terms.reminderID
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,trade_fee_rate_ppm,gross_amount_minor,break_even_micros,dividend_reminder_id,sequence_no)
-   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,trade_fee_rate_ppm,gross_amount_minor,break_even_micros,dividend_reminder_id,valuation_price_micros,opening_price_micros,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
 		p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID,
-		feeEntryID, feeTransactionID, importedCost, openingQuantity, feeRate, grossAmount, breakEven, reminderID, p.HouseholdID, holdingID); err != nil {
+		feeEntryID, feeTransactionID, importedCost, openingQuantity, feeRate, grossAmount, breakEven, reminderID, valuationPrice, openingPrice, p.HouseholdID, holdingID); err != nil {
 		return err
 	}
-	return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")
+	payload := "{}"
+	if valuationPrice != nil {
+		payload = fmt.Sprintf(`{"quantity_micros":%d,"price_micros":%d,"net_cost_minor":%d,"market_value_minor":%d}`,
+			next.quantityMicros, price, next.netCostMinor, market.Int64())
+	}
+	return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, payload)
 }
 
 func investmentTradeFee(action string, amount int64) int64 {

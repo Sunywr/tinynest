@@ -31,6 +31,7 @@ type storedInvestmentOperation struct {
 	netCost           int64
 	openingInvestment sql.NullInt64
 	openingQuantity   sql.NullInt64
+	openingPrice      sql.NullInt64
 	entryID           sql.NullString
 	feeEntryID        sql.NullString
 	feeTransactionID  sql.NullString
@@ -79,13 +80,13 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 
 	var op storedInvestmentOperation
 	if err := tx.QueryRowContext(ctx, `SELECT o.id,o.account_id,o.holding_id,o.action,o.occurred_on,
-			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,
+			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,o.opening_price_micros,
 			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind,o.gross_amount_minor,COALESCE(o.dividend_reminder_id,o.id)
 			FROM investment_operations o
 			JOIN investment_accounts ia ON ia.id=o.account_id AND ia.household_id=o.household_id
 			WHERE o.household_id=? AND o.id=? AND ia.status='active'`, p.HouseholdID, id).
 		Scan(&op.id, &op.accountID, &op.holdingID, &op.action, &op.occurredOn, &op.cash, &op.quantity,
-			&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.entryID, &op.feeEntryID,
+			&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.openingPrice, &op.entryID, &op.feeEntryID,
 			&op.feeTransactionID, &op.sequence, &op.kind, &op.grossAmount, &op.reminderID); err != nil {
 		return err
 	}
@@ -127,7 +128,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 	}
 	var priorNetCost, priorQuantity int64
 	switch op.action {
-	case "break_even":
+	case "break_even", "reconcile":
 		if hasPrev {
 			priorNetCost = prevNetCost
 		} else if op.openingInvestment.Valid {
@@ -245,6 +246,9 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		if hasPrev && prevAction == "close" {
 			status = "closed"
 		}
+		if op.openingPrice.Valid {
+			holdingPrice = op.openingPrice.Int64
+		}
 		market := new(big.Int).Mul(big.NewInt(priorQuantity), big.NewInt(holdingPrice))
 		market.Quo(market, big.NewInt(10_000_000_000))
 		pnl := new(big.Int).Sub(market, big.NewInt(priorNetCost))
@@ -263,9 +267,9 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 			storedCost = gross.Int64()
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
-				status=?,quantity_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,
+				status=?,quantity_micros=?,price_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,
 				dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
-			status, priorQuantity, storedCost, market.Int64(), pnl.Int64(),
+			status, priorQuantity, holdingPrice, storedCost, market.Int64(), pnl.Int64(),
 			priorDividends, lastTrade, p.HouseholdID, op.holdingID); err != nil {
 			return err
 		}

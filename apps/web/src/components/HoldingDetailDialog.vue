@@ -24,7 +24,7 @@ const confirmDelete = ref('')
 const form = reactive({ date: today(), quantity: '', amount: '', cash: '' })
 const actions: Record<string, string> = { buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红' }
 const actionLabels: Record<string, string> = {
-  open: '建仓', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税', break_even: '修改保本价',
+  open: '建仓', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税', break_even: '修改保本价', reconcile: '校准持仓',
 }
 
 const holding = computed(() => detail.value?.holding)
@@ -33,11 +33,13 @@ const wealth = computed(() => holding.value?.account_kind === 'wealth')
 const active = computed(() => holding.value?.status === 'active')
 const totalReturnMinor = computed(() => {
   const h = holding.value
-  return h ? h.market_value_minor - h.net_cost_minor + h.dividends_minor : 0
+  return h ? h.market_value_minor - h.net_cost_minor + (h.reconciled_valuation ? 0 : h.dividends_minor) : 0
 })
 const totalReturnBp = computed(() => {
   const h = holding.value
-  return h && h.cost_minor ? Math.round(totalReturnMinor.value * 10000 / h.cost_minor) : 0
+  if (!h?.cost_minor) return 0
+  const basisPoints = totalReturnMinor.value * 10000 / h.cost_minor
+  return h.reconciled_valuation ? Math.trunc(basisPoints) : Math.round(basisPoints)
 })
 const breakEvenMicros = computed(() => {
   const h = holding.value

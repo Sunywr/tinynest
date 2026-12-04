@@ -156,3 +156,44 @@ func TestReplaceEarlierInvestmentDividend(t *testing.T) {
 		t.Fatalf("wrong imported position after historical dividend correction: %v", h)
 	}
 }
+
+func TestReconcileWealthPositionWithoutCashMovement(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer ts.Close()
+	defer database.Close()
+	for _, statement := range []string{
+		"INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'reconcile-fund',id,'wealth','Fund' FROM households",
+		"INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,quantity_micros,cost_minor,price_micros) SELECT 'reconcile-holding',id,'reconcile-fund','007466','Fund',4927172700,816579,1691800 FROM households",
+		"INSERT INTO investment_history(household_id,source_id,account_id,occurred_on,kind,amount_minor,note,dividend_holding_id) SELECT id,1,'reconcile-fund','2026-11-05','wealth',555,'','reconcile-holding' FROM households",
+	} {
+		if _, err := database.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/api/v1/investment-operations"
+	body := map[string]any{"id": "reconcile-007466", "account_id": "reconcile-fund", "holding_id": "reconcile-holding", "action": "reconcile", "occurred_on": "2026-11-15", "quantity_micros": 5263610000, "valuation_price_micros": 1692500, "amount_minor": 872326}
+	c.mustOK("POST", path, body)
+	c.mustOK("POST", path, body)
+	read := func() map[string]any {
+		return c.mustOK("GET", "/api/v1/investment-holdings/reconcile-holding/operations", nil)
+	}
+	result := read()
+	h := result["holding"].(map[string]any)
+	if len(result["items"].([]any)) != 2 || number(h["quantity_micros"]) != 5263610000 || number(h["net_cost_minor"]) != 872326 || number(h["market_value_minor"]) != 890866 {
+		t.Fatalf("incorrect reconciled valuation: %v", result)
+	}
+	overview := c.mustOK("GET", "/api/v1/accounts?include=investments&investment_page=1", nil)["investments"].(map[string]any)
+	item := overview["page_items"].([]any)[0].(map[string]any)["holding"].(map[string]any)
+	if number(item["total_return_minor"]) != 18540 || number(item["total_return_bp"]) != 212 {
+		t.Fatalf("corrected cost basis and imported dividends were counted together: %v", item)
+	}
+	var entries int
+	if err := database.QueryRow("SELECT COUNT(*) FROM journal_entries").Scan(&entries); err != nil || entries != 0 {
+		t.Fatalf("reconciliation wrote journal entries: %d %v", entries, err)
+	}
+	c.mustOK("DELETE", path+"/reconcile-007466", nil)
+	h = read()["holding"].(map[string]any)
+	if number(h["quantity_micros"]) != 4927172700 || number(h["price_micros"]) != 1691800 || number(h["net_cost_minor"]) != 816579 {
+		t.Fatalf("incorrect restored valuation: %v", h)
+	}
+}
