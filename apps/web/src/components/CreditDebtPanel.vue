@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import SmartSelect from './SmartSelect.vue'
 import { useRouter } from 'vue-router'
 import { formatMinor, dateLabel } from '../services/format'
 import type { CardStatement, CreditDebtCard, CreditDebtPlan } from '../services/api'
@@ -66,10 +67,8 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
       <button type="button" class="btn-quiet" :aria-expanded="reconcileOpen" @click="reconcileOpen = !reconcileOpen">账单对账</button>
     </header>
     <form v-if="reconcileOpen" class="reconcile-pick" @submit.prevent="reconcile">
-      <select v-model="reconcileCard" aria-label="对账信用卡">
-        <option disabled value="">选择信用卡</option>
-        <option v-for="card in plan.cards" :key="card.account_id" :value="card.account_id">{{ card.name }}</option>
-      </select>
+      <SmartSelect v-model="reconcileCard" placeholder="搜索卡名或尾号"
+        :options="plan.cards.map(card => ({ id: card.account_id, name: card.name }))" />
       <button class="btn-primary" type="submit" :disabled="!reconcileCard">开始对账</button>
     </form>
     <div class="credit-debt-main">
@@ -155,7 +154,7 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
 .debt-alert { justify-self: start; color: #a13b32; background: #fff0ed; border-radius: 6px; padding: 2px 6px; font-weight: 700; margin: 0; }
 .credit-debt-row-main small { display: block; margin-top: 2px; color: var(--muted); }
 .reconcile-pick { display: flex; gap: 8px; flex-wrap: wrap; }
-.reconcile-pick select { min-height: 44px; max-width: 100%; }
+.reconcile-pick :deep(.smart-select) { flex: 1 1 180px; min-width: 0; }
 .credit-debt-card { display: grid; gap: 12px; padding: 16px; }
 .credit-debt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .credit-debt-head h2 { margin: 0; font-size: 16px; }

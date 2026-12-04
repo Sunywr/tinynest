@@ -564,7 +564,7 @@ onMounted(() => void load())
       <TransferForm v-else-if="transferOpen" :accounts="active" @close="transferOpen = false" @saved="load" />
     </SurfaceTransition>
     <StatementReconciliation v-if="reconcileAccount && plan" :account="reconcileAccount"
-      :card="plan.cards.find(card => card.account_id === reconcileAccount?.id)" :today="plan.today"
+      :today="plan.today"
       :statements="statements.filter(item => item.account_id === reconcileAccount?.id)" :scope="stockScope"
       :can-write="canWrite" :statements-failed="statementsFailed" @close="reconcileAccount = undefined" @saved="load()" />
     <SurfaceTransition>

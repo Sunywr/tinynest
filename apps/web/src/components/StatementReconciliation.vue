@@ -2,21 +2,54 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { Check, X } from 'lucide-vue-next'
 import EntrySheet from './EntrySheet.vue'
-import { api, type Account, type CardStatement, type CreditDebtCard, type Transaction } from '../services/api'
-import { formatMinor, parseMinor } from '../services/format'
+import { api, type Account, type CardStatement, type Transaction } from '../services/api'
+import { formatMinor, monthKey, monthRange, shiftMonth } from '../services/format'
 
 const props = defineProps<{
-  account: Account; card?: CreditDebtCard; statements: CardStatement[]; today: string;
+  account: Account; statements: CardStatement[]; today: string;
   scope: string; canWrite: boolean; statementsFailed: boolean
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const panel = ref<HTMLDialogElement>()
-const statementId = ref(props.statements.find(item => item.currency === 'CNY')?.id ?? '')
-const selected = computed(() => props.statements.find(item => item.id === statementId.value))
-const draftStart = ref('')
-const draftEnd = ref('')
-const draftAmount = ref('')
-const activePeriod = ref<{ start: string; end: string; amount: number | null }>()
+type Period = { start: string; end: string; amount: number | null }
+const selectedEnd = ref('')
+const months = ref(12)
+const activePeriod = ref<Period>()
+const statementDay = computed(() => props.account.statement_day ?? 0)
+const hasCycle = computed(() => statementDay.value >= 1 && statementDay.value <= 31)
+const recentMonth = computed(() => monthKey(props.today))
+
+function closeOn(month: string) {
+  const day = Math.min(statementDay.value, Number(monthRange(month)[1].slice(-2)))
+  return `${month}-${String(day).padStart(2, '0')}`
+}
+function startFor(end: string) {
+  const previous = closeOn(shiftMonth(monthKey(end), -1))
+  return new Date(Date.parse(previous) + 86_400_000).toISOString().slice(0, 10)
+}
+
+const periods = computed(() => {
+  const statements = props.statements.filter(bill => bill.currency === 'CNY' && bill.period_end_on <= props.today)
+  const knownMonths = new Set<string>()
+  const result: Period[] = []
+  for (const bill of statements) {
+    const start = bill.period_start_on ?? (hasCycle.value ? startFor(bill.period_end_on) : '')
+    if (!start || start > bill.period_end_on) continue
+    knownMonths.add(monthKey(bill.period_end_on))
+    result.push({ start, end: bill.period_end_on, amount: bill.amount_due_minor })
+  }
+  if (hasCycle.value) {
+    const nextMonth = closeOn(recentMonth.value) < props.today ? shiftMonth(recentMonth.value, 1) : recentMonth.value
+    for (let offset = 0; offset < months.value; offset++) {
+      const month = shiftMonth(nextMonth, -offset)
+      if (knownMonths.has(month)) continue
+      const end = closeOn(month)
+      result.push({ start: startFor(end), end, amount: null })
+    }
+  }
+  return result.sort((a, b) => b.end.localeCompare(a.end))
+})
+const selected = computed(() => periods.value.find(period => period.end === selectedEnd.value))
 const results = ref<Transaction[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -25,10 +58,10 @@ const editor = ref<{ transaction: Transaction | null }>()
 let request = 0
 
 const storageKey = `tinynest:statement-reconciliation:${props.scope}:${props.account.id}`
-type Progress = { manualAmounts: Record<string, number>; checked: Record<string, string[]> }
+type Progress = { checked: Record<string, string[]> }
 function loadProgress(): Progress {
-  try { return JSON.parse(localStorage.getItem(storageKey) ?? 'null') ?? { manualAmounts: {}, checked: {} } }
-  catch { return { manualAmounts: {}, checked: {} } }
+  try { return { checked: JSON.parse(localStorage.getItem(storageKey) ?? 'null')?.checked ?? {} } }
+  catch { return { checked: {} } }
 }
 const progress = ref(loadProgress())
 const periodKey = (start: string, end: string) => `${start}/${end}`
@@ -38,10 +71,8 @@ const total = computed(() => results.value.reduce((sum, row) => sum + row.amount
 const matched = computed(() => results.value.filter(row => checked.value.has(row.id)).length)
 const difference = computed(() => activePeriod.value?.amount == null ? null : activePeriod.value.amount - total.value)
 const aligned = computed(() => difference.value === 0 && matched.value === results.value.length)
+const lookupEnd = computed(() => activePeriod.value && (activePeriod.value.end > props.today ? props.today : activePeriod.value.end))
 const supportsEditing = computed(() => props.canWrite && props.account.status === 'active')
-const validPeriod = computed(() => Boolean(draftStart.value && draftEnd.value && draftStart.value <= draftEnd.value &&
-  draftEnd.value <= props.today && (!draftAmount.value.trim() || (parseMinor(draftAmount.value) ?? -1) >= 0)))
-
 function store(next: Progress) {
   progress.value = next
   try {
@@ -52,44 +83,10 @@ function store(next: Progress) {
   }
 }
 
-function chooseStatement() {
-  const bill = selected.value
-  draftEnd.value = bill?.period_end_on ?? props.card?.next_due_period_end_on ?? props.today
-  if (draftEnd.value > props.today) draftEnd.value = props.today
-  draftStart.value = bill?.period_start_on ?? (bill ? '' : props.card?.next_due_period_start_on ?? draftEnd.value.slice(0, 7) + '-01')
-  if (draftStart.value > draftEnd.value) draftStart.value = draftEnd.value.slice(0, 7) + '-01'
-  const amount = bill?.amount_due_minor ?? progress.value.manualAmounts[periodKey(draftStart.value, draftEnd.value)]
-  draftAmount.value = amount == null ? '' : (amount / 100).toFixed(2)
-  activePeriod.value = undefined
-  results.value = []
-  error.value = ''
-  request++
-  loading.value = false
-  if (validPeriod.value) void applyPeriod()
-}
-
-function restoreManualAmount() {
-  if (selected.value) return
-  const amount = progress.value.manualAmounts[periodKey(draftStart.value, draftEnd.value)]
-  draftAmount.value = amount == null ? '' : (amount / 100).toFixed(2)
-}
-
-async function applyPeriod() {
-  if (!validPeriod.value) return
-  const amount = selected.value?.amount_due_minor ?? (draftAmount.value.trim() ? parseMinor(draftAmount.value) : null)
-  if (!selected.value && amount !== null) {
-    const key = periodKey(draftStart.value, draftEnd.value)
-    if (progress.value.manualAmounts[key] !== amount) {
-      store({ ...progress.value, manualAmounts: { ...progress.value.manualAmounts, [key]: amount } })
-    }
-  }
-  activePeriod.value = { start: draftStart.value, end: draftEnd.value, amount }
-  await loadRows()
-}
-
 async function loadRows() {
   const period = activePeriod.value
-  if (!period) return
+  const end = lookupEnd.value
+  if (!period || !end) return
   const sequence = ++request
   loading.value = true
   error.value = ''
@@ -100,7 +97,7 @@ async function loadRows() {
     const rows: Transaction[] = []
     do {
       const page = await api.transactions({
-        account_id: props.account.id, type: 'expense', from: period.start, to: period.end, cursor, limit: 200,
+        account_id: props.account.id, type: 'expense', from: period.start, to: end, cursor, limit: 200,
       })
       if (sequence !== request) return
       rows.push(...page.items.filter(row => row.status === 'posted' && row.category_name !== '待补明细' && !placeholders.has(row.id)))
@@ -125,11 +122,17 @@ function saved() {
   void loadRows()
   emit('saved')
 }
-watch(statementId, chooseStatement)
-onMounted(() => {
-  panel.value?.showModal()
-  chooseStatement()
-})
+watch(periods, options => {
+  if (!options.some(period => period.end === selectedEnd.value)) {
+    selectedEnd.value = (options.find(period => period.end <= props.today) ?? options[0])?.end ?? ''
+  }
+}, { immediate: true })
+watch(selected, period => {
+  const previous = activePeriod.value
+  activePeriod.value = period
+  if (period && (!previous || previous.start !== period.start || previous.end !== period.end)) void loadRows()
+}, { immediate: true })
+onMounted(() => panel.value?.showModal())
 </script>
 
 <template>
@@ -140,40 +143,30 @@ onMounted(() => {
         <div><h2 id="reconcile-title">信用卡账单对账</h2><p>{{ account.name }}</p></div>
         <button type="button" class="icon-btn" aria-label="关闭账单对账" @click="panel?.close()"><X :size="20" /></button>
       </header>
-      <form class="period-fields" @submit.prevent="applyPeriod">
-        <label class="field-label statement-field">选择银行账单
-          <select v-model="statementId">
-            <option value="">手动填写账期</option>
-            <option v-for="bill in statements.filter(item => item.currency === 'CNY')" :key="bill.id" :value="bill.id">
-              {{ bill.period_end_on }} 出账 · {{ formatMinor(bill.amount_due_minor) }}
+      <div v-if="periods.length" class="period-fields">
+        <label class="field-label">选择账期
+          <select v-model="selectedEnd">
+            <option v-for="period in periods" :key="period.end" :value="period.end">
+              {{ period.start }} 至 {{ period.end }}{{ period.end > today ? ' · 未出账' : '' }}
             </option>
           </select>
         </label>
-        <label class="field-label">账期开始
-          <input v-model="draftStart" type="date" :max="draftEnd || today" :disabled="!!selected?.period_start_on" @change="restoreManualAmount" />
-        </label>
-        <label class="field-label">账期结束
-          <input v-model="draftEnd" type="date" :min="draftStart" :max="today" :disabled="!!selected" @change="restoreManualAmount" />
-        </label>
-        <label class="field-label">银行账单金额（元）
-          <input v-model="draftAmount" inputmode="decimal" :disabled="!!selected" placeholder="选填，用于计算差额" />
-        </label>
-        <button class="btn-primary" type="submit" :disabled="!validPeriod">查看账期</button>
-      </form>
-      <p v-if="statementsFailed" class="info-line">银行账单暂不可用，可手动填写账期和金额。</p>
+        <button v-if="hasCycle" class="btn-quiet" type="button" @click="months += 12">更早账期</button>
+      </div>
+      <p v-else class="info-line">请先设置信用卡账单日，或同步带完整账期的银行账单。</p>
+      <p v-if="statementsFailed" class="info-line">银行账单暂不可用，账本消费仍可核对。</p>
       <p v-if="saveError" role="status" class="info-line">{{ saveError }}</p>
       <p v-if="error" class="inline-error" role="alert">
         {{ error }} <button type="button" class="btn-quiet" @click="loadRows">重试</button>
       </p>
       <p v-else-if="loading" role="status">正在读取账期流水…</p>
       <section v-else-if="activePeriod" aria-label="账期核对结果">
-        <p class="period-caption">{{ activePeriod.start }} 至 {{ activePeriod.end }}</p>
+        <p v-if="activePeriod.end > today" class="period-caption">未出账 · 统计至 {{ today }}</p>
         <dl class="reconcile-totals">
-          <div><dt>银行账单</dt><dd>{{ formatMinor(activePeriod.amount) }}</dd></div>
           <div><dt>账本消费合计</dt><dd>{{ formatMinor(total) }}</dd></div>
-          <div><dt>差额</dt><dd>{{ formatMinor(difference) }}</dd></div>
+          <div v-if="activePeriod.amount !== null"><dt>银行账单</dt><dd>{{ formatMinor(activePeriod.amount) }}</dd></div>
+          <div v-if="difference !== null"><dt>差额</dt><dd>{{ formatMinor(difference) }}</dd></div>
         </dl>
-        <p class="info-line">点流水行标记或取消核对。合计只含本期有效消费，银行应还若含上期欠款、退款或费用，请先核对银行明细。</p>
         <div class="reconcile-toolbar">
           <p role="status">{{ aligned ? '账单已对齐' : `已核对 ${matched} / ${results.length} 笔` }}</p>
           <button v-if="supportsEditing" type="button" class="btn-primary" @click="editor = { transaction: null }">补记流水</button>
@@ -193,7 +186,7 @@ onMounted(() => {
       </section>
     </div>
     <EntrySheet v-if="editor" :transaction="editor.transaction" preset-type="expense"
-      :preset-account-id="account.id" :preset-date="activePeriod?.end" @close="editor = undefined" @saved="saved" />
+      :preset-account-id="account.id" :preset-date="lookupEnd" @close="editor = undefined" @saved="saved" />
   </dialog>
 </template>
 
@@ -205,7 +198,6 @@ header, .reconcile-toolbar { display: flex; justify-content: space-between; alig
 h2, header p { margin: 0 0 4px; }
 .period-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-block: 14px; }
 .period-fields > label { flex: 1 1 135px; min-width: 0; }
-.period-fields .statement-field { flex-basis: 100%; }
 .field-label select { width: 100%; }
 .period-caption { color: var(--muted); }
 .reconcile-totals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
