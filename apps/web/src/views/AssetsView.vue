@@ -84,6 +84,7 @@ const canWrite = computed(() => session.canWrite.value)
 const active = computed(() => accounts.value.filter(a => a.status === 'active'))
 const cashAccounts = computed(() => active.value.filter(a => a.kind === 'cash'))
 const creditAccounts = computed(() => accounts.value.filter(a => a.kind === 'credit'))
+const visibleCreditAccounts = computed(() => creditAccounts.value.filter(account => account.status === 'active'))
 const cashTotal = computed(() => cashAccounts.value.reduce((sum, a) => sum + a.balance_minor, 0))
 const investmentTotal = computed(() => investments.value?.total_market_value_minor ?? 0)
 const assetsTotal = computed(() => cashTotal.value + investmentTotal.value)
@@ -588,12 +589,12 @@ onMounted(() => void load())
         </section>
 
         <section class="card assets-group" aria-label="信用卡账户">
-          <header class="group-head"><h2>信用卡（负债）</h2><span>{{ creditAccounts.length }} 个</span></header>
-          <div v-if="creditAccounts.length" class="asset-account-icons">
-            <AccountRow v-for="account in creditAccounts" :key="account.id" :account="account"
+          <header class="group-head"><h2>信用卡（负债）</h2><span>{{ visibleCreditAccounts.length }} 个</span></header>
+          <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
+            <AccountRow v-for="account in visibleCreditAccounts" :key="account.id" :account="account"
               data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
           </div>
-          <p v-if="!creditAccounts.length" class="group-empty">还没有信用卡账户</p>
+          <p v-if="!visibleCreditAccounts.length" class="group-empty">还没有信用卡账户</p>
         </section>
       </div>
 
