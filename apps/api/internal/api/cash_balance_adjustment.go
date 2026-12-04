@@ -17,15 +17,16 @@ import (
 
 var errCashAdjustmentAccount = errors.New("仅可调整启用中的现金账户")
 
-func (a *API) handleCashBalanceAdjustment(w http.ResponseWriter, r *http.Request) {
+type cashBalanceAdjustmentInput struct {
+	Expected *int64 `json:"expected_minor"`
+	Balance  *int64 `json:"balance_minor"`
+	Note     string `json:"note"`
+}
+
+func (a *API) handleCashBalanceAdjustment(w http.ResponseWriter, r *http.Request, input cashBalanceAdjustmentInput) {
 	p, _ := principal(r)
-	var input struct {
-		Expected *int64 `json:"expected_minor"`
-		Balance  *int64 `json:"balance_minor"`
-		Note     string `json:"note"`
-	}
 	const maxMinor = 1<<53 - 1
-	if err := decode(r, &input); err != nil || input.Expected == nil || input.Balance == nil ||
+	if input.Expected == nil || input.Balance == nil ||
 		*input.Balance < -maxMinor || *input.Balance > maxMinor {
 		writeErr(w, 400, "invalid_amount", "请输入有效余额")
 		return

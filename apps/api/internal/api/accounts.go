@@ -307,20 +307,30 @@ func parseCyclePatch(raw json.RawMessage, existing sql.NullInt64) (sql.NullInt64
 func (a *API) handleUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
 	var in struct {
-		Name         *string         `json:"name"`
-		Subtype      *string         `json:"subtype"`
-		OwnerMember  *string         `json:"owner_member_id"`
-		Note         *string         `json:"note"`
-		Status       *string         `json:"status"`
-		StatementDay json.RawMessage `json:"statement_day"`
-		DueDay       json.RawMessage `json:"due_day"`
+		BalanceAdjustment *cashBalanceAdjustmentInput `json:"balance_adjustment"`
+		Name              *string                     `json:"name"`
+		Subtype           *string                     `json:"subtype"`
+		OwnerMember       *string                     `json:"owner_member_id"`
+		Note              *string                     `json:"note"`
+		Status            *string                     `json:"status"`
+		StatementDay      json.RawMessage             `json:"statement_day"`
+		DueDay            json.RawMessage             `json:"due_day"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, 400, "invalid_request", "请求格式不正确")
 		return
 	}
 	hasCycle := len(in.StatementDay) > 0 || len(in.DueDay) > 0
-	if in.Name == nil && in.Subtype == nil && in.OwnerMember == nil && in.Note == nil && in.Status == nil && !hasCycle {
+	hasMetadata := in.Name != nil || in.Subtype != nil || in.OwnerMember != nil || in.Note != nil || in.Status != nil || hasCycle
+	if in.BalanceAdjustment != nil {
+		if hasMetadata {
+			writeErr(w, 400, "invalid_request", "余额调整须单独保存")
+			return
+		}
+		a.handleCashBalanceAdjustment(w, r, *in.BalanceAdjustment)
+		return
+	}
+	if !hasMetadata {
 		writeErr(w, 400, "invalid_request", "请提供要修改的账户资料")
 		return
 	}

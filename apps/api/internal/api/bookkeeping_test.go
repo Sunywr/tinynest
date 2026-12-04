@@ -658,23 +658,23 @@ func TestCashBalanceAdjustmentBooksOnlyDifference(t *testing.T) {
 	defer ts.Close()
 	cash := c.createAccount("cash", "余额校准账户", 10000)
 	card := c.createAccount("credit", "不可调整余额的信用卡", 10000)
-	path := "/api/v1/accounts/" + cash + "/balance-adjustments"
-	req := map[string]any{"expected_minor": 10000, "balance_minor": 12500, "note": "对照银行余额"}
+	path := "/api/v1/accounts/" + cash
+	req := map[string]any{"balance_adjustment": map[string]any{"expected_minor": 10000, "balance_minor": 12500, "note": "对照银行余额"}}
 	headers := map[string]string{"Idempotency-Key": "adjustment-test"}
-	code, result := c.doHeaders("POST", path, req, headers)
+	code, result := c.doHeaders("PATCH", path, req, headers)
 	if code != 201 || number(result["change_minor"]) != 2500 || c.accountBalance(cash) != 12500 {
 		t.Fatalf("unexpected adjustment: %d %v", code, result)
 	}
-	if code, _ := c.doHeaders("POST", path, req, headers); code != 200 {
+	if code, _ := c.doHeaders("PATCH", path, req, headers); code != 200 {
 		t.Fatalf("replay status = %d", code)
 	}
-	if code, _ := c.do("POST", path, req); code != 409 {
+	if code, _ := c.do("PATCH", path, req); code != 409 {
 		t.Fatalf("stale balance status = %d", code)
 	}
-	if code, _ := c.do("POST", "/api/v1/accounts/"+card+"/balance-adjustments", req); code != 400 {
+	if code, _ := c.do("PATCH", "/api/v1/accounts/"+card+"", req); code != 400 {
 		t.Fatalf("credit card adjustment status = %d", code)
 	}
-	result = c.mustOK("POST", path, map[string]any{"expected_minor": 12500, "balance_minor": -500})
+	result = c.mustOK("PATCH", path, map[string]any{"balance_adjustment": map[string]any{"expected_minor": 12500, "balance_minor": -500}})
 	if number(result["change_minor"]) != -13000 || c.accountBalance(cash) != -500 {
 		t.Fatalf("unexpected downward adjustment: %v", result)
 	}
