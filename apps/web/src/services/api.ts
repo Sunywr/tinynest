@@ -426,6 +426,7 @@ export type InvestmentTopHolding = {
   dividend_yield_bp: number
 }
 export type HoldingOperationRecord = {
+  break_even_micros?: number
   trade_fee_rate_ppm?: number | null
   id: string
   action: string

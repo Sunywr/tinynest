@@ -35,6 +35,7 @@ type storedInvestmentOperation struct {
 	feeEntryID        sql.NullString
 	feeTransactionID  sql.NullString
 	sequence          int64
+	reminderID        string
 	grossAmount       sql.NullInt64
 }
 
@@ -50,7 +51,7 @@ func (a *API) handleDeleteInvestmentOperation(w http.ResponseWriter, r *http.Req
 	ctx := r.Context()
 	id := r.PathValue("id")
 	err := a.DB.WithTx(ctx, func(tx *sql.Tx) error {
-		return a.undoInvestmentOperation(ctx, tx, p, id, false)
+		return a.undoInvestmentOperation(ctx, tx, p, id, false, false)
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -66,7 +67,7 @@ func (a *API) handleDeleteInvestmentOperation(w http.ResponseWriter, r *http.Req
 }
 
 // undoInvestmentOperation also supports replacement within the caller's transaction.
-func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Principal, id string, keepHolding bool) error {
+func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Principal, id string, keepHolding, keepSettlement bool) error {
 	// Acquire the account lock before reading the operation or taking a snapshot.
 	_, err := tx.ExecContext(ctx, `UPDATE investment_accounts SET updated_at=updated_at
 		WHERE household_id=? AND status='active' AND id=(
@@ -79,13 +80,13 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 	var op storedInvestmentOperation
 	if err := tx.QueryRowContext(ctx, `SELECT o.id,o.account_id,o.holding_id,o.action,o.occurred_on,
 			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,
-			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind,o.gross_amount_minor
+			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind,o.gross_amount_minor,COALESCE(o.dividend_reminder_id,o.id)
 			FROM investment_operations o
 			JOIN investment_accounts ia ON ia.id=o.account_id AND ia.household_id=o.household_id
 			WHERE o.household_id=? AND o.id=? AND ia.status='active'`, p.HouseholdID, id).
 		Scan(&op.id, &op.accountID, &op.holdingID, &op.action, &op.occurredOn, &op.cash, &op.quantity,
 			&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.entryID, &op.feeEntryID,
-			&op.feeTransactionID, &op.sequence, &op.kind, &op.grossAmount); err != nil {
+			&op.feeTransactionID, &op.sequence, &op.kind, &op.grossAmount, &op.reminderID); err != nil {
 		return err
 	}
 
@@ -126,8 +127,6 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 	}
 	var priorNetCost, priorQuantity int64
 	switch op.action {
-	case "dividend", "dividend_tax":
-		priorNetCost = op.netCost - op.cash
 	case "break_even":
 		if hasPrev {
 			priorNetCost = prevNetCost
@@ -137,7 +136,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 			return errInvestmentOperationLegacy
 		}
 	default:
-		// Every trade (open/buy/sell/close) satisfies priorNet = net_cost + cash.
+		// Cash operations satisfy priorNet = net_cost + cash.
 		priorNetCost = op.netCost + op.cash
 	}
 	switch {
@@ -153,7 +152,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		return errInvestmentOperationLegacy
 	}
 
-	if op.kind == "security" && !op.entryID.Valid {
+	if !keepSettlement && op.kind == "security" && !op.entryID.Valid {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE investment_accounts SET cash_minor=cash_minor-? WHERE household_id=? AND id=?`,
 			op.cash, p.HouseholdID, op.accountID); err != nil {
@@ -168,12 +167,12 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		}
 	}
 
-	if op.entryID.Valid {
+	if !keepSettlement && op.entryID.Valid {
 		if err := a.reverseInvestmentEntry(ctx, tx, p, op.entryID.String); err != nil {
 			return err
 		}
 	}
-	if op.feeEntryID.Valid {
+	if !keepSettlement && op.feeEntryID.Valid {
 		if err := a.reverseInvestmentEntry(ctx, tx, p, op.feeEntryID.String); err != nil {
 			return err
 		}
@@ -182,7 +181,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 				return err
 			}
 		}
-	} else if !op.grossAmount.Valid && tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
+	} else if !keepSettlement && !op.grossAmount.Valid && tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
 		feeEntry, feeTransaction, err := a.legacyInvestmentFee(ctx, tx, p, op)
 		if err != nil {
 			return err
@@ -251,13 +250,22 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 		pnl := new(big.Int).Sub(market, big.NewInt(priorNetCost))
 		pnl.Sub(pnl, big.NewInt(priorDividends))
 		var lastTrade any
+		storedCost := priorNetCost
 		if hasPrev {
 			lastTrade = prevOn
+		} else {
+			// With no local operation left, readers derive net cost from the
+			// imported gross cost less the dividends already on the position.
+			gross := new(big.Int).Add(big.NewInt(priorNetCost), big.NewInt(priorDividends))
+			if !gross.IsInt64() {
+				return errInvestmentOperationLegacy
+			}
+			storedCost = gross.Int64()
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET
 				status=?,quantity_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,
 				dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
-			status, priorQuantity, priorNetCost, market.Int64(), pnl.Int64(),
+			status, priorQuantity, storedCost, market.Int64(), pnl.Int64(),
 			priorDividends, lastTrade, p.HouseholdID, op.holdingID); err != nil {
 			return err
 		}
@@ -269,7 +277,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE investment_dividend_reminders SET resolution=NULL WHERE household_id=? AND id=? AND resolution='confirmed'`,
-		p.HouseholdID, op.id); err != nil {
+		p.HouseholdID, op.reminderID); err != nil {
 		return err
 	}
 	action := "investment_delete"

@@ -232,7 +232,7 @@ async function modifyOperation(item: HoldingOperationRecord, event: MouseEvent) 
     id: idempotencyKey(), action: item.action, date: item.occurred_on,
     amount: item.gross_amount_minor || item.action === 'close' ? (item.gross_amount_minor / 100).toFixed(2) : '',
     quantity: item.trade_quantity_micros ? (item.trade_quantity_micros / 1000000).toFixed(6) : '',
-    breakEven: item.quantity_micros ? (item.net_cost_minor * 10000 / item.quantity_micros).toFixed(6) : '',
+    breakEven: item.break_even_micros != null ? (item.break_even_micros / 1000000).toFixed(6) : item.quantity_micros ? (item.net_cost_minor * 10000 / item.quantity_micros).toFixed(6) : '',
     cash: item.cash_account_id ?? '',
   })
   if (needsQuantity.value && item.trade_quantity_micros > 0 && item.gross_amount_minor > 0) {
@@ -265,9 +265,12 @@ async function returnToHistory() {
 }
 
 function cancelEdit(event?: Event) {
-  if (busy.value || editingOperation.value) event?.preventDefault()
+  if (busy.value || editingOperation.value || feeRateEditing.value) event?.preventDefault()
   if (busy.value) return
-  if (editingOperation.value) void returnToHistory()
+  if (feeRateEditing.value) {
+    feeRateEditing.value = false
+    issue.value = ''
+  } else if (editingOperation.value) void returnToHistory()
   else if (!event) editor.value?.close()
 }
 
@@ -294,6 +297,7 @@ function scaled(text: string, places: number): number {
 
 function editFeeRate() {
   const rate = history.value?.holding.trade_fee_rate_ppm
+  issue.value = ''
   feeRateInput.value = rate == null ? '' : formatTradeRate(rate)
   feeRateNotice.value = ''
   feeRateEditing.value = true
@@ -325,6 +329,10 @@ const tradeFee = computed(() => {
 })
 
 async function save() {
+  if (feeRateEditing.value) {
+    await saveFeeRate()
+    return
+  }
   if (busy.value || (!importedEdit.value && !props.canWrite)) return
   issue.value = ''
   busy.value = true
@@ -370,7 +378,7 @@ defineExpose({ edit, recordDividend })
 <template>
   <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="cancelEdit($event)" @close="resetHistory">
     <form @submit.prevent="save">
-      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ editingOperation ? '修改交易记录' : form.holding ? (canWrite ? `编辑 ${form.name}` : form.name) : '建仓' }}</h2></header>
+      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ feeRateEditing ? '设置交易费率' : editingOperation ? '修改交易记录' : form.holding ? (canWrite ? `编辑 ${form.name}` : form.name) : '建仓' }}</h2></header>
       <div class="investment-fields">
       <template v-if="importedEdit">
         <label class="field-label">日期<input v-model="form.date" type="date" required></label>
@@ -379,20 +387,16 @@ defineExpose({ edit, recordDividend })
         <label class="field-label">备注<textarea v-model="importedNote" maxlength="2000" rows="3"></textarea></label>
         <p class="form-hint">修改适用于小家的交易历史。</p>
       </template>
+      <template v-else-if="feeRateEditing">
+        <label class="field-label">交易费率（%）<input v-model="feeRateInput" inputmode="decimal" :disabled="busy" @keydown.enter.prevent="saveFeeRate"></label>
+        <p class="form-hint">填写 0 可免手续费。留空恢复默认规则。新费率用于后续交易。</p>
+      </template>
       <template v-else-if="canWrite">
       <div v-if="editingHolding && !dividendReminder && !replacement" class="investment-shortcuts">
         <button type="button" class="btn-quiet" @click="selectAction('break_even')">修改保本价</button>
         <button type="button" class="btn-quiet" @click="selectAction('dividend')">添加分红</button>
         <button type="button" class="btn-quiet" @click="selectAction('buy')">添加交易</button>
         <button v-if="history" type="button" class="btn-quiet" data-repeat-click :disabled="busy || historyBusy" @click="editFeeRate">设置交易费率</button>
-      </div>
-      <div v-if="feeRateEditing && !replacement" class="fee-rate-fields">
-        <label class="field-label">交易费率（%）
-          <input v-model="feeRateInput" inputmode="decimal" :disabled="busy" @keydown.enter.prevent="saveFeeRate">
-        </label>
-        <p class="form-hint">填写 0 可免手续费。留空恢复默认规则。新费率用于后续交易。</p>
-        <button type="button" class="btn-quiet" :disabled="busy" @click="feeRateEditing = false">取消费率设置</button>
-        <button type="button" class="btn-primary" data-repeat-click :disabled="busy || historyBusy" @click="saveFeeRate">保存费率</button>
       </div>
       <p v-if="feeRateNotice" class="form-hint" role="status">{{ feeRateNotice }}</p>
       <label class="field-label" v-if="chooseAccount">投资账户<select v-model="form.account" required @change="form.cash = ''">
@@ -430,9 +434,10 @@ defineExpose({ edit, recordDividend })
       <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
       <div class="investment-actions">
       <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="cancelEdit()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
-      <button v-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
+      <button v-if="feeRateEditing" type="button" class="btn-primary" data-repeat-click :disabled="busy" @click="saveFeeRate">{{ busy ? '保存中' : '保存费率' }}</button>
+      <button v-else-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
-      <section v-if="editingHolding" v-show="!editingOperation" class="editor-history" aria-label="交易记录">
+      <section v-if="editingHolding" v-show="!editingOperation && !feeRateEditing" class="editor-history" aria-label="交易记录">
         <h3>交易记录</h3>
         <p v-if="historyBusy" role="status">正在加载交易记录…</p>
         <p v-if="historyIssue" class="inline-error" role="alert">{{ historyIssue }}</p>
@@ -452,7 +457,6 @@ defineExpose({ edit, recordDividend })
                     {{ confirmDelete === item.id ? '确认删除' : '删除' }}
                   </button>
                 </div>
-                <span v-else class="history-readonly">只读</span>
               </td>
             </tr>
           </tbody>

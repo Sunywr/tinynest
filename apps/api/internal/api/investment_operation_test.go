@@ -91,3 +91,68 @@ func TestHoldingTradeFeeOverride(t *testing.T) {
 		t.Fatalf("negative rate status %d", status)
 	}
 }
+
+func TestReplaceEarlierInvestmentTrade(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer ts.Close()
+	defer database.Close()
+	if _, err := database.Exec("INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'hist',id,'wealth','Fund' FROM households"); err != nil {
+		t.Fatal(err)
+	}
+	cash := c.mustOK("POST", "/api/v1/accounts", map[string]any{"name": "Cash", "kind": "cash", "opening_minor": 100000})["id"].(string)
+	trade := map[string]any{"id": "original", "account_id": "hist", "action": "open", "symbol": "007466", "name": "Fund", "occurred_on": "2026-11-01", "quantity_micros": 2000000, "amount_minor": 10000, "cash_account_id": cash}
+	c.mustOK("POST", "/api/v1/investment-operations", trade)
+	var id string
+	if err := database.QueryRow("SELECT id FROM investment_holdings WHERE account_id='hist'").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	c.mustOK("PUT", "/api/v1/investment-holdings/"+id+"/trade-fee", map[string]any{"rate_ppm": 0})
+	c.mustOK("POST", "/api/v1/investment-operations", map[string]any{"id": "later", "account_id": "hist", "holding_id": id, "action": "buy", "occurred_on": "2026-11-02", "quantity_micros": 1000000, "amount_minor": 7000, "cash_account_id": cash})
+	var laterEntry string
+	if err := database.QueryRow("SELECT entry_id FROM investment_operations WHERE id='later'").Scan(&laterEntry); err != nil {
+		t.Fatal(err)
+	}
+	trade["id"], trade["replaces_id"], trade["holding_id"], trade["quantity_micros"], trade["amount_minor"] = "corrected", "original", id, 3000000, 11000
+	c.mustOK("POST", "/api/v1/investment-operations", trade)
+	c.mustOK("POST", "/api/v1/investment-operations", trade)
+	if got := number(c.mustOK("GET", "/api/v1/accounts/"+cash, nil)["balance_minor"]); got != 81500 {
+		t.Fatalf("cash after historical correction = %d", got)
+	}
+	var settledEntry, entryStatus string
+	if err := database.QueryRow(`SELECT o.entry_id,e.status FROM investment_operations o
+        JOIN journal_entries e ON e.id=o.entry_id WHERE o.id='later'`).Scan(&settledEntry, &entryStatus); err != nil ||
+		settledEntry != laterEntry || entryStatus != "posted" {
+		t.Fatalf("later settlement changed: %s %s %v", settledEntry, entryStatus, err)
+	}
+
+	result := c.mustOK("GET", "/api/v1/investment-holdings/"+id+"/operations?page=1", nil)
+	holding := result["holding"].(map[string]any)
+	items := result["items"].([]any)
+	if len(items) != 2 || number(holding["quantity_micros"]) != 4000000 || number(holding["net_cost_minor"]) != 18500 ||
+		items[0].(map[string]any)["id"] != "later" || items[1].(map[string]any)["editable"] != true {
+		t.Fatalf("incorrect replay: %v", result)
+	}
+}
+
+func TestReplaceEarlierInvestmentDividend(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer ts.Close()
+	defer database.Close()
+	for _, statement := range []string{
+		"INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'import-fund',id,'wealth','Fund' FROM households",
+		"INSERT INTO investment_holdings(id,household_id,account_id,symbol,name,quantity_micros,cost_minor,price_micros,dividends_minor) SELECT 'fund-holding',id,'import-fund','007466','Fund',2000000,20000,100000000,300 FROM households",
+	} {
+		if _, err := database.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := map[string]any{"account_id": "import-fund", "holding_id": "fund-holding", "action": "dividend", "id": "old-dividend", "occurred_on": "2026-11-01", "amount_minor": 500}
+	c.mustOK("POST", "/api/v1/investment-operations", base)
+	c.mustOK("POST", "/api/v1/investment-operations", map[string]any{"account_id": "import-fund", "holding_id": "fund-holding", "action": "buy", "id": "later-buy", "occurred_on": "2026-11-02", "amount_minor": 10000, "quantity_micros": 1000000})
+	base["id"], base["replaces_id"], base["amount_minor"] = "new-dividend", "old-dividend", 600
+	c.mustOK("POST", "/api/v1/investment-operations", base)
+	h := c.mustOK("GET", "/api/v1/investment-holdings/fund-holding/operations", nil)["holding"].(map[string]any)
+	if number(h["net_cost_minor"]) != 29600 || number(h["dividends_minor"]) != 900 {
+		t.Fatalf("wrong imported position after historical dividend correction: %v", h)
+	}
+}

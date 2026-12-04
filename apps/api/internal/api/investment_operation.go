@@ -63,194 +63,15 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		var feeRate *int64
 		if in.ReplacesID != "" {
-			var originalAction, originalSymbol, originalName string
-			var hasReminder bool
-			err := tx.QueryRowContext(ctx, `SELECT o.action,h.symbol,h.name,o.trade_fee_rate_ppm,
-				EXISTS (SELECT 1 FROM investment_dividend_reminders d WHERE d.household_id=o.household_id AND d.id=o.id)
-				FROM investment_operations o JOIN investment_holdings h
-				ON h.household_id=o.household_id AND h.id=o.holding_id
-				WHERE o.household_id=? AND o.id=? AND o.account_id=? AND o.holding_id=?`,
-				p.HouseholdID, in.ReplacesID, in.AccountID, in.HoldingID).Scan(&originalAction, &originalSymbol, &originalName, &feeRate, &hasReminder)
-			if err != nil {
-				return err
-			}
-			if in.Action != originalAction || hasReminder || in.DividendReminder {
-				return errInvestmentOperation
-			}
-			if err := a.undoInvestmentOperation(ctx, tx, p, in.ReplacesID, true); err != nil {
-				return err
-			}
-			if in.Action == "open" {
-				in.Symbol, in.Name, in.HoldingID = originalSymbol, originalName, ""
-			}
+			return a.replaceInvestmentOperation(ctx, tx, p, in, kind)
 		}
-
+		reminderID := ""
 		if in.DividendReminder {
-			if in.Action != "dividend" {
-				return errInvestmentOperation
-			}
-			result, err := tx.ExecContext(ctx, `UPDATE investment_dividend_reminders SET resolution='confirmed'
-				WHERE household_id=? AND id=? AND account_id=? AND holding_id=?
-				AND resolution IS NULL AND record_on<=? AND payable_on<=?`,
-				p.HouseholdID, in.ID, in.AccountID, in.HoldingID, in.On, in.On)
-			if err != nil {
-				return err
-			}
-			count, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if count != 1 {
-				return errInvestmentConflict
-			}
+			reminderID = in.ID
 		}
+		return a.applyInvestmentOperation(ctx, tx, p, in, kind, operationTerms{reminderID: reminderID})
 
-		var position investmentPosition
-		var price, dividends, importedCost int64
-		var savedStatus string
-		holdingID := in.HoldingID
-		if in.Action == "open" {
-			if in.Symbol == "" || in.Name == "" || utf8.RuneCountInString(in.Name) > 191 || utf8.RuneCountInString(in.Symbol) > 64 || holdingID != "" {
-				return errInvestmentOperation
-			}
-			err = tx.QueryRowContext(ctx, "SELECT id,status FROM investment_holdings WHERE household_id=? AND account_id=? AND symbol=?", p.HouseholdID, in.AccountID, in.Symbol).Scan(&holdingID, &savedStatus)
-			if err == nil && savedStatus != "closed" {
-				return errInvestmentConflict
-			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if holdingID == "" {
-				holdingID = newID("ih")
-				if _, err := tx.ExecContext(ctx, "INSERT INTO investment_holdings(id,household_id,account_id,symbol,name) VALUES(?,?,?,?,?)", holdingID, p.HouseholdID, in.AccountID, in.Symbol, in.Name); err != nil {
-					return err
-				}
-			}
-		} else {
-			err = tx.QueryRowContext(ctx, "SELECT quantity_micros,price_micros,cost_minor,dividends_minor FROM investment_holdings WHERE household_id=? AND account_id=? AND id=? AND (status='active' OR (status='closed' AND ?))", p.HouseholdID, in.AccountID, holdingID, in.DividendReminder).Scan(&position.quantityMicros, &price, &importedCost, &dividends)
-			if err != nil {
-				return err
-			}
-			err = tx.QueryRowContext(ctx, "SELECT net_cost_minor FROM investment_operations WHERE household_id=? AND holding_id=? ORDER BY sequence_no DESC LIMIT 1", p.HouseholdID, holdingID).Scan(&position.netCostMinor)
-			if errors.Is(err, sql.ErrNoRows) {
-				position.netCostMinor = importedCost - dividends
-			} else if err != nil {
-				return err
-			}
-		}
-		if in.ReplacesID == "" {
-			query := "SELECT trade_fee_rate_ppm FROM investment_holdings WHERE household_id=? AND id=?"
-			if a.DB.IsMySQL() {
-				query += " FOR UPDATE"
-			}
-			if err := tx.QueryRowContext(ctx, query, p.HouseholdID, holdingID).Scan(&feeRate); err != nil {
-				return err
-			}
-		}
-		openingQuantity := position.quantityMicros
-		next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
-		if err != nil {
-			return errInvestmentOperation
-		}
-		grossCash := cash
-		fee := investmentTradeFee(in.Action, in.Amount)
-		if feeRate != nil {
-			fee = 0
-			if tradeInvestmentAction(in.Action) || in.Action == "close" {
-				// Split the amount to avoid multiplying a full int64 by the rate.
-				rate := *feeRate
-				whole, remainder := in.Amount/tradeFeeRateScale, in.Amount%tradeFeeRateScale
-				fee = whole*rate + (remainder*rate+tradeFeeRateScale/2)/tradeFeeRateScale
-			}
-		}
-		if fee > 0 {
-			netCash := new(big.Int).Sub(big.NewInt(cash), big.NewInt(fee))
-			netCost := new(big.Int).Add(big.NewInt(next.netCostMinor), big.NewInt(fee))
-			if !netCash.IsInt64() || !netCost.IsInt64() {
-				return errInvestmentOperation
-			}
-			cash, next.netCostMinor = netCash.Int64(), netCost.Int64()
-		}
-		if in.Action == "open" {
-			computed := new(big.Int).Mul(big.NewInt(in.Amount), big.NewInt(10_000_000_000))
-			computed.Quo(computed, big.NewInt(in.Quantity))
-			if !computed.IsInt64() {
-				return errInvestmentOperation
-			}
-			price = computed.Int64()
-		}
-		market := new(big.Int).Mul(big.NewInt(next.quantityMicros), big.NewInt(price))
-		market.Quo(market, big.NewInt(10_000_000_000))
-		if in.Action == "dividend" || in.Action == "dividend_tax" {
-			netDividends := new(big.Int).Add(big.NewInt(dividends), big.NewInt(cash))
-			if !netDividends.IsInt64() {
-				return errInvestmentOperation
-			}
-			dividends = netDividends.Int64()
-			if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET dividends_minor=dividends_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
-				return err
-			}
-		}
-		pnl := new(big.Int).Sub(market, big.NewInt(next.netCostMinor))
-		pnl.Sub(pnl, big.NewInt(dividends))
-		if !market.IsInt64() || !pnl.IsInt64() {
-			return errInvestmentOperation
-		}
-		status := "active"
-		if in.Action == "close" {
-			status = "closed"
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET status=?,quantity_micros=?,price_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
-			status, next.quantityMicros, price, next.netCostMinor, market.Int64(), pnl.Int64(), dividends, in.On, p.HouseholdID, holdingID); err != nil {
-			return err
-		}
-		var entryID, feeCashAccount *string
-		feeCredit := ledger.Subj("1020", in.AccountID)
-		if in.CashAccountID != "" {
-			if kind != "wealth" || grossCash == 0 {
-				return errInvestmentOperation
-			}
-			account, err := loadActiveAccount(ctx, tx, p.HouseholdID, in.CashAccountID)
-			if err != nil || account.Kind != "cash" {
-				return errInvestmentOperation
-			}
-			id := newID("je")
-			debit, credit := account.Code, ledger.Subj("1020", in.AccountID)
-			if grossCash < 0 {
-				debit, credit = credit, debit
-			}
-			entry, err := ledger.New(id, "investment_operation", in.ID, in.On,
-				ledger.Line{Account: debit, Debit: money.Minor(in.Amount)}, ledger.Line{Account: credit, Credit: money.Minor(in.Amount)})
-			if err != nil {
-				return err
-			}
-			if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
-				return err
-			}
-			entryID = &id
-			feeCashAccount, feeCredit = &account.ID, account.Code
-		} else if kind == "security" && cash != 0 {
-			if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET cash_minor=cash_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
-				return err
-			}
-		}
-		var feeEntryID, feeTransactionID *string
-		if fee > 0 && (kind == "security" || feeCashAccount != nil) {
-			entry, txID, err := recordInvestmentFee(ctx, tx, p, in, fee, feeCredit, feeCashAccount)
-			if err != nil {
-				return err
-			}
-			feeEntryID, feeTransactionID = &entry, &txID
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,trade_fee_rate_ppm,gross_amount_minor,sequence_no)
-   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
-			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID,
-			feeEntryID, feeTransactionID, importedCost, openingQuantity, feeRate, in.Amount, p.HouseholdID, holdingID); err != nil {
-			return err
-		}
-		return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -265,6 +86,217 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 	default:
 		writeJSON(w, 200, map[string]bool{"saved": true})
 	}
+}
+
+type operationTerms struct {
+	feeRate                    *int64
+	preserveRate               bool
+	settlement                 *operationSettlement
+	actualFee                  *int64
+	reminderID                 string
+	legacyQuantity, legacyCost int64
+}
+
+type operationSettlement struct {
+	entryID, feeEntryID, feeTransactionID *string
+	legacyGross                           bool
+}
+
+func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Principal, in investmentOperationInput, kind string, terms operationTerms) error {
+	var err error
+	if terms.reminderID != "" {
+		if in.Action != "dividend" {
+			return errInvestmentOperation
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE investment_dividend_reminders SET resolution='confirmed'
+				WHERE household_id=? AND id=? AND account_id=? AND holding_id=?
+				AND resolution IS NULL AND record_on<=? AND payable_on<=?`,
+			p.HouseholdID, terms.reminderID, in.AccountID, in.HoldingID, in.On, in.On)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return errInvestmentConflict
+		}
+	}
+
+	var position investmentPosition
+	var price, dividends, importedCost int64
+	var savedStatus string
+	holdingID := in.HoldingID
+	if in.Action == "open" {
+		if in.Symbol == "" || in.Name == "" || utf8.RuneCountInString(in.Name) > 191 || utf8.RuneCountInString(in.Symbol) > 64 || holdingID != "" {
+			return errInvestmentOperation
+		}
+		err = tx.QueryRowContext(ctx, "SELECT id,status FROM investment_holdings WHERE household_id=? AND account_id=? AND symbol=?", p.HouseholdID, in.AccountID, in.Symbol).Scan(&holdingID, &savedStatus)
+		if err == nil && savedStatus != "closed" {
+			return errInvestmentConflict
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if holdingID == "" {
+			holdingID = newID("ih")
+			if _, err := tx.ExecContext(ctx, "INSERT INTO investment_holdings(id,household_id,account_id,symbol,name) VALUES(?,?,?,?,?)", holdingID, p.HouseholdID, in.AccountID, in.Symbol, in.Name); err != nil {
+				return err
+			}
+		}
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT quantity_micros,price_micros,cost_minor,dividends_minor FROM investment_holdings WHERE household_id=? AND account_id=? AND id=? AND (status='active' OR (status='closed' AND ?))", p.HouseholdID, in.AccountID, holdingID, terms.reminderID != "").Scan(&position.quantityMicros, &price, &importedCost, &dividends)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, "SELECT net_cost_minor FROM investment_operations WHERE household_id=? AND holding_id=? ORDER BY sequence_no DESC LIMIT 1", p.HouseholdID, holdingID).Scan(&position.netCostMinor)
+		if errors.Is(err, sql.ErrNoRows) {
+			position.netCostMinor = importedCost - dividends
+		} else if err != nil {
+			return err
+		}
+	}
+	feeRate := terms.feeRate
+	if !terms.preserveRate {
+		query := "SELECT trade_fee_rate_ppm FROM investment_holdings WHERE household_id=? AND id=?"
+		if a.DB.IsMySQL() {
+			query += " FOR UPDATE"
+		}
+		if err := tx.QueryRowContext(ctx, query, p.HouseholdID, holdingID).Scan(&feeRate); err != nil {
+			return err
+		}
+	}
+	openingQuantity := position.quantityMicros
+	next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
+	if err != nil {
+		return errInvestmentOperation
+	}
+	if in.Action == "break_even" && terms.legacyQuantity > 0 {
+		// Old adjustments recorded only the resulting cost. Preserve that ratio exactly.
+		cost := new(big.Int).Mul(big.NewInt(position.quantityMicros), big.NewInt(terms.legacyCost))
+		cost.Quo(cost, big.NewInt(terms.legacyQuantity))
+		if !cost.IsInt64() {
+			return errInvestmentOperation
+		}
+		next.netCostMinor = cost.Int64()
+	}
+	if in.Action == "break_even" && !terms.preserveRate && next.netCostMinor == position.netCostMinor {
+		return nil
+	}
+	grossCash := cash
+	fee := investmentTradeFee(in.Action, in.Amount)
+	if feeRate != nil {
+		fee = 0
+		if tradeInvestmentAction(in.Action) || in.Action == "close" {
+			// Split the amount to avoid multiplying a full int64 by the rate.
+			rate := *feeRate
+			whole, remainder := in.Amount/tradeFeeRateScale, in.Amount%tradeFeeRateScale
+			fee = whole*rate + (remainder*rate+tradeFeeRateScale/2)/tradeFeeRateScale
+		}
+	}
+	if terms.actualFee != nil {
+		fee = *terms.actualFee
+	}
+	if fee > 0 {
+		netCash := new(big.Int).Sub(big.NewInt(cash), big.NewInt(fee))
+		netCost := new(big.Int).Add(big.NewInt(next.netCostMinor), big.NewInt(fee))
+		if !netCash.IsInt64() || !netCost.IsInt64() {
+			return errInvestmentOperation
+		}
+		cash, next.netCostMinor = netCash.Int64(), netCost.Int64()
+	}
+	if in.Action == "open" {
+		computed := new(big.Int).Mul(big.NewInt(in.Amount), big.NewInt(10_000_000_000))
+		computed.Quo(computed, big.NewInt(in.Quantity))
+		if !computed.IsInt64() {
+			return errInvestmentOperation
+		}
+		price = computed.Int64()
+	}
+	market := new(big.Int).Mul(big.NewInt(next.quantityMicros), big.NewInt(price))
+	market.Quo(market, big.NewInt(10_000_000_000))
+	if in.Action == "dividend" || in.Action == "dividend_tax" {
+		netDividends := new(big.Int).Add(big.NewInt(dividends), big.NewInt(cash))
+		if !netDividends.IsInt64() {
+			return errInvestmentOperation
+		}
+		dividends = netDividends.Int64()
+		if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET dividends_minor=dividends_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
+			return err
+		}
+	}
+	pnl := new(big.Int).Sub(market, big.NewInt(next.netCostMinor))
+	pnl.Sub(pnl, big.NewInt(dividends))
+	if !market.IsInt64() || !pnl.IsInt64() {
+		return errInvestmentOperation
+	}
+	status := "active"
+	if in.Action == "close" {
+		status = "closed"
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE investment_holdings SET status=?,quantity_micros=?,price_micros=?,cost_minor=?,market_value_minor=?,unrealized_pnl_minor=?,dividends_minor=?,last_trade_on=? WHERE household_id=? AND id=?`,
+		status, next.quantityMicros, price, next.netCostMinor, market.Int64(), pnl.Int64(), dividends, in.On, p.HouseholdID, holdingID); err != nil {
+		return err
+	}
+	var entryID, feeEntryID, feeTransactionID, feeCashAccount *string
+	feeCredit := ledger.Subj("1020", in.AccountID)
+	if terms.settlement != nil {
+		entryID, feeEntryID, feeTransactionID = terms.settlement.entryID, terms.settlement.feeEntryID, terms.settlement.feeTransactionID
+	} else if in.CashAccountID != "" {
+		if kind != "wealth" || grossCash == 0 {
+			return errInvestmentOperation
+		}
+		account, err := loadActiveAccount(ctx, tx, p.HouseholdID, in.CashAccountID)
+		if err != nil || account.Kind != "cash" {
+			return errInvestmentOperation
+		}
+		id := newID("je")
+		debit, credit := account.Code, ledger.Subj("1020", in.AccountID)
+		if grossCash < 0 {
+			debit, credit = credit, debit
+		}
+		entry, err := ledger.New(id, "investment_operation", in.ID, in.On,
+			ledger.Line{Account: debit, Debit: money.Minor(in.Amount)}, ledger.Line{Account: credit, Credit: money.Minor(in.Amount)})
+		if err != nil {
+			return err
+		}
+		if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, "", p.Username); err != nil {
+			return err
+		}
+		entryID = &id
+		feeCashAccount, feeCredit = &account.ID, account.Code
+	} else if kind == "security" && cash != 0 {
+		if _, err := tx.ExecContext(ctx, "UPDATE investment_accounts SET cash_minor=cash_minor+? WHERE household_id=? AND id=?", cash, p.HouseholdID, in.AccountID); err != nil {
+			return err
+		}
+	}
+	if terms.settlement == nil && fee > 0 && (kind == "security" || feeCashAccount != nil) {
+		entry, txID, err := recordInvestmentFee(ctx, tx, p, in, fee, feeCredit, feeCashAccount)
+		if err != nil {
+			return err
+		}
+		feeEntryID, feeTransactionID = &entry, &txID
+	}
+	var breakEven *int64
+	if in.Action == "break_even" && terms.legacyQuantity == 0 {
+		breakEven = &in.BreakEven
+	}
+	grossAmount := &in.Amount
+	if terms.settlement != nil && terms.settlement.legacyGross {
+		grossAmount = nil
+	}
+	var reminderID *string
+	if terms.reminderID != "" {
+		reminderID = &terms.reminderID
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,trade_fee_rate_ppm,gross_amount_minor,break_even_micros,dividend_reminder_id,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+		p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID,
+		feeEntryID, feeTransactionID, importedCost, openingQuantity, feeRate, grossAmount, breakEven, reminderID, p.HouseholdID, holdingID); err != nil {
+		return err
+	}
+	return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")
 }
 
 func investmentTradeFee(action string, amount int64) int64 {
