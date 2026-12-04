@@ -446,9 +446,9 @@ onMounted(() => void load())
           <div class="record-table-scroll"><table class="record-table" aria-label="待确认分红">
             <thead><tr><th>标的</th><th>登记日</th><th>预计税前</th><th v-if="canWrite">操作</th></tr></thead>
             <tbody><tr v-for="reminder in investments.dividend_reminders" :key="reminder.id">
-              <th scope="row">{{ reminder.name }} · {{ reminder.symbol }}</th>
-              <td>{{ reminder.record_on }}</td><td class="record-number">{{ formatMinor(reminder.expected_minor) }}</td>
-              <td v-if="canWrite"><button type="button" class="btn-quiet" @click="investmentEditor?.recordDividend(reminder)">记录分红</button></td>
+              <th data-label="标的" scope="row">{{ reminder.name }} · {{ reminder.symbol }}</th>
+              <td data-label="登记日">{{ reminder.record_on }}</td><td data-label="预计税前" class="record-number">{{ formatMinor(reminder.expected_minor) }}</td>
+              <td data-label="操作" v-if="canWrite"><button type="button" class="btn-quiet" @click="investmentEditor?.recordDividend(reminder)">记录分红</button></td>
             </tr></tbody>
           </table></div>
         </div>
@@ -482,15 +482,15 @@ onMounted(() => void load())
           <table class="record-table" aria-label="投资持仓明细">
             <thead><tr><th>标的</th><th>市值 / 净值</th><th>收益</th><th>数量</th><th>分红 / 股息率</th><th v-if="canWrite">操作</th></tr></thead>
             <tbody><tr v-for="{ key, holding, account, wealth } in investmentHoldings" :key="key" class="investment-holding">
-              <th scope="row"><button type="button" class="record-link holding-detail-link"
+              <th data-label="标的" scope="row"><button type="button" class="record-link holding-detail-link"
                 :aria-label="`查看 ${holding.name} 交易记录`" @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="holdingDialog?.open(holding.id)">{{ holding.name }}</button><small>{{ holding.symbol }}</small></th>
-              <td class="record-number">{{ formatMinor(holding.market_value_minor) }}</td>
-              <td class="record-number" :class="returnTone(holding.total_return_minor)">
+              <td data-label="市值 / 净值" class="record-number">{{ formatMinor(holding.market_value_minor) }}</td>
+              <td data-label="收益" class="record-number" :class="returnTone(holding.total_return_minor)">
                 {{ formatMinor(holding.total_return_minor) }}<small>{{ formatBasisPoints(holding.total_return_bp) }}</small>
                 <small v-if="wealth">30 日年化 {{ formatBasisPoints(holding.annual_returns?.at(-1)?.bp) }}</small>
               </td>
-              <td class="holding-quantity"><small>{{ wealth ? '份额' : '股数' }}</small><strong>{{ formatCompactQuantity(holding.quantity_micros) }}</strong></td>
-              <td><button type="button" class="holding-yield" aria-haspopup="dialog" :aria-label="`查看 ${holding.name} 股息率`"
+              <td data-label="数量" class="holding-quantity"><small>{{ wealth ? '份额' : '股数' }}</small><strong>{{ formatCompactQuantity(holding.quantity_micros) }}</strong></td>
+              <td data-label="分红 / 股息率"><button type="button" class="holding-yield" aria-haspopup="dialog" :aria-label="`查看 ${holding.name} 股息率`"
               @click="yieldDialog?.open(holding)">
               <small class="holding-yield-label">累计分红 · 总股息率</small>
               <strong class="holding-yield-desktop">{{ formatMinor(holding.observed_dividends_minor ?? holding.dividends_minor) }} · {{ formatDividendYield(holding.recorded_dividend_yield_bp) }}</strong>
@@ -498,7 +498,7 @@ onMounted(() => void load())
               <small v-if="holding.manual_dividend_yield_bp != null" class="holding-yield-desktop"><span>手动 </span>{{ formatDividendYield(holding.manual_dividend_yield_bp) }}</small>
               <small v-if="!holding.dividend_years?.length" class="holding-yield-unavailable">—</small>
             </button></td>
-              <td v-if="canWrite"><button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
+              <td data-label="操作" v-if="canWrite"><button v-if="canWrite" type="button" class="btn-quiet holding-edit" aria-haspopup="dialog"
               :aria-label="`编辑 ${holding.name} ${holding.symbol} · ${account.name}`"
               @pointerenter="prefetchHoldingOperations(holding.id)" @focus="prefetchHoldingOperations(holding.id)" @click="investmentEditor?.edit(account, holding)">编辑</button></td>
             </tr></tbody>
@@ -537,9 +537,9 @@ onMounted(() => void load())
           <div v-else class="record-table-scroll"><table class="record-table" aria-label="投资流水明细">
             <thead><tr><th>日期</th><th>账户</th><th>类型</th><th>备注</th><th class="record-number">金额</th></tr></thead>
             <tbody><tr v-for="item in investmentDetails?.history" :key="item.id">
-              <td>{{ item.on }}</td><td>{{ item.account }}</td><td>{{ investmentHistoryLabel[item.kind] }}</td>
-              <td>{{ item.note || '—' }}</td>
-              <td class="record-number">{{ item.amount_minor > 0 ? '+' : '' }}{{ formatMinor(item.amount_minor) }}</td>
+              <td data-label="日期">{{ item.on }}</td><td data-label="账户">{{ item.account }}</td><td data-label="类型">{{ investmentHistoryLabel[item.kind] }}</td>
+              <td data-label="备注">{{ item.note || '—' }}</td>
+              <td data-label="金额" class="record-number">{{ item.amount_minor > 0 ? '+' : '' }}{{ formatMinor(item.amount_minor) }}</td>
             </tr></tbody>
           </table></div>
           <nav v-if="(investmentDetails?.history_pages ?? 0) > 1" class="investment-pagination" aria-label="投资流水分页">
@@ -659,9 +659,9 @@ onMounted(() => void load())
         <div v-else-if="journal.length"><table class="record-table" aria-label="账户流水明细">
           <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
           <tbody><tr v-for="row in journal" :key="row.id">
-            <td>{{ row.occurred_on }}</td>
-            <td class="journal-note"><strong>{{ journalLabel(row) }}</strong><small v-if="row.note">{{ row.note }}</small></td>
-            <td class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
+            <td data-label="日期">{{ row.occurred_on }}</td>
+            <td data-label="备注" class="journal-note"><strong>{{ journalLabel(row) }}</strong><small v-if="row.note">{{ row.note }}</small></td>
+            <td data-label="金额" class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
           </tr></tbody>
         </table></div>
         <p v-else class="group-empty">暂无账户流水</p>

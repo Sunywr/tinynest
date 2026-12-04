@@ -144,7 +144,7 @@ onBeforeUnmount(cancelPress)
           <thead><tr><th>流水与金额</th><th v-if="canWrite">操作</th></tr></thead>
           <tbody>
         <tr v-for="(tx, rowIndex) in group.items" :key="tx.id" class="tx-row" :style="{ '--i': rowIndex }">
-          <td><button type="button" class="tx-main" :aria-label="rowLabel(tx)"
+          <td data-label="流水与金额"><button type="button" class="tx-main" :aria-label="rowLabel(tx)"
             @click="onEdit(tx)" @pointerdown="startPress(tx)" @pointerup="cancelPress" @pointerleave="cancelPress" @pointercancel="cancelPress">
             <CategoryTile class="tx-glyph" :icon="emoji(tx)" :color="tx.category_color" :index="txIndex(tx)" :size="38" />
             <span class="tx-body">
@@ -161,7 +161,7 @@ onBeforeUnmount(cancelPress)
             </span>
             <span class="tx-amount" :class="amountClass(tx)">{{ amountText(tx) }}</span>
           </button></td>
-          <td v-if="canWrite"><div class="tx-row-actions">
+          <td data-label="操作" v-if="canWrite"><div class="tx-row-actions">
           <button v-if="tx.pfm_sync?.state === 'bill_required'" type="button" class="btn-quiet"
             @click="emit('chooseBill', tx)">选账单</button>
           <button type="button" class="tx-more" :aria-label="`更多操作：${subtitle(tx) || title(tx)}`"

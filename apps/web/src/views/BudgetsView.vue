@@ -144,13 +144,13 @@ onMounted(() => { void loadProjects(); void loadMonth() })
       <div v-if="visible.length" class="record-table-scroll"><table class="record-table" aria-label="项目预算明细">
         <thead><tr><th>项目</th><th>预算</th><th>已用</th><th>剩余／超出</th><th>进度</th><th v-if="canWrite">操作</th></tr></thead>
         <tbody><tr v-for="project in visible" :key="project.id">
-          <th scope="row"><h3>{{ project.name }}</h3></th>
-          <td class="record-number">{{ formatMinor(project.amount_minor) }}</td>
-          <td class="record-number">{{ formatMinor(project.spent_minor) }}</td>
-          <td>{{ project.spent_minor > project.amount_minor ? '超出' : '剩余' }} {{ formatMinor(Math.abs(project.amount_minor - project.spent_minor)) }}</td>
-          <td><progress :value="Math.min(project.spent_minor, project.amount_minor)" :max="project.amount_minor"
+          <th data-label="项目" scope="row"><h3>{{ project.name }}</h3></th>
+          <td data-label="预算" class="record-number">{{ formatMinor(project.amount_minor) }}</td>
+          <td data-label="已用" class="record-number">{{ formatMinor(project.spent_minor) }}</td>
+          <td data-label="剩余／超出">{{ project.spent_minor > project.amount_minor ? '超出' : '剩余' }} {{ formatMinor(Math.abs(project.amount_minor - project.spent_minor)) }}</td>
+          <td data-label="进度"><progress :value="Math.min(project.spent_minor, project.amount_minor)" :max="project.amount_minor"
             :aria-label="project.name + '预算使用进度'" /></td>
-          <td v-if="canWrite"><button type="button" class="btn-quiet" @click="edit(project)">编辑</button></td>
+          <td data-label="操作" v-if="canWrite"><button type="button" class="btn-quiet" @click="edit(project)">编辑</button></td>
         </tr></tbody>
       </table></div>
     </section>

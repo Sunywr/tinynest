@@ -118,7 +118,8 @@ onMounted(async () => {
   }
   void refreshCaptcha()
   await nextTick()
-  usernameInput.value?.focus()
+  if (window.matchMedia('(pointer: fine)').matches) usernameInput.value?.focus()
+  else dialog.value?.focus({ preventScroll: true })
 })
 onBeforeUnmount(() => {
   captchaRequest++
@@ -129,7 +130,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="dialog-backdrop" @click.self="emit('close')">
-    <div ref="dialog" class="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title" aria-describedby="login-desc">
+    <div ref="dialog" tabindex="-1" class="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title" aria-describedby="login-desc">
       <button type="button" class="dialog-close" aria-label="关闭登录" @click="emit('close')">×</button>
       <img src="/icons/tinynest-original.png" alt="" class="dialog-logo" />
       <h2 id="login-title">{{ mode === 'join' ? '加入家庭' : '欢迎回家' }}</h2>
@@ -160,7 +161,7 @@ onBeforeUnmount(() => {
 
         <template v-if="mode === 'join'">
           <p class="email-flow-hint">
-            适用于已注册、但尚未加入本家庭的账号。填写登录密码与管理员给的邀请码；批准后即可共享该家庭的账户与流水。
+            输入管理员提供的邀请码，等待批准。
           </p>
           <label>邀请码
             <input v-model="registration.invite" required autocomplete="off" />

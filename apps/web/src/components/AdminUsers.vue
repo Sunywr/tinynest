@@ -134,10 +134,10 @@ onMounted(load)
           <tbody>
           <template v-for="user in users" :key="user.id">
           <tr>
-            <th scope="row">{{ user.username }}</th>
-            <td>{{ user.role === 'admin' ? '管理员' : user.role === 'viewer' ? '只读' : '成员' }}</td>
-            <td>{{ user.status === 'active' ? '正常' : user.status }}</td>
-            <td><div class="editor-actions">
+            <th data-label="账号" scope="row">{{ user.username }}</th>
+            <td data-label="角色">{{ user.role === 'admin' ? '管理员' : user.role === 'viewer' ? '只读' : '成员' }}</td>
+            <td data-label="状态">{{ user.status === 'active' ? '正常' : user.status }}</td>
+            <td data-label="操作"><div class="editor-actions">
               <button type="button" class="mini-btn" :disabled="busy" @click="editProfile = user">资料</button>
               <button type="button" class="mini-btn" :disabled="busy || user.role === 'admin'"
                 @click="setRole(user, user.role === 'viewer' ? 'member' : 'viewer')">

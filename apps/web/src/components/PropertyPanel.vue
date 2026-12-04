@@ -304,9 +304,9 @@ function commit() {
         <thead><tr><th>房产</th><th>预计剩余本金</th><th>公积金账面余额</th><th>最早需补现金</th><th>下次月供</th></tr></thead>
         <tbody>
           <tr v-for="item in properties" :key="item.id">
-            <th scope="row"><button class="record-link" type="button" aria-haspopup="dialog" @click="open(item.id)"
+            <th data-label="房产" scope="row"><button class="record-link" type="button" aria-haspopup="dialog" @click="open(item.id)"
               @pointerenter="warmDetails(item.id)" @focus="warmDetails(item.id)">{{ item.name }}</button></th>
-            <td>
+            <td data-label="预计剩余本金">
               <dl v-if="item.loans?.length" class="property-balance-list">
                 <template v-for="(loan, index) in item.loans" :key="index">
                   <dt>{{ loan.name }}</dt><dd>{{ formatMinor(loan.principal_minor) }}</dd>
@@ -314,9 +314,9 @@ function commit() {
               </dl>
               <span v-else>{{ formatMinor(item.principal_minor) }}</span>
             </td>
-            <td>{{ formatMinor(item.fund_balance_minor) }}</td>
-            <td><template v-if="item.first_cash_due">{{ item.first_cash_due }}<br>{{ formatMinor(item.first_cash_minor) }}</template><span v-else>预计无需补款</span></td>
-            <td>
+            <td data-label="公积金账面余额">{{ formatMinor(item.fund_balance_minor) }}</td>
+            <td data-label="最早需补现金"><template v-if="item.first_cash_due">{{ item.first_cash_due }}<br>{{ formatMinor(item.first_cash_minor) }}</template><span v-else>预计无需补款</span></td>
+            <td data-label="下次月供">
               <dl v-if="item.loans?.length" class="property-payment-list">
                 <div v-for="(loan, index) in item.loans" :key="index">
                   <dt>{{ loan.name }}</dt>
@@ -417,7 +417,7 @@ function commit() {
         <table class="record-table" aria-label="贷款概况">
           <thead><tr><th>贷款</th><th>预计剩余本金</th><th>下次还款日</th><th>下次月供</th></tr></thead>
           <tbody><tr v-for="(loan, index) in loanOverview" :key="index">
-            <th scope="row">{{ loan.name }}</th><td>{{ formatMinor(loan.principal) }}</td><td>{{ loan.on || '—' }}</td><td>{{ loan.payment == null ? '—' : formatMinor(loan.payment) }}</td>
+            <th data-label="贷款" scope="row">{{ loan.name }}</th><td data-label="预计剩余本金">{{ formatMinor(loan.principal) }}</td><td data-label="下次还款日">{{ loan.on || '—' }}</td><td data-label="下次月供">{{ loan.payment == null ? '—' : formatMinor(loan.payment) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -429,8 +429,8 @@ function commit() {
         <table class="record-table" aria-label="公积金账户">
           <thead><tr><th>账户</th><th>账面余额</th><th>每月到账日</th><th>月缴存</th></tr></thead>
           <tbody><tr v-for="(fund, index) in selected.property.funds" :key="index">
-            <th scope="row">{{ fund.name }}</th><td>{{ formatMinor(fund.balance_minor) }}</td>
-            <td>{{ fund.deposit_day }} 日</td><td>{{ formatMinor(fund.monthly_minor) }}</td>
+            <th data-label="账户" scope="row">{{ fund.name }}</th><td data-label="账面余额">{{ formatMinor(fund.balance_minor) }}</td>
+            <td data-label="每月到账日">{{ fund.deposit_day }} 日</td><td data-label="月缴存">{{ formatMinor(fund.monthly_minor) }}</td>
           </tr></tbody>
         </table>
       </div>
@@ -444,10 +444,10 @@ function commit() {
           <table class="record-table" aria-label="提前还款与调整记录">
             <thead><tr><th>日期</th><th>贷款</th><th>操作</th><th>提前还本金</th><th>调整后本金</th><th>设定月供</th></tr></thead>
             <tbody><tr v-for="{ key, loan, event, action } in loanEvents" :key="key">
-              <td>{{ event.on }}</td><th scope="row">{{ loan }}</th><td>{{ action }}</td>
-              <td>{{ event.strategy === 'calibrate' ? '—' : formatMinor(event.amount_minor) }}</td>
-              <td>{{ event.remaining_principal_minor == null ? '—' : formatMinor(event.remaining_principal_minor) }}</td>
-              <td>{{ event.monthly_payment_minor == null ? '—' : formatMinor(event.monthly_payment_minor) }}</td>
+              <td data-label="日期">{{ event.on }}</td><th data-label="贷款" scope="row">{{ loan }}</th><td data-label="操作">{{ action }}</td>
+              <td data-label="提前还本金">{{ event.strategy === 'calibrate' ? '—' : formatMinor(event.amount_minor) }}</td>
+              <td data-label="调整后本金">{{ event.remaining_principal_minor == null ? '—' : formatMinor(event.remaining_principal_minor) }}</td>
+              <td data-label="设定月供">{{ event.monthly_payment_minor == null ? '—' : formatMinor(event.monthly_payment_minor) }}</td>
             </tr></tbody>
           </table>
         </div>
@@ -494,11 +494,11 @@ function commit() {
         <table class="record-table" aria-labelledby="property-plan-heading">
           <thead><tr><th>还款日</th><th>贷款</th><th>本金</th><th>利息</th><th>现金补款</th><th>剩余本金</th><th>期初公积金</th><th>缴存</th><th>冲还</th><th>期末公积金</th></tr></thead>
           <tbody><tr v-for="row in pageRows" :key="row.on + ':' + row.loan">
-            <td>{{ row.on }}</td><td>{{ selected.property.loans[row.loan]?.name }}</td>
-            <td>{{ formatMinor(row.principal_minor) }}</td><td>{{ formatMinor(row.interest_minor) }}</td>
-            <td>{{ formatMinor(row.cash_minor) }}</td><td>{{ formatMinor(row.remaining_minor) }}</td>
-            <td>{{ formatMinor(row.fund_opening_minor) }}</td><td>{{ formatMinor(row.fund_deposits_minor) }}</td>
-            <td>{{ formatMinor(row.fund_minor) }}</td><td>{{ formatMinor(row.fund_closing_minor) }}</td>
+            <td data-label="还款日">{{ row.on }}</td><td data-label="贷款">{{ selected.property.loans[row.loan]?.name }}</td>
+            <td data-label="本金">{{ formatMinor(row.principal_minor) }}</td><td data-label="利息">{{ formatMinor(row.interest_minor) }}</td>
+            <td data-label="现金补款">{{ formatMinor(row.cash_minor) }}</td><td data-label="剩余本金">{{ formatMinor(row.remaining_minor) }}</td>
+            <td data-label="期初公积金">{{ formatMinor(row.fund_opening_minor) }}</td><td data-label="缴存">{{ formatMinor(row.fund_deposits_minor) }}</td>
+            <td data-label="冲还">{{ formatMinor(row.fund_minor) }}</td><td data-label="期末公积金">{{ formatMinor(row.fund_closing_minor) }}</td>
           </tr></tbody>
         </table>
       </div>

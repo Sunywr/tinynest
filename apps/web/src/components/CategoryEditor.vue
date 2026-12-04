@@ -167,10 +167,10 @@ onMounted(load)
           <thead><tr><th>分类</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>
           <tr v-for="(category, index) in visible" :key="category.id" :class="{ inactive: Number(category.active) === 0 }">
-            <th scope="row"><span class="record-category"><CategoryTile :icon="category.emoji" :color="category.color" :index="index" :size="40" />
+            <th data-label="分类" scope="row"><span class="record-category"><CategoryTile :icon="category.emoji" :color="category.color" :index="index" :size="40" />
             <span class="editor-name">{{ category.name }}</span></span></th>
-            <td>{{ Number(category.active) === 0 ? '已停用' : '启用中' }}</td>
-            <td><div class="editor-actions">
+            <td data-label="状态">{{ Number(category.active) === 0 ? '已停用' : '启用中' }}</td>
+            <td data-label="操作"><div class="editor-actions">
               <button type="button" class="mini-btn" :aria-label="`上移 ${category.name}`" :disabled="busy" @click="move(category, -1)">↑</button>
               <button type="button" class="mini-btn" :aria-label="`下移 ${category.name}`" :disabled="busy" @click="move(category, 1)">↓</button>
               <button type="button" class="mini-btn" :aria-label="`编辑 ${category.name}`" :disabled="busy" @click="startEdit(category)">改</button>

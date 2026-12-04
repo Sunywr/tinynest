@@ -252,11 +252,11 @@ defineExpose({ open })
             <table class="record-table" aria-label="持仓历史记录">
               <thead><tr><th>日期</th><th>类型</th><th class="record-number">金额</th><th class="record-number">份额</th><th>操作</th></tr></thead>
               <tbody><tr v-for="item in detail.items" :key="item.id">
-                <td>{{ item.occurred_on }}</td>
-                <td>{{ actionLabel(item) }}<small v-if="item.note"> · {{ item.note }}</small></td>
-                <td class="record-number">{{ item.cash_minor ? formatMinor(item.cash_minor) : '—' }}</td>
-                <td class="record-number">{{ item.quantity_micros ? formatQuantity(item.quantity_micros) : '—' }}</td>
-                <td>
+                <td data-label="日期">{{ item.occurred_on }}</td>
+                <td data-label="类型">{{ actionLabel(item) }}<small v-if="item.note"> · {{ item.note }}</small></td>
+                <td data-label="金额" class="record-number">{{ item.cash_minor ? formatMinor(item.cash_minor) : '—' }}</td>
+                <td data-label="份额" class="record-number">{{ item.quantity_micros ? formatQuantity(item.quantity_micros) : '—' }}</td>
+                <td data-label="操作">
                   <template v-if="item.deletable && (canWrite || item.source === 'pfm')">
                     <button v-if="confirmDelete !== item.id" type="button" class="mini-btn danger" @click="confirmDelete = item.id">删除</button>
                     <template v-else>

@@ -59,8 +59,7 @@ function scrollToFeatures() {
             <p class="hero-eyebrow">为家庭而设计 · 你的数据始终由你掌控</p>
             <h1 id="hero-title">家的每一笔，都值得被温柔记录。</h1>
             <p class="hero-sub">
-              一个手机优先的家庭账本：按天分组的流水、一眼看懂的图表、诚实标注的资产账户，
-              配色是熟悉的奶油团子。
+              随时记账、看收支、管资产。账本数据保存在自己的服务器。
             </p>
             <div class="hero-actions">
               <button ref="ctaRef" type="button" class="btn-primary hero-cta" @click="openLogin()">进入我的小家</button>

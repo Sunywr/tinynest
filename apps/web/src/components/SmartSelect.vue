@@ -188,7 +188,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 .ss-search {
   width: 100%; min-height: 38px; margin-bottom: 6px; padding: 8px 10px;
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
-  color: var(--text); font: inherit; font-size: 14px;
+  color: var(--text); font: inherit; font-size: 16px;
 }
 .ss-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
 .ss-option {

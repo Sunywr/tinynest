@@ -251,10 +251,10 @@ onMounted(load)
               <table class="record-table" aria-label="家庭成员明细">
                 <thead><tr><th>成员</th><th>状态</th><th>账号</th><th>角色</th><th v-if="isAdmin">操作</th></tr></thead>
                 <tbody><tr v-for="member in members" :key="member.id">
-                  <th scope="row">{{ member.name }} <small v-if="member.id === session.me.value?.member_id">当前</small></th>
-                  <td>{{ member.bound ? '已加入' : '待邀请' }}</td>
-                  <td><template v-if="member.bound">登录账号 {{ member.username }}</template><template v-else>—</template></td>
-                  <td><strong v-if="member.bound && !canManageRole(member)">{{ roleLabel(member.role) }}</strong>
+                  <th data-label="成员" scope="row">{{ member.name }} <small v-if="member.id === session.me.value?.member_id">当前</small></th>
+                  <td data-label="状态">{{ member.bound ? '已加入' : '待邀请' }}</td>
+                  <td data-label="账号"><template v-if="member.bound">登录账号 {{ member.username }}</template><template v-else>—</template></td>
+                  <td data-label="角色"><strong v-if="member.bound && !canManageRole(member)">{{ roleLabel(member.role) }}</strong>
                   <select v-if="canManageRole(member)" class="member-role" :value="member.role || 'member'"
                     :disabled="busy" :aria-label="`${member.name} 的角色`" @change="changeRole(member, $event)">
                     <option value="admin">管理员</option>
@@ -263,7 +263,7 @@ onMounted(load)
                   </select>
                     <span v-if="!member.bound">—</span>
                   </td>
-                  <td v-if="isAdmin"><div class="editor-actions">
+                  <td data-label="操作" v-if="isAdmin"><div class="editor-actions">
                   <button v-if="isAdmin && !member.bound && member.status === 'active'" type="button" class="mini-btn"
                     :disabled="busy" @click="issueForMember(member)">邀请加入</button>
                   <button v-if="isAdmin && !member.bound && member.id !== session.me.value?.member_id" type="button"
@@ -334,9 +334,9 @@ onMounted(load)
             <div v-if="invitations.length" class="record-table-scroll"><table class="record-table" aria-label="待接受邀请明细">
               <thead><tr><th>成员</th><th>受邀账号</th><th>截止日期</th><th>操作</th></tr></thead>
               <tbody><tr v-for="invitation in invitations" :key="invitation.id">
-                <th scope="row">{{ invitation.member_name }}</th><td>{{ invitation.target_username || '任何待审批账号' }}</td>
-                <td>{{ invitation.expires_at.slice(0, 10) }}</td>
-                <td><button type="button" class="mini-btn danger" :disabled="busy" @click="revoke(invitation)">撤销</button></td>
+                <th data-label="成员" scope="row">{{ invitation.member_name }}</th><td data-label="受邀账号">{{ invitation.target_username || '任何待审批账号' }}</td>
+                <td data-label="截止日期">{{ invitation.expires_at.slice(0, 10) }}</td>
+                <td data-label="操作"><button type="button" class="mini-btn danger" :disabled="busy" @click="revoke(invitation)">撤销</button></td>
               </tr></tbody>
             </table></div>
             <p v-else class="editor-empty">暂无待接受邀请</p>
@@ -347,8 +347,8 @@ onMounted(load)
             <div v-if="applications.length" class="record-table-scroll"><table class="record-table" aria-label="加入申请明细">
               <thead><tr><th>账号</th><th>成员</th><th>操作</th></tr></thead>
               <tbody><tr v-for="application in applications" :key="application.id">
-                <th scope="row">{{ application.username }}</th><td>{{ application.member_name }}</td>
-                <td><div class="editor-actions">
+                <th data-label="账号" scope="row">{{ application.username }}</th><td data-label="成员">{{ application.member_name }}</td>
+                <td data-label="操作"><div class="editor-actions">
                   <button type="button" class="mini-btn" :disabled="busy" @click="decide(application, true)">通过</button>
                   <button type="button" class="mini-btn danger" :disabled="busy" @click="decide(application, false)">拒绝</button>
                 </div></td>

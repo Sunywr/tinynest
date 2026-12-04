@@ -2823,6 +2823,8 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await page.setViewportSize({ width: 1000, height: 1520 })
   await dialog.screenshot({ path: testInfo.outputPath('property-preview.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rows.first()).toHaveCSS('display', 'grid')
+  expect(await paymentTable.evaluate(el => el.scrollWidth)).toBe(await paymentTable.evaluate(el => el.clientWidth))
   await loan.selectOption({ label: '公积金贷' })
   await expect(metrics).toHaveCount(0)
   // Allow the global repeat-click guard to expire between independent simulations.

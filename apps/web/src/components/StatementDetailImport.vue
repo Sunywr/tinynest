@@ -221,8 +221,8 @@ function tailMismatch(item: StatementDetailItem): boolean {
             <div class="record-table-scroll"><table class="record-table" aria-label="未匹配的账本消费">
               <thead><tr><th>日期</th><th>备注</th><th>金额</th></tr></thead>
               <tbody><tr v-for="entry in shown.unmatched_ledger" :key="entry.id">
-                <td>{{ entry.occurred_on }}</td><td>{{ entry.note || '无备注' }}</td>
-                <td class="record-number">{{ formatMinor(entry.amount_minor) }}</td>
+                <td data-label="日期">{{ entry.occurred_on }}</td><td data-label="备注">{{ entry.note || '无备注' }}</td>
+                <td data-label="金额" class="record-number">{{ formatMinor(entry.amount_minor) }}</td>
               </tr></tbody>
             </table></div>
           </details>
@@ -230,11 +230,11 @@ function tailMismatch(item: StatementDetailItem): boolean {
             <table v-if="items.length" class="record-table" aria-label="账单导入明细">
               <thead><tr><th>交易日</th><th>摘要</th><th>类型</th><th>状态</th><th>判定原因</th><th>金额</th></tr></thead>
               <tbody><tr v-for="item in items" :key="`${item.row_no}-${item.seq}`" :class="`is-${item.state}`">
-                <td>{{ item.txn_on || '—' }}</td><td>{{ item.description || '（摘要为空）' }}</td>
-                <td>{{ KIND_LABEL[item.kind] }}</td>
-                <td>{{ STATE_LABEL[item.state] }}<template v-if="item.already_imported"> · 此前已上传</template></td>
-                <td>{{ item.reason || '—' }}</td>
-                <td class="detail-amount record-number" :data-tail="tailMismatch(item) ? 'mismatch' : undefined">
+                <td data-label="交易日">{{ item.txn_on || '—' }}</td><td data-label="摘要">{{ item.description || '（摘要为空）' }}</td>
+                <td data-label="类型">{{ KIND_LABEL[item.kind] }}</td>
+                <td data-label="状态">{{ STATE_LABEL[item.state] }}<template v-if="item.already_imported"> · 此前已上传</template></td>
+                <td data-label="判定原因">{{ item.reason || '—' }}</td>
+                <td data-label="金额" class="detail-amount record-number" :data-tail="tailMismatch(item) ? 'mismatch' : undefined">
                   {{ formatMinor(item.amount_minor) }} <em v-if="item.currency !== 'CNY'">{{ item.currency }}</em>
                 </td>
               </tr></tbody>

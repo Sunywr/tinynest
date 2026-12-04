@@ -36,8 +36,8 @@ onMounted(load)
         <div v-else-if="logs.length" class="record-table-scroll"><table class="record-table" aria-label="审计记录">
           <thead><tr><th>时间</th><th>操作</th><th>操作人</th><th>对象</th></tr></thead>
           <tbody><tr v-for="log in logs" :key="log.id">
-            <td>{{ log.created_at }}</td><th scope="row">{{ log.action }}</th><td>{{ log.actor }}</td>
-            <td>{{ log.entity }}{{ log.entity_id ? ` #${log.entity_id}` : '' }}</td>
+            <td data-label="时间">{{ log.created_at }}</td><th data-label="操作" scope="row">{{ log.action }}</th><td data-label="操作人">{{ log.actor }}</td>
+            <td data-label="对象">{{ log.entity }}{{ log.entity_id ? ` #${log.entity_id}` : '' }}</td>
           </tr></tbody>
         </table></div>
         <p v-else class="editor-empty">暂无审计记录</p>

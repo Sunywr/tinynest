@@ -362,3 +362,24 @@ test('注册可直接提交，找回密码说明邮箱每日3封上限', async (
   await page.getByRole('button', { name: '忘记密码' }).click()
   await expect(page.locator('.password-recovery').getByText('同一邮箱每天最多3封邮件', { exact: false })).toBeVisible()
 })
+
+test('窄屏键盘弹出时，登录输入仍在可见区域', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await page.goto('/')
+  await openDialog(page)
+  const dialog = page.getByRole('dialog')
+  const input = dialog.getByLabel('图形验证码')
+  await input.focus()
+  // Resize only the visual viewport, as iOS does when opening the keyboard.
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Object.defineProperty(viewport, 'height', { configurable: true, value: 270 })
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  await expect.poll(async () => Math.round((await dialog.boundingBox())!.height)).toBe(270)
+  await expect.poll(async () => {
+    const box = (await input.boundingBox())!
+    return box.y >= 0 && box.y + box.height <= 270
+  }).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})

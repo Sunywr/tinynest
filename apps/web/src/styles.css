@@ -875,3 +875,74 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
   text-underline-offset: 3px;
 }
 .record-category { display: flex; align-items: center; gap: 8px; }
+
+@media (width < 1024px) {
+  .dialog-backdrop, .sheet-backdrop, dialog[open] {
+    inset-block-start: var(--editing-top, 0px);
+    inset-block-end: auto;
+    height: var(--editing-height, 100dvh);
+  }
+
+  :root :is(dialog[open], [role="dialog"][aria-modal="true"]):not([hidden]) {
+    height: var(--editing-height, 100dvh);
+    scroll-padding-block: 16px;
+  }
+
+  input:not([type="checkbox"], [type="radio"]), select, textarea {
+    min-width: 0;
+    max-width: 100%;
+    font-size: max(16px, 1em);
+  }
+
+  .bills-search input { font-size: 16px; }
+  .login-dialog { padding: 16px; }
+  .login-dialog .dialog-logo { display: none; }
+  .login-dialog h2 { margin: 6px 44px 12px; }
+  .login-dialog > p { margin-bottom: 10px; }
+  .login-dialog form { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+
+@media (width <= 600px) {
+  .landing-main { gap: 24px; }
+  .hero-sub { margin-bottom: 14px; }
+  .hero-visual { min-height: 0; }
+  .mochi-float img { width: min(140px, 45vw); }
+  .mochi-glow { width: min(180px, 60vw); height: min(180px, 60vw); }
+
+  .record-table-scroll { overflow: visible; }
+  .record-table-scroll > .record-table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere; }
+  .record-table:has(td[data-label]) { display: block; }
+  .record-table:has(td[data-label]) thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .record-table:has(td[data-label]) tbody { display: block; }
+  .record-table:has(td[data-label]) tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .record-table:has(td[data-label]) tbody :is(td, th) {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .record-table:has(td[data-label]) tbody :is(td, th):is(:first-child, :only-child, [data-label="操作"]) {
+    grid-column: 1 / -1;
+  }
+  .record-table tbody [data-label]::before {
+    content: attr(data-label) / "";
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+  }
+}
