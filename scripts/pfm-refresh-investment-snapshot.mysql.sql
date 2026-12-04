@@ -32,6 +32,11 @@ SET a.cash_minor=ROUND(COALESCE(s.available_cash,0)*100),
     a.updated_at=DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ')
 WHERE a.kind='security' AND a.status='active'
   AND NOT EXISTS (SELECT 1 FROM investment_operations o WHERE o.household_id=a.household_id AND o.account_id=a.id AND o.cash_minor<>0)
+  AND NOT EXISTS (
+    SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id=l.entry_id
+    WHERE e.household_id=a.household_id AND e.biz_type='investment_transfer'
+      AND l.account_code=CONCAT('1020:',a.id)
+  )
   AND a.cash_minor<>ROUND(COALESCE(s.available_cash,0)*100);
 SELECT ROW_COUNT() AS updated_cash_accounts;
 

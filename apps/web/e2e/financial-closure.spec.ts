@@ -1186,6 +1186,32 @@ test.describe('E 资产', () => {
     expect(me.payday).toBe(15)
   })
 
+  test('移动端可记录投资账户转回现金', async ({ page }) => {
+    await signIn(page)
+    const overview = sampleInvestmentOverview()
+    Object.assign(overview.accounts[0], { status: 'active' })
+    await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route => route.fulfill({ json: {
+      items: [{ id: 'cash-test', kind: 'cash', name: '测试银行卡', status: 'active', balance_minor: 20000 }],
+      credit_debt: { cards: [] },
+      investments: overview,
+    } }))
+    let posted: Record<string, unknown> | undefined
+    await page.route('**/api/v1/investment-transfers', route => {
+      posted = route.request().postDataJSON()
+      return route.fulfill({ json: { id: 'journal-test' } })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    await page.getByRole('button', { name: '投资转账', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '投资转账' })
+    await dialog.getByLabel('方向').selectOption('withdraw')
+    await dialog.getByLabel('金额（元）').fill('12.34')
+    await dialog.getByRole('button', { name: '记录转账' }).click()
+    await expect(dialog).toBeHidden()
+    expect(posted).toMatchObject({ cash_account_id: 'cash-test', investment_account_id: 'inv_1',
+      direction: 'withdraw', amount_minor: 1234 })
+  })
+
   test('E08 投资资产卡片展示归属、市值和持仓明细', async ({ page }) => {
     const overview = sampleInvestmentOverview()
     Object.assign(overview.accounts[0].holdings[0], {

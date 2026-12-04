@@ -7,10 +7,8 @@ import (
 	"strings"
 )
 
-// Investment accounts are a read-only valuation snapshot imported from the
-// legacy pfm app. They are intentionally NOT part of the double-entry ledger:
-// no journal lines are written for market values, and the Assets page labels
-// the resulting net-worth figure accordingly.
+// Investment valuations stay in the investment tables. Locally recorded cash
+// transfers are derived from journal lines and added to the snapshot cash.
 
 type annualReturnPoint struct {
 	On string `json:"on"`
@@ -54,6 +52,7 @@ type investmentAccountDTO struct {
 	Institution        string                 `json:"institution"`
 	OwnerMemberID      string                 `json:"owner_member_id"`
 	OwnerName          string                 `json:"owner_name"`
+	Status             string                 `json:"status"`
 	CashMinor          int64                  `json:"cash_minor"`
 	HoldingsValueMinor int64                  `json:"holdings_value_minor"`
 	MarketValueMinor   int64                  `json:"market_value_minor"`
@@ -191,7 +190,12 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 	rows, err := a.DB.QueryContext(ctx, `
 		SELECT ia.id, ia.kind, ia.name, COALESCE(ia.institution,''),
 		       COALESCE(ia.owner_member_id,''), COALESCE(hm.name,''),
-		       ia.cash_minor, ia.dividends_minor,
+		       ia.status, ia.cash_minor + COALESCE((
+		         SELECT SUM(l.debit_minor-l.credit_minor) FROM journal_lines l
+		         JOIN journal_entries e ON e.id=l.entry_id
+		         WHERE e.household_id=ia.household_id AND e.biz_type='investment_transfer'
+		           AND l.account_code=CONCAT('1020:', ia.id)
+		       ),0), ia.dividends_minor,
 		       COALESCE((SELECT SUM(h.dividends_minor) FROM investment_holdings h
 		         WHERE h.household_id=ia.household_id AND h.account_id=ia.id),0)
 		FROM investment_accounts ia
@@ -206,7 +210,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		var v investmentAccountDTO
 		var holdingDividends int64
 		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Institution, &v.OwnerMemberID, &v.OwnerName,
-			&v.CashMinor, &v.DividendsMinor, &holdingDividends); err != nil {
+			&v.Status, &v.CashMinor, &v.DividendsMinor, &holdingDividends); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}

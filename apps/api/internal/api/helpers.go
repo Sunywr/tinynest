@@ -29,9 +29,8 @@ const principalKey contextKey = 1
 // maxRoutes includes the credit statement mailbox configuration and test, the
 // statement preview, the read-only statement sync plus its list, the
 // 待补明细 placeholder and the 账单明细 preview plus import. The investment
-// holding history and operation delete routes bring the total to 85. The
-// route-count test asserts Register never exceeds it.
-const maxRoutes = 87
+// holding history, corrections and investment transfers are included.
+const maxRoutes = 88
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {

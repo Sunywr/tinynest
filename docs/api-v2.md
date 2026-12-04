@@ -351,7 +351,9 @@
 
 ## 投资流水和月度盈亏
 
-`GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（每页 20 项）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。`monthly` 用相邻月份最新证券账户权益的变化扣除净入金，显示估值日期及账户覆盖数。
+`GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（每页 20 项）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。
+
+`POST /investment-transfers` 记录家庭内现金账户与证券或理财账户之间的资金划转。请求字段为 `id`（重试使用同一个 ID）、`cash_account_id`、`investment_account_id`、`direction`（`deposit` 转入投资或 `withdraw` 转回现金）、`occurred_on`、`amount_minor` 和可选的 `note`。请求成功后返回分录 `id`，两侧余额同时更新，且不计入收支。投资流水与现金账户流水均可查询划转记录。`cash_minor` 包含本地转账净额。证券账户有本地划转后，pfm 快照刷新保留现有现金基数。`monthly` 用相邻月份最新证券账户权益的变化扣除净入金，显示估值日期及账户覆盖数。
 
 `investments.dividend_reminders` 返回 pfm 已通过登记日资格检查的未确认事件。确认复用投资操作接口，传事件 ID 作为操作 ID 和 `dividend_reminder=true`，实际金额与发生日期由用户核实。提醒处理与分红操作在同一事务完成。
 

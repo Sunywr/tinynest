@@ -361,6 +361,7 @@ export type InvestmentHolding = {
 export type InvestmentAccount = {
   id: string
   kind: 'security' | 'wealth'
+  status?: string
   name: string
   institution: string
   owner_member_id: string
@@ -692,6 +693,9 @@ export const api = {
   holdingOperations: readHoldingOperations,
   deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(
     '/investment-holdings/' + encodeURIComponent(holding) + '/imported-operations/' + encodeURIComponent(operation)),
+  investmentTransfer: (body: { id: string; cash_account_id: string; investment_account_id: string
+    direction: 'deposit' | 'withdraw'; amount_minor: number; occurred_on: string; note: string }) =>
+    post<{ id: string }>('/investment-transfers', body),
   deleteInvestmentOperation: (id: string) => del<{ deleted: boolean }>('/investment-operations/' + encodeURIComponent(id)),
   account: (id: string) => get<Account & { items?: unknown[] }>(`/accounts/${encodeURIComponent(id)}`),
   createAccount: (body: {

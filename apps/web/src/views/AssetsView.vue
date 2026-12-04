@@ -12,6 +12,7 @@ import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import DividendYieldDialog from '../components/DividendYieldDialog.vue'
 import HoldingDetailDialog from '../components/HoldingDetailDialog.vue'
+import InvestmentTransfer from '../components/InvestmentTransfer.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
@@ -45,6 +46,7 @@ const repayment = ref<{ card: Account; bills: CreditRepaymentBill[] }>()
 const placeholderFor = ref<CardStatement | null>(null)
 const placeholderBusy = ref(false)
 const yieldDialog = ref<InstanceType<typeof DividendYieldDialog>>()
+const investmentTransfer = ref<InstanceType<typeof InvestmentTransfer>>()
 const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
 const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
@@ -274,6 +276,13 @@ async function confirmPlaceholder() {
   }
 }
 
+async function onInvestmentTransferSaved() {
+  toast('转账已记录')
+  await load()
+  const account = cashAccounts.value.find(item => item.id === journalFor.value?.id)
+  if (account && journalDialog.value?.open) openJournal(account)
+}
+
 function onBalanceAdjusted(balance: number) {
   const account = balanceAccount.value
   if (!account) return
@@ -319,6 +328,7 @@ async function loadJournalPage(cursors: string[]) {
 function journalLabel(row: JournalRow) {
   if (row.kind === 'cash_balance_adjustment') return '余额调整'
   if (row.reversal_of) return '冲正'
+  if (row.kind === 'investment_transfer') return '投资转账'
   return ({ expense: '支出', income: '收入', transfer: '转账', credit_repayment: '信用卡还款',
     opening_cash: '期初余额', opening_liability: '期初欠款' } as Record<string, string>)[row.kind ?? ''] ?? '账户变动'
 }
@@ -419,6 +429,8 @@ onMounted(() => void load())
         </button>
         <button v-if="investmentAccounts.length" type="button" class="btn-quiet investment-open"
           @click="investmentEditor?.edit()">＋ 建仓</button>
+        <button v-if="canWrite && cashAccounts.length && investmentAccounts.some(a => a.status === 'active')"
+          type="button" class="btn-quiet" aria-haspopup="dialog" @click="investmentTransfer?.open()">投资转账</button>
         <div class="investment-search-row">
           <label class="investment-search">
             <Search :size="16" aria-hidden="true" />
@@ -494,6 +506,8 @@ onMounted(() => void load())
         </div>
       </section>
       <DividendYieldDialog ref="yieldDialog" :can-write="canWrite" @saved="load()" />
+      <InvestmentTransfer ref="investmentTransfer" :accounts="investmentAccounts" :cash-accounts="cashAccounts"
+        @saved="onInvestmentTransferSaved" />
       <InvestmentEditor ref="investmentEditor" :accounts="investmentAccounts" :cash-accounts="cashAccounts" @saved="load" />
       <HoldingDetailDialog ref="holdingDialog" :can-write="canWrite" :cash-accounts="cashAccounts" @saved="load" />
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
@@ -505,6 +519,9 @@ onMounted(() => void load())
             <button type="button" class="segmented-btn" :class="{ active: investmentTab === 'stocks' }"
               :aria-pressed="investmentTab === 'stocks'" @click="investmentTab = 'stocks'">股票</button>
           </div>
+          <button v-if="canWrite && cashAccounts.length && investmentAccounts.some(a => a.status === 'active')"
+            type="button" class="btn-quiet" aria-haspopup="dialog"
+            @click="investmentTransfer?.open(undefined, investmentTab === 'stocks')">投资转账</button>
           <form method="dialog">
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
@@ -621,6 +638,8 @@ onMounted(() => void load())
           <div class="journal-actions">
             <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active'" type="button"
               class="btn-quiet" :disabled="journalLoading || disableBusy" @click="balanceAccount = journalFor">调整余额</button>
+            <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active' && investmentAccounts.some(a => a.status === 'active')"
+              type="button" class="btn-quiet" @click="investmentTransfer?.open(journalFor.id)">投资转账</button>
             <button v-if="canWrite && journalFor?.status === 'active'" type="button" class="btn-quiet"
               :disabled="disableBusy" @click="disableConfirm = !disableConfirm">停用</button>
             <button type="button" class="icon-btn" aria-label="关闭账户流水" :disabled="disableBusy" autofocus @click="journalDialog?.close()"><X :size="18" /></button>

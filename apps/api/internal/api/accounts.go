@@ -505,7 +505,7 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		FROM (
 			SELECT e.id,e.household_id,e.biz_id,e.occurred_on,e.created_at,e.biz_type,e.reversal_of,
 			       SUM(l.debit_minor-l.credit_minor) AS delta,
-			       MAX(CASE WHEN e.biz_type='cash_balance_adjustment' THEN l.memo END) AS adjustment_note
+			       MAX(CASE WHEN e.biz_type IN ('cash_balance_adjustment','investment_transfer') THEN l.memo END) AS adjustment_note
 			FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
 			WHERE e.household_id=? AND l.account_code=?`+filter+`
 			GROUP BY e.id,e.household_id,e.biz_id,e.occurred_on,e.biz_type,e.reversal_of,e.created_at
