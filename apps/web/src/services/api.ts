@@ -716,9 +716,9 @@ export const api = {
     patch<{ balance_minor: number; change_minor: number }>(
       `/accounts/${encodeURIComponent(id)}`, { balance_adjustment: body }, { 'Idempotency-Key': key },
     ),
-  accountJournal: (id: string) =>
-    get<{ items: { id: string; occurred_on: string; kind?: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[] }>(
-      `/accounts/${encodeURIComponent(id)}/journal`,
+  accountJournal: (id: string, cursor?: string) =>
+    get<{ items: { id: string; occurred_on: string; kind?: string; change_minor?: number; amount_minor?: number; note?: string | null; reversal_of?: string | null }[]; next_cursor: string | null }>(
+      `/accounts/${encodeURIComponent(id)}/journal${query({ cursor, limit: 20 })}`,
     ),
   transfer: (body: { from_account_id: string; to_account_id: string; amount_minor: number; discount_minor?: number; bill_period_end_on?: string; occurred_on: string; note?: string | null }, key?: string) =>
     post('/accounts/transfers', body, key ? { 'Idempotency-Key': key } : undefined),

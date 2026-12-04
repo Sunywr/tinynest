@@ -137,7 +137,7 @@
 | GET | `/accounts/{id}` | 无 | 200 `{id,kind,subtype,name,owner_member_id,status,note,statement_day,due_day,ledger_code,balance_minor}` | 404 |
 | PATCH | `/accounts/{id}` | `name?` / `subtype?` / `owner_member_id?` / `note?` / `status?`（`active` / `disabled`）/ `statement_day?` / `due_day?`（1–31 或显式 `null`；合并后两字段必须同时有值或同时为空，仅 `credit`） | 200 `{id}` | 400、404 |
 | DELETE | `/accounts/{id}` | 无 | 200 `{id,status:"deleted"}`；软删除，历史分录与余额保留 | 404 |
-| GET | `/accounts/{id}/journal` | 无 | 200 `{items:[{id,occurred_on,kind,reversal_of,change_minor}],limit:100}`；最多最近 100 条，`change_minor` 正数=借方净增 | 404 |
+| GET | `/accounts/{id}/journal` | 可选 `limit`（1–100，默认 100）、`cursor` | 200 `{items:[{id,occurred_on,kind,reversal_of,change_minor,note?}],limit,next_cursor}`；`change_minor` 正数=借方净增 | 400 无效游标或页大小、404 |
 | PATCH | `/accounts/{id}` | 启用中的现金账户，单独提交 `balance_adjustment`，含 `expected_minor` 原余额、`balance_minor` 实际余额、`note?`；可选 `Idempotency-Key` | 201 `{balance_minor,change_minor,entry_id}`；余额相同或幂等重放返回 200 | 400 无效金额或账户类型、404 账户不存在、409 `balance_changed` |
 | POST | `/accounts/transfers` | `from_account_id`、`to_account_id`、`amount_minor`（>0）、`occurred_on`、`note?`；可选 `Idempotency-Key` | 201 `{id,entry_id,status:"posted"}`；重复幂等键返回 200 `{id,status:"posted",replayed:true}` | 400 `invalid_amount` / `invalid_request`（同账户、信用卡作为转出账户被拒）、500 |
 

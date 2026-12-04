@@ -73,6 +73,12 @@ const balanceAccount = ref<Account>()
 const journal = ref<JournalRow[]>([])
 const journalLoading = ref(false)
 const journalError = ref('')
+const journalCursors = ref<string[]>([])
+let journalRetryCursors: string[] = []
+const journalNext = ref<string | null>(null)
+const disableConfirm = ref(false)
+const disableBusy = ref(false)
+const disableError = ref('')
 
 const canWrite = computed(() => session.canWrite.value)
 const active = computed(() => accounts.value.filter(a => a.status === 'active'))
@@ -99,7 +105,7 @@ function repaymentDeadline(card: CreditDebtCard) {
     ? card.bills[0]?.due_on ?? '9999-12-31'
     : card.oldest_overdue_on ?? card.next_due_on ?? '9999-12-31'
 }
-const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
+const repaymentCards = computed(() => (plan.value?.cards ?? []).filter(card => card.status !== 'disabled').sort((a, b) =>
   repaymentDeadline(a).localeCompare(repaymentDeadline(b))))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
 const nextDueTotal = computed(() => plan.value?.cards.reduce((total, card) =>
@@ -272,20 +278,61 @@ function onBalanceAdjusted(balance: number) {
   void load()
 }
 
-async function openJournal(account: Account) {
-  const request = ++journalRequest
+function openJournal(account: Account) {
   journalFor.value = account
   journal.value = []
+  journalCursors.value = []
+  journalNext.value = null
+  disableConfirm.value = false
+  disableError.value = ''
+  if (journalDialog.value && !journalDialog.value.open) journalDialog.value.showModal()
+  void loadJournalPage([])
+}
+
+async function loadJournalPage(cursors: string[]) {
+  journalRetryCursors = cursors
+  const account = journalFor.value
+  if (!account) return
+  const request = ++journalRequest
   journalLoading.value = true
   journalError.value = ''
-  if (journalDialog.value && !journalDialog.value.open) journalDialog.value.showModal()
   try {
-    const { items } = await api.accountJournal(account.id)
-    if (request === journalRequest) journal.value = items
+    const page = await api.accountJournal(account.id, cursors.at(-1))
+    if (request === journalRequest) {
+      journal.value = page.items
+      journalNext.value = page.next_cursor
+      journalCursors.value = cursors
+    }
   } catch (e) {
     if (request === journalRequest) journalError.value = e instanceof Error ? e.message : '账户流水加载失败'
   } finally {
     if (request === journalRequest) journalLoading.value = false
+  }
+}
+
+function journalLabel(row: JournalRow) {
+  if (row.kind === 'cash_balance_adjustment') return '余额调整'
+  if (row.reversal_of) return '冲正'
+  return ({ expense: '支出', income: '收入', transfer: '转账', credit_repayment: '信用卡还款',
+    opening_cash: '期初余额', opening_liability: '期初欠款' } as Record<string, string>)[row.kind ?? ''] ?? '账户变动'
+}
+
+async function disableAccount() {
+  const account = journalFor.value
+  if (!account || disableBusy.value) return
+  disableBusy.value = true
+  disableError.value = ''
+  try {
+    await api.updateAccount(account.id, { status: 'disabled' })
+    const local = accounts.value.find(item => item.id === account.id)
+    if (local) local.status = 'disabled'
+    journalDialog.value?.close()
+    toast('账户已停用')
+    void load()
+  } catch (e) {
+    disableError.value = e instanceof Error ? e.message : '停用失败'
+  } finally {
+    disableBusy.value = false
   }
 }
 
@@ -559,26 +606,44 @@ onMounted(() => void load())
     <EmptyState v-if="empty" title="还没有资产账户" hint="先创建一个现金账户，或导入证券/理财账户。"
       :action-label="canWrite ? '新增账户' : ''" @action="openCreate" />
 
-    <dialog ref="journalDialog" class="asset-detail-dialog journal-dialog" aria-label="账户流水" @close="clearJournal">
+    <dialog ref="journalDialog" class="asset-detail-dialog journal-dialog" aria-label="账户流水" @close="clearJournal" @cancel="disableBusy && $event.preventDefault()">
       <header class="group-head">
-        <h2>{{ journalFor?.name }} · 账户流水</h2>
+        <div><h2>{{ journalFor?.name }}</h2>
+          <small v-if="journalFor">{{ journalFor.kind === 'cash' ? '余额' : '账面余额' }} {{ formatMinor(journalFor.balance_minor) }}</small>
+        </div>
         <div class="journal-actions">
           <button v-if="canWrite && journalFor?.kind === 'cash' && journalFor.status === 'active'" type="button"
-            class="btn-quiet" :disabled="journalLoading" @click="balanceAccount = journalFor">调整余额</button>
-          <button type="button" class="icon-btn" aria-label="关闭账户流水" autofocus @click="journalDialog?.close()"><X :size="18" /></button>
+            class="btn-quiet" :disabled="journalLoading || disableBusy" @click="balanceAccount = journalFor">调整余额</button>
+          <button v-if="canWrite && journalFor?.status === 'active'" type="button" class="btn-quiet"
+            :disabled="disableBusy" @click="disableConfirm = !disableConfirm">停用</button>
+          <button type="button" class="icon-btn" aria-label="关闭账户流水" :disabled="disableBusy" autofocus @click="journalDialog?.close()"><X :size="18" /></button>
         </div>
       </header>
+      <div v-if="disableConfirm" class="journal-confirm">
+        <span>停用后从账户列表隐藏，历史流水仍可查询。</span>
+        <button type="button" class="btn-quiet" :disabled="disableBusy" @click="disableConfirm = false">取消</button>
+        <button type="button" class="btn-primary" :disabled="disableBusy" @click="disableAccount">确认停用</button>
+      </div>
+      <p v-if="disableError" class="inline-error" role="alert">{{ disableError }}</p>
       <p v-if="journalLoading" class="group-empty" role="status">正在加载流水…</p>
-      <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}</p>
+      <p v-else-if="journalError" class="inline-error" role="alert">{{ journalError }}
+        <button type="button" class="btn-quiet" @click="loadJournalPage(journalRetryCursors)">重试</button></p>
       <div v-else-if="journal.length" class="record-table-scroll"><table class="record-table" aria-label="账户流水明细">
         <thead><tr><th>日期</th><th>备注</th><th class="record-number">金额</th></tr></thead>
         <tbody><tr v-for="row in journal" :key="row.id">
           <td>{{ row.occurred_on }}</td>
-          <td class="journal-note">{{ row.kind === 'cash_balance_adjustment' ? '余额调整' + (row.note ? ' · ' + row.note : '') : row.note || (row.reversal_of ? '冲正流水' : '账户变动') }}</td>
+          <td class="journal-note"><strong>{{ journalLabel(row) }}</strong><small v-if="row.note">{{ row.note }}</small></td>
           <td class="record-number">{{ formatMinor(row.change_minor ?? row.amount_minor ?? 0) }}</td>
         </tr></tbody>
       </table></div>
       <p v-else class="group-empty">暂无账户流水</p>
+      <footer v-if="journalNext || journalCursors.length" class="journal-pagination">
+        <button type="button" class="btn-quiet" :disabled="journalLoading || !journalCursors.length"
+          @click="loadJournalPage(journalCursors.slice(0, -1))">上一页</button>
+        <span>第 {{ journalCursors.length + 1 }} 页</span>
+        <button type="button" class="btn-quiet" :disabled="journalLoading || !journalNext"
+          @click="journalNext && loadJournalPage([...journalCursors, journalNext])">下一页</button>
+      </footer>
     </dialog>
 
     <CashBalanceAdjustment v-if="balanceAccount" :account="balanceAccount"
@@ -609,6 +674,11 @@ onMounted(() => void load())
 .journal-dialog { padding: 0 14px 14px; }
 .journal-dialog .group-head { position: sticky; top: 0; z-index: 2; background: var(--surface, #fffaf4); padding: 10px 0; }
 .journal-dialog .group-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.journal-confirm, .journal-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: 8px; }
+.journal-pagination { justify-content: space-between; }
+.journal-note small { display: block; color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
+.journal-dialog .record-table { min-width: 0; }
+.journal-dialog .record-table td:first-child, .journal-dialog .record-number { white-space: nowrap; }
 .journal-actions { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 .investment-dialog-head {
   position: sticky;

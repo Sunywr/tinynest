@@ -465,13 +465,47 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, err)
 		return
 	}
+	limit := 100
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > 100 {
+			writeErr(w, 400, "invalid_request", "流水每页须为 1 至 100 条")
+			return
+		}
+	}
+	filter := ""
+	args := []any{p.HouseholdID, info.Code}
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		var on, created string
+		err := a.DB.QueryRowContext(r.Context(), `SELECT e.occurred_on,e.created_at FROM journal_entries e
+			WHERE e.household_id=? AND e.id=? AND EXISTS (
+				SELECT 1 FROM journal_lines l WHERE l.entry_id=e.id AND l.account_code=?)`,
+			p.HouseholdID, cursor, info.Code).Scan(&on, &created)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeErr(w, 400, "invalid_request", "流水分页游标无效")
+			return
+		}
+		if err != nil {
+			internalErr(w, err)
+			return
+		}
+		filter = " AND (e.occurred_on,e.created_at,e.id) < (?,?,?)"
+		args = append(args, on, created, cursor)
+	}
+	args = append(args, limit+1)
 	rows, err := a.DB.QueryContext(r.Context(), `
-		SELECT e.id,e.occurred_on,e.biz_type,e.reversal_of,SUM(l.debit_minor-l.credit_minor),
- MAX(CASE WHEN e.biz_type='cash_balance_adjustment' THEN l.memo END)
-		FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
-		WHERE e.household_id=? AND l.account_code=?
-		GROUP BY e.id,e.occurred_on,e.biz_type,e.reversal_of,e.created_at
-		ORDER BY e.occurred_on DESC,e.created_at DESC,e.id DESC LIMIT 100`, p.HouseholdID, info.Code)
+		SELECT page.id,page.occurred_on,page.biz_type,page.reversal_of,page.delta,COALESCE(page.adjustment_note,t.note)
+		FROM (
+			SELECT e.id,e.household_id,e.biz_id,e.occurred_on,e.created_at,e.biz_type,e.reversal_of,
+			       SUM(l.debit_minor-l.credit_minor) AS delta,
+			       MAX(CASE WHEN e.biz_type='cash_balance_adjustment' THEN l.memo END) AS adjustment_note
+			FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
+			WHERE e.household_id=? AND l.account_code=?`+filter+`
+			GROUP BY e.id,e.household_id,e.biz_id,e.occurred_on,e.biz_type,e.reversal_of,e.created_at
+			ORDER BY e.occurred_on DESC,e.created_at DESC,e.id DESC LIMIT ?
+		) page
+		LEFT JOIN transactions t ON t.household_id=page.household_id AND t.id=page.biz_id AND t.entry_id=page.id
+		ORDER BY page.occurred_on DESC,page.created_at DESC,page.id DESC`, args...)
 	if err != nil {
 		internalErr(w, err)
 		return
@@ -503,7 +537,12 @@ func (a *API) handleAccountJournal(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"items": items, "limit": 100})
+	var next *string
+	if len(items) > limit {
+		items = items[:limit]
+		next = &items[limit-1].ID
+	}
+	writeJSON(w, 200, map[string]any{"items": items, "limit": limit, "next_cursor": next})
 }
 
 // handleAccountTransfer moves money between accounts:

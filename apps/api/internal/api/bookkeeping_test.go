@@ -698,3 +698,31 @@ func TestCashBalanceAdjustmentBooksOnlyDifference(t *testing.T) {
 	}
 	journalBalanced(t, database)
 }
+
+func TestAccountJournalCursorBindsToAccountAndKeepsNotes(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{})
+	defer database.Close()
+	defer ts.Close()
+	cash := c.createAccount("cash", "分页现金", 10000)
+	other := c.createAccount("cash", "另一个账户", 10000)
+	category := c.firstCategory("expense")
+	for _, note := range []string{"买菜", "停车", "交通"} {
+		c.mustOK("POST", "/api/v1/transactions", map[string]any{"type": "expense", "account_id": cash,
+			"category_id": category, "amount_minor": 100, "occurred_on": "2026-11-20", "note": note})
+	}
+	path := "/api/v1/accounts/" + cash + "/journal?limit=2"
+	first := c.mustOK("GET", path, nil)
+	items := first["items"].([]any)
+	if len(items) != 2 || items[1].(map[string]any)["note"] == nil {
+		t.Fatalf("first page missing entries or notes: %v", first)
+	}
+	cursor := first["next_cursor"].(string)
+	second := c.mustOK("GET", path+"&cursor="+cursor, nil)
+	items = second["items"].([]any)
+	if len(items) != 2 || second["next_cursor"] != nil || items[0].(map[string]any)["id"] == cursor {
+		t.Fatalf("second page duplicated or missed entries: %v", second)
+	}
+	if code, _ := c.do("GET", "/api/v1/accounts/"+other+"/journal?cursor="+cursor, nil); code != 400 {
+		t.Fatalf("wrong-account cursor accepted: %d", code)
+	}
+}

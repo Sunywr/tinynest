@@ -980,8 +980,7 @@ test.describe('E 资产', () => {
     await expect(dialog).toHaveCount(0)
     const icon = page.getByRole('region', { name: '现金账户' }).getByRole('button', { name, exact: true })
     await expect(icon).toBeVisible()
-    await expect(icon).toHaveAttribute('title', name)
-    await expect(icon).not.toContainText(name)
+    await expect(icon.locator('.account-tooltip')).toBeHidden()
   })
 
   test('E03 信用卡分组提供简洁还款计划与顶部对账入口', async ({ page }) => {
@@ -1023,6 +1022,9 @@ test.describe('E 资产', () => {
     const credit = await ensureAccount(page.request, csrf, 'credit')
     await page.goto('/assets')
     const cashButton = page.getByRole('button', { name: cash.name, exact: true })
+    await cashButton.hover()
+    await expect(cashButton.locator('.account-tooltip')).toHaveText(cash.name)
+    await expect(cashButton.locator('.account-tooltip')).toBeVisible()
     await cashButton.click()
     const dialog = page.getByRole('dialog', { name: '账户流水' })
     await expect(dialog).toBeVisible()
@@ -1034,8 +1036,13 @@ test.describe('E 资产', () => {
     await page.getByRole('button', { name: credit.name, exact: true }).click()
     await expect(dialog).toContainText(credit.name)
     await expect(dialog.getByRole('button', { name: '调整余额' })).toHaveCount(0)
-    await dialog.getByRole('button', { name: '关闭账户流水' }).click()
+    await dialog.getByRole('button', { name: '停用', exact: true }).click()
+    await dialog.getByRole('button', { name: '确认停用' }).click()
     await expect(dialog).toBeHidden()
+    await expect(page.getByRole('button', { name: credit.name, exact: true })).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('region', { name: '信用卡账户' })).toBeVisible()
+    await expect(page.getByRole('button', { name: credit.name, exact: true })).toHaveCount(0)
   })
 
   test('E06 信用卡还款计划：配置账单日并计算发薪日前现金', async ({ page }) => {
@@ -2700,7 +2707,7 @@ test('cash balance adjustment records a signed difference in the account journal
   await form.getByLabel('备注（可选）').fill('银行实盘核对')
   await form.getByRole('button', { name: '确认调整' }).click()
   await expect(form).toBeHidden()
-  await expect(journal.getByText('余额调整 · 银行实盘核对')).toBeVisible()
+  await expect(journal.getByText('银行实盘核对', { exact: true })).toBeVisible()
   const fresh = await page.request.get(`/api/v1/accounts/${account.id}`)
   expect((await fresh.json()).balance_minor).toBe(8050)
 })
