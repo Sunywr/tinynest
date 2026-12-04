@@ -102,14 +102,20 @@ onBeforeUnmount(() => {
   border-radius: 24px;
 }
 .app-enter { animation: backdrop-in var(--motion-base) var(--ease-soft); }
-.app-shell { min-height: 100dvh; background: var(--bg); }
+.app-shell {
+  --notification-top-padding: calc(env(safe-area-inset-top) + 6px);
+  --notification-bar-height: calc(var(--touch-min) + var(--notification-top-padding));
+  min-height: 100dvh;
+  background: var(--bg);
+}
 .app-notifications {
   position: sticky;
   top: 0;
-  z-index: 15;
+  z-index: 25;
+  background: var(--bg);
   display: flex;
   justify-content: flex-end;
-  padding: calc(env(safe-area-inset-top) + 6px) max(12px, env(safe-area-inset-right)) 0;
+  padding: var(--notification-top-padding) max(12px, env(safe-area-inset-right)) 0;
   pointer-events: none;
 }
 .app-notifications > :deep(*) { pointer-events: auto; }

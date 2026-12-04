@@ -477,7 +477,7 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
 /* ---------- ① bills ---------- */
 .bills-head {
   position: sticky;
-  top: 0;
+  top: var(--notification-bar-height, 0px);
   z-index: 20;
   display: flex;
   align-items: center;

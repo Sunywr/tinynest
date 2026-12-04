@@ -145,11 +145,10 @@ watch(() => route.path, refresh)
 }
 .notification-button {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: var(--touch-min);
+  height: var(--touch-min);
   display: grid;
   place-items: center;
-  z-index: 15;
   border-radius: 50%;
   cursor: pointer;
 }
