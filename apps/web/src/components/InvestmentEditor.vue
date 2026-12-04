@@ -2,7 +2,7 @@
 import PageControls from "./PageControls.vue"
 import { formatTradeRate, investmentFeeCaption, parseTradeRate } from '../services/investmentFee'
 import { formatMinor } from '../services/format'
-import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
@@ -29,10 +29,15 @@ const importedTrade = computed(() => !!importedEdit.value && ['open', 'buy', 'se
 const importedEdit = ref<HoldingOperationRecord>()
 const importedNote = ref('')
 const editorHeading = ref<HTMLElement>()
+const editingOperation = computed(() => Boolean(importedEdit.value || replacement.value))
 let historyRequest = 0
+let listScrollTop = 0
+let editTrigger: HTMLElement | null = null
 
 function resetHistory() {
   replacement.value = ''
+  editTrigger = null
+  listScrollTop = 0
   feeRateEditing.value = false
   feeRateNotice.value = ''
   importedEdit.value = undefined
@@ -87,12 +92,6 @@ async function removeOperation(item: HoldingOperationRecord) {
   try {
     if (item.source === 'pfm') {
       await api.deleteImportedInvestmentOperation(form.holding, item.id)
-      if (importedEdit.value?.id === item.id) {
-        importedEdit.value = undefined
-        selectAction('break_even')
-        form.id = idempotencyKey()
-        form.date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-      }
       history.value = undefined
       historyPage.value = 1
       await loadHistory(1)
@@ -209,11 +208,13 @@ function historyAction(item: HoldingOperationRecord) {
   return item.action === 'open' ? '建仓' : actions[item.action] ?? item.action
 }
 
-function modifyOperation(item: HoldingOperationRecord) {
+async function modifyOperation(item: HoldingOperationRecord, event: MouseEvent) {
   if (busy.value || historyBusy.value || !item.editable) return
   confirmDelete.value = ''
   issue.value = ''
   tradePrice.value = ''
+  listScrollTop = editor.value?.scrollTop ?? 0
+  editTrigger = event.currentTarget as HTMLElement
   if (item.source === 'pfm') {
     replacement.value = ''
     importedEdit.value = item
@@ -222,7 +223,7 @@ function modifyOperation(item: HoldingOperationRecord) {
     form.quantity = item.trade_quantity_micros ? (item.trade_quantity_micros / 1000000).toFixed(6) : ''
     form.date = item.occurred_on
     form.amount = (item.cash_minor / 100).toFixed(2)
-    editorHeading.value?.focus()
+    await focusOperationEditor()
     return
   }
   importedEdit.value = undefined
@@ -238,7 +239,37 @@ function modifyOperation(item: HoldingOperationRecord) {
   if (needsQuantity.value && item.trade_quantity_micros > 0 && item.gross_amount_minor > 0) {
     tradePrice.value = (item.gross_amount_minor * 10000 / item.trade_quantity_micros).toFixed(6)
   }
-  editorHeading.value?.focus()
+  await focusOperationEditor()
+}
+
+async function focusOperationEditor() {
+  await nextTick()
+  editorHeading.value?.focus({ preventScroll: true })
+  editor.value?.scrollTo({ top: 0 })
+}
+
+async function returnToHistory() {
+  importedEdit.value = undefined
+  replacement.value = ''
+  issue.value = ''
+  selectAction('break_even')
+  form.id = idempotencyKey()
+  form.date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  const holding = history.value?.holding
+  form.breakEven = holding?.quantity_micros
+    ? (holding.net_cost_minor * 10000 / holding.quantity_micros).toFixed(6) : ''
+  await nextTick()
+  const focusTarget = !busy.value && editTrigger?.isConnected ? editTrigger : editorHeading.value
+  focusTarget?.focus({ preventScroll: true })
+  editor.value?.scrollTo({ top: listScrollTop })
+  editTrigger = null
+}
+
+function cancelEdit(event?: Event) {
+  if (busy.value || editingOperation.value) event?.preventDefault()
+  if (busy.value) return
+  if (editingOperation.value) void returnToHistory()
+  else if (!event) editor.value?.close()
 }
 
 function updateTradeAmount() {
@@ -309,11 +340,8 @@ async function save() {
           trade_quantity_micros: importedTrade.value && form.quantity ? scaled(form.quantity, 6) : undefined,
         }),
       })
-      importedEdit.value = undefined
-      selectAction('break_even')
-      form.id = idempotencyKey()
-      form.date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
-      await loadHistory(1)
+      await loadHistory(historyPage.value)
+      await returnToHistory()
       return
     }
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
@@ -324,7 +352,12 @@ async function save() {
       break_even_micros: needsAmount.value ? 0 : scaled(form.breakEven, 6),
       cash_account_id: needsAmount.value ? form.cash : '',
     }) })
-    editor.value?.close()
+    if (replacement.value) {
+      await loadHistory(historyPage.value)
+      await returnToHistory()
+    } else {
+      editor.value?.close()
+    }
     emit('saved')
   } catch (error) {
     issue.value = error instanceof Error ? error.message : '保存失败'
@@ -337,9 +370,9 @@ defineExpose({ edit, recordDividend })
 </script>
 
 <template>
-  <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="busy && $event.preventDefault()" @close="resetHistory">
+  <dialog ref="editor" :aria-labelledby="titleId" class="investment-editor" @cancel="cancelEdit($event)" @close="resetHistory">
     <form @submit.prevent="save">
-      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ importedEdit || replacement ? '修改交易记录' : form.holding ? (canWrite ? `编辑 ${form.name}` : form.name) : '建仓' }}</h2></header>
+      <header class="sheet-header"><h2 :id="titleId" ref="editorHeading" tabindex="-1" class="sheet-title">{{ editingOperation ? '修改交易记录' : form.holding ? (canWrite ? `编辑 ${form.name}` : form.name) : '建仓' }}</h2></header>
       <div class="investment-fields">
       <template v-if="importedEdit">
         <label class="field-label">日期<input v-model="form.date" type="date" required></label>
@@ -401,10 +434,10 @@ defineExpose({ edit, recordDividend })
       </template>
       <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>
       <div class="investment-actions">
-      <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="editor?.close()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
+      <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="cancelEdit()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
       <button v-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
-      <section v-if="editingHolding" class="editor-history" aria-label="交易记录">
+      <section v-if="editingHolding" v-show="!editingOperation" class="editor-history" aria-label="交易记录">
         <h3>交易记录</h3>
         <p v-if="historyBusy" role="status">正在加载交易记录…</p>
         <p v-if="historyIssue" class="inline-error" role="alert">{{ historyIssue }}</p>
@@ -419,7 +452,7 @@ defineExpose({ edit, recordDividend })
               <td class="history-amount">{{ item.action === 'break_even' ? '—' : formatMinor(item.cash_minor) }}</td>
               <td>
                 <div v-if="item.editable || item.deletable" class="history-row-actions">
-                  <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" @click="modifyOperation(item)">修改</button>
+                  <button v-if="item.editable" type="button" class="btn-quiet" :disabled="busy || historyBusy" data-repeat-click @click="modifyOperation(item, $event)">修改</button>
                   <button v-if="item.deletable" type="button" class="btn-quiet" :disabled="busy || historyBusy || !!replacement || (!!importedEdit && item.source !== 'pfm')" @click="removeOperation(item)">
                     {{ confirmDelete === item.id ? '确认删除' : '删除' }}
                   </button>
