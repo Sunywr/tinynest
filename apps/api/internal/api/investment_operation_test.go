@@ -47,3 +47,47 @@ func TestInvestmentOperationCashAndReplay(t *testing.T) {
 	}
 
 }
+
+func TestHoldingTradeFeeOverride(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	if _, err := database.Exec("INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'wealth-fees',id,'wealth','Wealth' FROM households"); err != nil {
+		t.Fatal(err)
+	}
+	cash := c.mustOK("POST", "/api/v1/accounts", map[string]any{"name": "Cash", "kind": "cash", "opening_minor": 200000})["id"].(string)
+	body := map[string]any{"id": "fee-open", "account_id": "wealth-fees", "symbol": "FUND", "name": "Fund", "occurred_on": "2026-11-01", "quantity_micros": 1000000, "amount_minor": 10000, "action": "open", "cash_account_id": cash}
+	c.mustOK("POST", "/api/v1/investment-operations", body)
+	var holding string
+	if err := database.QueryRow("SELECT id FROM investment_holdings WHERE account_id='wealth-fees'").Scan(&holding); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "/api/v1/investment-holdings/" + holding
+	c.mustOK("PUT", prefix+"/trade-fee", map[string]any{"rate_ppm": 1234})
+	body["action"], body["holding_id"], body["id"] = "buy", holding, "fee-buy"
+	c.mustOK("POST", "/api/v1/investment-operations", body)
+	c.mustOK("PUT", prefix+"/trade-fee", map[string]any{"rate_ppm": 0})
+	data := c.mustOK("GET", prefix+"/operations?page=1", nil)
+	detail := data["holding"].(map[string]any)
+	item := data["items"].([]any)[0].(map[string]any)
+	if detail["trade_fee_rate_ppm"] != float64(0) || number(item["cash_minor"]) != -10012 || number(item["gross_amount_minor"]) != 10000 || item["trade_fee_rate_ppm"] != float64(1234) {
+		t.Fatalf("fee and gross: %v %v", detail, item)
+	}
+	body["id"], body["replaces_id"], body["amount_minor"] = "fee-replace", "fee-buy", 20000
+	c.mustOK("POST", "/api/v1/investment-operations", body)
+	delete(body, "replaces_id")
+	body["id"], body["amount_minor"] = "fee-zero", 10000
+	c.mustOK("POST", "/api/v1/investment-operations", body)
+	balance := func() int64 { return number(c.mustOK("GET", "/api/v1/accounts/"+cash, nil)["balance_minor"]) }
+	if got := balance(); got != 159475 {
+		t.Fatalf("balance after replacement and zero fee: %d", got)
+	}
+	c.mustOK("DELETE", "/api/v1/investment-operations/fee-zero", nil)
+	if got := balance(); got != 169475 {
+		t.Fatalf("balance after deleting zero-fee trade: %d", got)
+	}
+	c.mustOK("PUT", prefix+"/trade-fee", map[string]any{"rate_ppm": nil})
+	if status, _ := c.do("PUT", prefix+"/trade-fee", map[string]any{"rate_ppm": -1}); status != 400 {
+		t.Fatalf("negative rate status %d", status)
+	}
+}

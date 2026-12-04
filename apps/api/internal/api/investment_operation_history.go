@@ -18,6 +18,7 @@ type investmentHistoryEntry struct {
 	Editable       bool   `json:"editable"`
 	TradePrice     int64  `json:"trade_price_micros,omitempty"`
 	TradeQuantity  int64  `json:"trade_quantity_micros"`
+	TradeFeeRate   *int64 `json:"trade_fee_rate_ppm"`
 	GrossAmount    int64  `json:"gross_amount_minor"`
 	CashAccountID  string `json:"cash_account_id,omitempty"`
 	Note           string `json:"note,omitempty"`
@@ -39,6 +40,7 @@ type investmentHoldingDetail struct {
 	MarketValueMinor   int64   `json:"market_value_minor"`
 	UnrealizedPNLMinor int64   `json:"unrealized_pnl_minor"`
 	DividendsMinor     int64   `json:"dividends_minor"`
+	TradeFeeRate       *int64  `json:"trade_fee_rate_ppm"`
 	LastTradeOn        *string `json:"last_trade_on"`
 }
 
@@ -53,7 +55,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 	err := a.DB.QueryRowContext(r.Context(), `
 		SELECT h.id,h.account_id,ia.name,ia.kind,h.symbol,h.name,h.status,
 		       h.quantity_micros,h.price_micros,h.cost_minor,h.market_value_minor,
-		       h.unrealized_pnl_minor,h.dividends_minor,h.last_trade_on,
+		       h.unrealized_pnl_minor,h.dividends_minor,h.last_trade_on,h.trade_fee_rate_ppm,
 		       COALESCE((SELECT o.net_cost_minor FROM investment_operations o
 		         WHERE o.household_id=h.household_id AND o.holding_id=h.id ORDER BY o.sequence_no DESC LIMIT 1),
 		         h.cost_minor-h.dividends_minor)
@@ -63,7 +65,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		p.HouseholdID, id).
 		Scan(&detail.ID, &detail.AccountID, &detail.AccountName, &detail.AccountKind, &detail.Symbol, &detail.Name,
 			&detail.Status, &detail.QuantityMicros, &detail.PriceMicros, &detail.CostMinor, &detail.MarketValueMinor,
-			&detail.UnrealizedPNLMinor, &detail.DividendsMinor, &lastTrade, &detail.NetCostMinor)
+			&detail.UnrealizedPNLMinor, &detail.DividendsMinor, &lastTrade, &detail.TradeFeeRate, &detail.NetCostMinor)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, 404, "not_found", "持仓不存在")
 		return
@@ -77,7 +79,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		detail.LastTradeOn = &value
 	}
 
-	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note, has_reminder, prior_quantity, cash_account_id, trade_price, trade_quantity
+	query := `SELECT id, action, source, occurred_on, cash_minor, quantity_micros, net_cost_minor, deletable, sort_id, note, has_reminder, prior_quantity, cash_account_id, trade_price, trade_quantity, gross_amount, fee_rate
 		FROM (
 			SELECT o.id, o.action, 'local' AS source, o.occurred_on, o.cash_minor,
 			       o.quantity_micros, o.net_cost_minor, o.sequence_no AS sort_id,
@@ -93,7 +95,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			       COALESCE((SELECT a.id FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
 			           JOIN accounts a ON a.ledger_code=l.account_code
 			           AND a.household_id=o.household_id AND a.kind='cash'
-			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id, 0 AS trade_price, 0 AS trade_quantity
+			           WHERE e.household_id=o.household_id AND e.id=o.entry_id LIMIT 1), '') AS cash_account_id, 0 AS trade_price, 0 AS trade_quantity, o.gross_amount_minor AS gross_amount, o.trade_fee_rate_ppm AS fee_rate
 			FROM investment_operations o WHERE o.household_id=? AND o.holding_id=?
 			UNION ALL
 			SELECT '', CASE
@@ -109,7 +111,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 			       ELSE 'open'
 			       END,
 			       'pfm', COALESCE(c.occurred_on,h.occurred_on), COALESCE(c.amount_minor,h.amount_minor),
-			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, '', COALESCE(c.trade_price_micros,0), COALESCE(c.trade_quantity_micros,0)
+			       0, 0, h.source_id, 0, COALESCE(c.note,h.note), 0, NULL, '', COALESCE(c.trade_price_micros,0), COALESCE(c.trade_quantity_micros,0), NULL, NULL
 			FROM investment_history h
 			LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
 			WHERE h.household_id=? AND h.account_id=? AND COALESCE(c.deleted,0)=0
@@ -154,9 +156,9 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		var item investmentHistoryEntry
 		var sortID int64
 		var hasReminder bool
-		var priorQuantity sql.NullInt64
+		var priorQuantity, grossAmount sql.NullInt64
 		if err := rows.Scan(&item.ID, &item.Action, &item.Source, &item.OccurredOn,
-			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note, &hasReminder, &priorQuantity, &item.CashAccountID, &item.TradePrice, &item.TradeQuantity); err != nil {
+			&item.CashMinor, &item.QuantityMicros, &item.NetCostMinor, &item.Deletable, &sortID, &item.Note, &hasReminder, &priorQuantity, &item.CashAccountID, &item.TradePrice, &item.TradeQuantity, &grossAmount, &item.TradeFeeRate); err != nil {
 			internalErr(w, err)
 			return
 		}
@@ -166,7 +168,11 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 		item.Editable = item.Source == "pfm" || (p.Role != "viewer" && item.Deletable && !hasReminder)
 		item.Deletable = item.Source == "pfm" || (p.Role != "viewer" && item.Deletable)
 		if item.Editable && item.Source == "local" {
-			item.GrossAmount = grossInvestmentAmount(item.Action, item.CashMinor)
+			if grossAmount.Valid {
+				item.GrossAmount = grossAmount.Int64
+			} else {
+				item.GrossAmount = grossInvestmentAmount(item.Action, item.CashMinor)
+			}
 			switch item.Action {
 			case "open":
 				item.TradeQuantity = item.QuantityMicros

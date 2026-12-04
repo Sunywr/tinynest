@@ -35,6 +35,7 @@ type storedInvestmentOperation struct {
 	feeEntryID        sql.NullString
 	feeTransactionID  sql.NullString
 	sequence          int64
+	grossAmount       sql.NullInt64
 }
 
 func tradeInvestmentAction(action string) bool {
@@ -78,13 +79,13 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 	var op storedInvestmentOperation
 	if err := tx.QueryRowContext(ctx, `SELECT o.id,o.account_id,o.holding_id,o.action,o.occurred_on,
 			o.cash_minor,o.quantity_micros,o.net_cost_minor,o.opening_investment_minor,o.opening_quantity_micros,
-			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind
+			o.entry_id,o.fee_entry_id,o.fee_transaction_id,o.sequence_no,ia.kind,o.gross_amount_minor
 			FROM investment_operations o
 			JOIN investment_accounts ia ON ia.id=o.account_id AND ia.household_id=o.household_id
 			WHERE o.household_id=? AND o.id=? AND ia.status='active'`, p.HouseholdID, id).
 		Scan(&op.id, &op.accountID, &op.holdingID, &op.action, &op.occurredOn, &op.cash, &op.quantity,
 			&op.netCost, &op.openingInvestment, &op.openingQuantity, &op.entryID, &op.feeEntryID,
-			&op.feeTransactionID, &op.sequence, &op.kind); err != nil {
+			&op.feeTransactionID, &op.sequence, &op.kind, &op.grossAmount); err != nil {
 		return err
 	}
 
@@ -181,7 +182,7 @@ func (a *API) undoInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princip
 				return err
 			}
 		}
-	} else if tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
+	} else if !op.grossAmount.Valid && tradeInvestmentAction(op.action) && (op.kind == "security" || op.entryID.Valid) {
 		feeEntry, feeTransaction, err := a.legacyInvestmentFee(ctx, tx, p, op)
 		if err != nil {
 			return err

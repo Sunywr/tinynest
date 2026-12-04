@@ -1448,6 +1448,27 @@ test.describe('E 资产', () => {
     await expect(operations).not.toContainText('加仓')
     expect(deletedImport).toBe(true)
 
+    let savedRate: number | null | undefined
+    await page.route('**/investment-holdings/h1/trade-fee', route => {
+      expect(route.request().method()).toBe('PUT')
+      savedRate = route.request().postDataJSON().rate_ppm
+      return route.fulfill({ json: { rate_ppm: savedRate } })
+    })
+    await editor.getByRole('button', { name: '设置交易费率' }).click()
+    await editor.getByLabel('交易费率（%）').fill('0')
+    await editor.getByRole('button', { name: '保存费率' }).click()
+    await expect(editor.getByRole('status').filter({ hasText: '交易费率已保存' })).toBeVisible()
+    expect(savedRate).toBe(0)
+    await editor.getByRole('button', { name: '添加交易' }).click()
+    await editor.getByLabel('成交金额（元，不含手续费）').fill('100')
+    await expect(editor.getByText(/本笔 ¥0\.00/)).toBeVisible()
+    await editor.getByRole('button', { name: '设置交易费率' }).click()
+    await expect(editor.getByLabel('交易费率（%）')).toHaveValue('0')
+    await editor.getByLabel('交易费率（%）').fill('0.1234')
+    await editor.getByRole('button', { name: '保存费率' }).click()
+    await expect(editor.getByText(/本笔 ¥0\.12/)).toBeVisible()
+    expect(savedRate).toBe(1234)
+
   })
 
   test('E08e 建仓时自动搜索证券名称并填入代码与名称', async ({ page }) => {

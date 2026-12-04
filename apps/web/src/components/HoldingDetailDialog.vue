@@ -3,6 +3,7 @@ import PageControls from "./PageControls.vue"
 import { computed, reactive, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
 import { api, idempotencyKey, request, type Account, type HoldingOperationRecord, type HoldingOperations } from '../services/api'
+import { investmentFeeCaption } from '../services/investmentFee'
 import { formatBasisPoints, formatMinor, today } from '../services/format'
 
 const props = defineProps<{ canWrite: boolean; cashAccounts: Account[] }>()
@@ -43,15 +44,9 @@ const breakEvenMicros = computed(() => {
   return h && h.quantity_micros ? Math.round(h.net_cost_minor * 10000000000 / h.quantity_micros) : 0
 })
 const tradeFee = computed(() => {
-  if (action.value !== 'buy' && action.value !== 'sell') return ''
-  try {
-    const amount = scaled(form.amount, 2)
-    if (amount <= 0) return ''
-    const cents = Math.max(500, Math.floor(amount / 10000) * 3 + Math.floor((amount % 10000 * 3 + 5000) / 10000))
-    return `本笔 ¥${(cents / 100).toFixed(2)}`
-  } catch {
-    return ''
-  }
+  let amount = 0
+  try { amount = scaled(form.amount, 2) } catch { /* Show the rate while the amount is incomplete. */ }
+  return investmentFeeCaption(action.value, holding.value?.trade_fee_rate_ppm, amount)
 })
 
 async function open(id: string) {
@@ -234,7 +229,7 @@ defineExpose({ open })
               <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
             </select></label>
           </div>
-          <p v-if="tradeFee" class="form-hint">交易手续费按万分之三计算，最低 ¥5.00。{{ tradeFee }}</p>
+          <p v-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
           <p v-if="wealth" class="form-hint">选择家庭账本后，这笔金额会同时写入复式账；不选则只更新投资估值快照。</p>
           <p v-else class="form-hint">以证券账户现金结算。</p>
           <p v-if="issue" class="inline-error" role="alert">{{ issue }}</p>

@@ -426,6 +426,7 @@ export type InvestmentTopHolding = {
   dividend_yield_bp: number
 }
 export type HoldingOperationRecord = {
+  trade_fee_rate_ppm?: number | null
   id: string
   action: string
   source: 'local' | 'pfm'
@@ -442,6 +443,7 @@ export type HoldingOperationRecord = {
   deletable: boolean
 }
 export type InvestmentHoldingDetail = {
+  trade_fee_rate_ppm?: number | null
   id: string
   account_id: string
   account_name: string
@@ -692,6 +694,8 @@ export const api = {
     (historyPage ? '&investment_history_page=' + historyPage + '&investment_history_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   holdingOperations: readHoldingOperations,
+  setHoldingTradeFee: (id: string, rate: number | null) => put<{ rate_ppm: number | null }>(
+    `/investment-holdings/${encodeURIComponent(id)}/trade-fee`, { rate_ppm: rate }),
   deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(
     '/investment-holdings/' + encodeURIComponent(holding) + '/imported-operations/' + encodeURIComponent(operation)),
   investmentTransfer: (body: { id: string; cash_account_id: string; investment_account_id: string

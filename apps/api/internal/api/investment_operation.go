@@ -63,15 +63,16 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		var feeRate *int64
 		if in.ReplacesID != "" {
 			var originalAction, originalSymbol, originalName string
 			var hasReminder bool
-			err := tx.QueryRowContext(ctx, `SELECT o.action,h.symbol,h.name,
+			err := tx.QueryRowContext(ctx, `SELECT o.action,h.symbol,h.name,o.trade_fee_rate_ppm,
 				EXISTS (SELECT 1 FROM investment_dividend_reminders d WHERE d.household_id=o.household_id AND d.id=o.id)
 				FROM investment_operations o JOIN investment_holdings h
 				ON h.household_id=o.household_id AND h.id=o.holding_id
 				WHERE o.household_id=? AND o.id=? AND o.account_id=? AND o.holding_id=?`,
-				p.HouseholdID, in.ReplacesID, in.AccountID, in.HoldingID).Scan(&originalAction, &originalSymbol, &originalName, &hasReminder)
+				p.HouseholdID, in.ReplacesID, in.AccountID, in.HoldingID).Scan(&originalAction, &originalSymbol, &originalName, &feeRate, &hasReminder)
 			if err != nil {
 				return err
 			}
@@ -139,6 +140,15 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 				return err
 			}
 		}
+		if in.ReplacesID == "" {
+			query := "SELECT trade_fee_rate_ppm FROM investment_holdings WHERE household_id=? AND id=?"
+			if a.DB.IsMySQL() {
+				query += " FOR UPDATE"
+			}
+			if err := tx.QueryRowContext(ctx, query, p.HouseholdID, holdingID).Scan(&feeRate); err != nil {
+				return err
+			}
+		}
 		openingQuantity := position.quantityMicros
 		next, cash, err := position.apply(investmentChange{in.Action, in.Quantity, in.Amount, in.BreakEven})
 		if err != nil {
@@ -146,6 +156,15 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		}
 		grossCash := cash
 		fee := investmentTradeFee(in.Action, in.Amount)
+		if feeRate != nil {
+			fee = 0
+			if tradeInvestmentAction(in.Action) || in.Action == "close" {
+				// Split the amount to avoid multiplying a full int64 by the rate.
+				rate := *feeRate
+				whole, remainder := in.Amount/tradeFeeRateScale, in.Amount%tradeFeeRateScale
+				fee = whole*rate + (remainder*rate+tradeFeeRateScale/2)/tradeFeeRateScale
+			}
+		}
 		if fee > 0 {
 			netCash := new(big.Int).Sub(big.NewInt(cash), big.NewInt(fee))
 			netCost := new(big.Int).Add(big.NewInt(next.netCostMinor), big.NewInt(fee))
@@ -225,10 +244,10 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 			}
 			feeEntryID, feeTransactionID = &entry, &txID
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,sequence_no)
-   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO investment_operations(household_id,id,account_id,holding_id,action,occurred_on,cash_minor,quantity_micros,net_cost_minor,entry_id,fee_entry_id,fee_transaction_id,opening_investment_minor,opening_quantity_micros,trade_fee_rate_ppm,gross_amount_minor,sequence_no)
+   SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(MAX(sequence_no),0)+1 FROM investment_operations WHERE household_id=? AND holding_id=?`,
 			p.HouseholdID, in.ID, in.AccountID, holdingID, in.Action, in.On, cash, next.quantityMicros, next.netCostMinor, entryID,
-			feeEntryID, feeTransactionID, importedCost, openingQuantity, p.HouseholdID, holdingID); err != nil {
+			feeEntryID, feeTransactionID, importedCost, openingQuantity, feeRate, in.Amount, p.HouseholdID, holdingID); err != nil {
 			return err
 		}
 		return audit(ctx, tx, p, "investment_"+in.Action, "investment_holding", holdingID, "{}")

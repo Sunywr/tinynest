@@ -374,6 +374,7 @@
 ## 持有浮窗：操作历史、删除与投资搜索
 
 - `GET /investment-holdings/{id}/operations` 返回 `{holding, items, has_more}`。传入从 1 开始的 `page` 启用后端分页，`page_size` 默认 5、允许 1–50。省略 `page` 时仍返回完整历史。按业务日期倒序，同日本地操作排在 pfm 分红前，本地操作和 pfm 分红各自按记录序号倒序。pfm 分红只读，具备账本写权限的成员可删除最新写入的本地操作。家庭成员可修改 PFM 导入记录的历史展示。
+- `PUT /investment-holdings/{id}/trade-fee` 保存单个持仓的交易费率。整数 `rate_ppm` 为百分数乘以 10,000，范围 0–1,000,000，`null` 恢复默认，0 免手续费。自定义费率按成交总额四舍五入到分，无最低收费，覆盖建仓、加仓、减仓和清仓；历史交易更正使用原交易的费率。持仓详情及本地交易记录返回 `trade_fee_rate_ppm`。
 - `POST /investment-operations` 可传 `replaces_id` 修改同一持仓最新一条本地操作，保留操作类型且使用新的请求 ID。旧分录冲正和新记录入账在同一事务中完成。历史查询通过 `editable` 标识可修改记录，从分红提醒确认的本地记录不提供修改。
 - `PATCH /investment-holdings/{id}/imported-operations/{operation}` 接受 `occurred_on`、有符号整数 `amount_minor` 和 `note`，可选填正整数 `trade_price_micros`（每单位成交价乘 1,000,000）和 `trade_quantity_micros`（成交数量乘 1,000,000）。旧记录的成交价和数量留空，省略参数保留原值。同一家庭所有成员均可更正属于该标的的 PFM 历史行，含只读成员。更正随 PFM 源 ID 保留，适用于标的历史展示，原始投影、分录和统计口径不变。
 - `DELETE /investment-holdings/{id}/imported-operations/{operation}` 允许同一家庭成员删除本项目投资历史中的 PFM 记录。删除标记在分页前生效，PFM 刷新后仍保留；PFM 原始记录、持仓快照和账本分录不作变更。

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PageControls from "./PageControls.vue"
+import { formatTradeRate, investmentFeeCaption, parseTradeRate } from '../services/investmentFee'
 import { formatMinor } from '../services/format'
 import { computed, onBeforeUnmount, reactive, ref, useId } from 'vue'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
@@ -19,6 +20,10 @@ const historyBusy = ref(false)
 const historyIssue = ref('')
 const confirmDelete = ref('')
 const replacement = ref('')
+const replacementRate = ref<number | null>(null)
+const feeRateInput = ref('')
+const feeRateEditing = ref(false)
+const feeRateNotice = ref('')
 const tradePrice = ref('')
 const importedTrade = computed(() => !!importedEdit.value && ['open', 'buy', 'sell', 'close'].includes(importedEdit.value.action))
 const importedEdit = ref<HoldingOperationRecord>()
@@ -28,6 +33,8 @@ let historyRequest = 0
 
 function resetHistory() {
   replacement.value = ''
+  feeRateEditing.value = false
+  feeRateNotice.value = ''
   importedEdit.value = undefined
   historyRequest++
   history.value = undefined
@@ -220,6 +227,7 @@ function modifyOperation(item: HoldingOperationRecord) {
   }
   importedEdit.value = undefined
   replacement.value = item.id
+  replacementRate.value = item.trade_fee_rate_ppm ?? null
   Object.assign(form, {
     id: idempotencyKey(), action: item.action, date: item.occurred_on,
     amount: item.gross_amount_minor || item.action === 'close' ? (item.gross_amount_minor / 100).toFixed(2) : '',
@@ -254,16 +262,36 @@ function scaled(text: string, places: number): number {
   return amount
 }
 
+function editFeeRate() {
+  const rate = history.value?.holding.trade_fee_rate_ppm
+  feeRateInput.value = rate == null ? '' : formatTradeRate(rate)
+  feeRateNotice.value = ''
+  feeRateEditing.value = true
+}
+
+async function saveFeeRate() {
+  const holding = history.value?.holding
+  if (!holding || busy.value || historyBusy.value) return
+  issue.value = ''
+  busy.value = true
+  try {
+    const saved = await api.setHoldingTradeFee(holding.id, parseTradeRate(feeRateInput.value))
+    holding.trade_fee_rate_ppm = saved.rate_ppm
+    feeRateEditing.value = false
+    feeRateNotice.value = '交易费率已保存'
+  } catch (error) {
+    issue.value = error instanceof Error ? error.message : '交易费率保存失败'
+  } finally {
+    busy.value = false
+  }
+}
+
 const chargesFee = computed(() => ['open', 'buy', 'sell'].includes(form.action))
 const tradeFee = computed(() => {
-  try {
-    const amount = scaled(form.amount, 2)
-    if (amount <= 0) return null
-    const cents = Math.max(500, Math.floor(amount / 10000) * 3 + Math.floor((amount % 10000 * 3 + 5000) / 10000))
-    return (cents / 100).toFixed(2)
-  } catch {
-    return null
-  }
+  const rate = replacement.value ? replacementRate.value : history.value?.holding.trade_fee_rate_ppm
+  let amount = 0
+  try { amount = scaled(form.amount, 2) } catch { /* Show the rate while the amount is incomplete. */ }
+  return investmentFeeCaption(form.action, rate, amount)
 })
 
 async function save() {
@@ -328,7 +356,17 @@ defineExpose({ edit, recordDividend })
         <button type="button" class="btn-quiet" @click="selectAction('break_even')">修改保本价</button>
         <button type="button" class="btn-quiet" @click="selectAction('dividend')">添加分红</button>
         <button type="button" class="btn-quiet" @click="selectAction('buy')">添加交易</button>
+        <button v-if="history" type="button" class="btn-quiet" data-repeat-click :disabled="busy || historyBusy" @click="editFeeRate">设置交易费率</button>
       </div>
+      <div v-if="feeRateEditing && !replacement" class="fee-rate-fields">
+        <label class="field-label">交易费率（%）
+          <input v-model="feeRateInput" inputmode="decimal" :disabled="busy" @keydown.enter.prevent="saveFeeRate">
+        </label>
+        <p class="form-hint">填写 0 可免手续费。留空恢复默认规则。新费率用于后续交易。</p>
+        <button type="button" class="btn-quiet" :disabled="busy" @click="feeRateEditing = false">取消费率设置</button>
+        <button type="button" class="btn-primary" data-repeat-click :disabled="busy || historyBusy" @click="saveFeeRate">保存费率</button>
+      </div>
+      <p v-if="feeRateNotice" class="form-hint" role="status">{{ feeRateNotice }}</p>
       <label class="field-label" v-if="chooseAccount">投资账户<select v-model="form.account" required @change="form.cash = ''">
         <option value="" disabled>请选择投资账户</option>
         <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
@@ -354,7 +392,7 @@ defineExpose({ edit, recordDividend })
       <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required @input="replacement && tradePrice && updateTradeAmount()"></label>
       <label class="field-label" v-if="needsAmount">{{ chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
       <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
-      <p v-if="chargesFee" class="form-hint">交易手续费按万分之三计算，最低 ¥5.00。<span v-if="tradeFee">本笔 ¥{{ tradeFee }}</span></p>
+      <p v-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
       <label class="field-label" v-if="needsAmount && kind === 'wealth'">家庭账本<select v-model="form.cash">
         <option value="">不联动</option>
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
