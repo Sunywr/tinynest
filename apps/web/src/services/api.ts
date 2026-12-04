@@ -182,6 +182,7 @@ export type Account = {
 }
 export type CreditDebtCycle = { start_on: string; end_on: string; due_on: string }
 export type CreditDebtCard = {
+  oldest_overdue_on?: string | null
   unverified_debt_minor?: number
   account_id: string
   name: string

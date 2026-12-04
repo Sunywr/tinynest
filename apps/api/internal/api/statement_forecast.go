@@ -71,9 +71,11 @@ func forecastCreditCard(card *creditCardState, bill statementForecast) creditCar
 		}
 	}
 	projected.reductions = 0
+	projected.payments = nil
 	for _, payment := range card.payments {
 		if payment.occurredOn.After(bill.end) {
 			projected.reductions += payment.amount
+			projected.payments = append(projected.payments, payment)
 		}
 	}
 	projected.configured = true

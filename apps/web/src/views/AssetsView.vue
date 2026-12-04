@@ -89,8 +89,9 @@ const investmentHoldings = computed(() => {
   })
 })
 const repaymentCards = computed(() => [...(plan.value?.cards ?? [])].sort((a, b) =>
-  Number(b.overdue_minor > 0) - Number(a.overdue_minor > 0) ||
-  (a.next_due_on ?? '9999-12-31').localeCompare(b.next_due_on ?? '9999-12-31')))
+  (a.oldest_overdue_on ?? a.next_due_on ?? '9999-12-31').localeCompare(
+    b.oldest_overdue_on ?? b.next_due_on ?? '9999-12-31',
+  )))
 const returnTone = (value: number) => value > 0 ? 'return-positive' : value < 0 ? 'return-negative' : undefined
 const nextDueTotal = computed(() => plan.value?.cards.reduce((total, card) =>
   total + (card.next_due_on ? card.next_due_minor : 0), 0) ?? 0)

@@ -535,3 +535,40 @@ func TestImportedCreditHistoryWithoutStatementIsNotOverdue(t *testing.T) {
 		t.Fatalf("expected native overdue plus separately unverified imported history: %v", row)
 	}
 }
+
+func TestCreditRepaymentAdvancesPastImportedHistory(t *testing.T) {
+	now := time.Date(2026, 11, 22, 4, 0, 0, 0, time.UTC)
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: func() time.Time { return now }})
+	defer database.Close()
+	defer ts.Close()
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "有历史账目的卡", "statement_day": 5, "due_day": 22,
+	})["id"].(string)
+	cash := c.createAccount("cash", "付款账户", 50000)
+	category := c.firstCategory("expense")
+	old := c.createExpense(50000, "2026-08-20", category, card)
+	if _, err := database.Exec(`UPDATE transactions SET created_by='pfm-sync' WHERE id=?`, old); err != nil {
+		t.Fatal(err)
+	}
+	c.createExpense(10000, "2026-10-20", category, card)
+	c.createExpense(7000, "2026-11-12", category, card)
+	assertDue := func(date string, amount int64) {
+		t.Helper()
+		row := findCreditCard(t, getCreditDebtPlan(t, c), card)
+		if row["next_due_on"] != date || number(row["next_due_minor"]) != amount ||
+			number(row["unverified_debt_minor"]) != 50000 {
+			t.Fatalf("want due %s / %d with historical difference unchanged: %v", date, amount, row)
+		}
+	}
+	c.transfer(cash, card, 3000, "2026-11-22")
+	assertDue("2026-11-22", 7000)
+	payment := c.transfer(cash, card, 7000, "2026-11-22")
+	assertDue("2026-12-22", 7000)
+	now = now.Add(24 * time.Hour)
+	assertDue("2026-12-22", 7000)
+	c.mustOK("DELETE", "/api/v1/transactions/"+payment, nil)
+	row := findCreditCard(t, getCreditDebtPlan(t, c), card)
+	if number(row["overdue_minor"]) != 7000 {
+		t.Fatalf("reversal should restore the overdue balance: %v", row)
+	}
+}

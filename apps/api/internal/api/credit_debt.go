@@ -31,6 +31,7 @@ type creditDebtPlanResponse struct {
 }
 
 type creditDebtCard struct {
+	OldestOverdueOn     *string      `json:"oldest_overdue_on"`
 	UnverifiedDebtMinor int64        `json:"unverified_debt_minor"`
 	AccountID           string       `json:"account_id"`
 	Name                string       `json:"name"`
@@ -162,8 +163,13 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		}
 		buckets, unbilled, overdue, total, creditBalance := allocateCreditDebt(card, today)
 		var unverified money.Minor
+		var oldestOverdueOn *string
 		for _, bucket := range buckets {
 			unverified += bucket.unverifiedAmount
+			if oldestOverdueOn == nil && bucket.dueOn.Before(today) && bucket.amount > bucket.unverifiedAmount {
+				on := bucket.dueOn.Format(time.DateOnly)
+				oldestOverdueOn = &on
+			}
 		}
 		if hasBankStatement {
 			projected := forecastCreditCard(card, bill)
@@ -200,6 +206,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 			UnbilledMinor:       int64(unbilled),
 			OverdueMinor:        int64(overdue),
 			UnverifiedDebtMinor: int64(unverified),
+			OldestOverdueOn:     oldestOverdueOn,
 			CreditBalanceMinor:  int64(creditBalance),
 		}
 		if card.configured {
@@ -317,7 +324,7 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 		       MAX(p.period_start_on) AS placeholder_period_start,
 		       MAX(p.period_end_on) AS placeholder_period_end,
 		       MAX(p.due_on) AS placeholder_due_on,
-		       MAX(CASE WHEN t.id LIKE 'pfm-tx-%' OR t.created_by='pfm-sync' THEN 1 ELSE 0 END) AS imported_history
+		       MAX(CASE WHEN t.id LIKE 'pfm-tx-%' OR (t.type='expense' AND t.created_by='pfm-sync') THEN 1 ELSE 0 END) AS imported_history
 		FROM accounts a
 		JOIN journal_lines l ON l.account_code=a.ledger_code
 		JOIN journal_entries e ON e.id=l.entry_id AND e.household_id=a.household_id
@@ -389,13 +396,13 @@ func (a *API) loadCreditEvents(ctx context.Context, householdID, today string, c
 			card.charges = append(card.charges, charge)
 		} else {
 			card.reductions += money.Minor(-delta)
-			card.payments = append(card.payments, creditCharge{amount: money.Minor(-delta), occurredOn: on})
+			card.payments = append(card.payments, creditCharge{amount: money.Minor(-delta), occurredOn: on, importedHistory: importedHistory})
 		}
 	}
 	return rows.Err()
 }
 
-// allocateCreditDebt applies repayments FIFO to charges ordered by due date and
+// allocateCreditDebt applies repayments to charges ordered by due date and
 // returns the outstanding buckets plus the aggregate views used by the API.
 // When a card is not configured there are no dates to schedule; only the debt
 // total and any credit balance are still meaningful.
@@ -414,17 +421,10 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 		}
 		return card.charges[i].occurredOn.Before(card.charges[j].occurredOn)
 	})
-	remainingReduction := card.reductions
-	for _, charge := range card.charges {
+	outstandingCharges := append([]creditCharge(nil), card.charges...)
+	creditBalance = allocateCreditPayments(outstandingCharges, card.payments, card.reductions)
+	for _, charge := range outstandingCharges {
 		outstanding := charge.amount
-		if remainingReduction > 0 {
-			offset := outstanding
-			if remainingReduction < offset {
-				offset = remainingReduction
-			}
-			outstanding -= offset
-			remainingReduction -= offset
-		}
 		if outstanding <= 0 {
 			continue
 		}
@@ -463,15 +463,45 @@ func allocateCreditDebt(card *creditCardState, today time.Time) (buckets []credi
 			})
 		}
 	}
-	if remainingReduction > 0 {
-		creditBalance = remainingReduction
-	}
 	for _, bucket := range buckets {
 		if bucket.dueOn.Before(today) {
 			overdue += bucket.amount - bucket.unverifiedAmount
 		}
 	}
 	return buckets, unbilled, overdue, total, creditBalance
+}
+
+// Historical settlements preserve the imported FIFO. For a newer payment,
+// settle scheduled balances first and apply any excess to unverified history.
+// Use the payment date so a settled bill stays settled after midnight.
+func allocateCreditPayments(charges, payments []creditCharge, reductions money.Minor) money.Minor {
+	unattributed := reductions
+	var credit money.Minor
+	for _, payment := range payments {
+		unattributed -= payment.amount
+		left := payment.amount
+		if !payment.importedHistory {
+			left = applyCreditPayment(charges, left, payment.occurredOn)
+		}
+		credit += applyCreditPayment(charges, left, time.Time{})
+	}
+	return applyCreditPayment(charges, credit+unattributed, time.Time{})
+}
+
+func applyCreditPayment(charges []creditCharge, amount money.Minor, skipUnverifiedBefore time.Time) money.Minor {
+	for i := range charges {
+		if amount == 0 {
+			break
+		}
+		charge := &charges[i]
+		if charge.importedHistory && !charge.placeholder && charge.dueOn.Before(skipUnverifiedBefore) {
+			continue
+		}
+		offset := min(charge.amount, amount)
+		charge.amount -= offset
+		amount -= offset
+	}
+	return amount
 }
 
 func totalCharges(card *creditCardState) money.Minor {
