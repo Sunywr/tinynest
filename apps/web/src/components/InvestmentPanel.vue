@@ -243,4 +243,17 @@ function tone(value: number): string {
   .investment-empty { font-size: 13px; }
   .investment-search input { font-size: 16px; }
 }
+
+@media (max-width: 700px) {
+  .investment-head { flex-wrap: wrap; }
+  .investment-total, .investment-account-value strong {
+    font-size: 26px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .investment-summary strong, .holding-value strong { font-size: 18px; }
+  .investment-account-title strong, .holding-name { font-size: 16px; }
+  .investment-summary span, .investment-account-meta dt, .investment-account-meta dd,
+  .investment-holdings summary, .holding-meta { font-size: 14px; }
+}
 </style>

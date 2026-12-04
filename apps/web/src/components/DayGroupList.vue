@@ -241,4 +241,11 @@ onBeforeUnmount(cancelPress)
   .tx-category { font-size: 12px; }
   .tx-tags > span { font-size: 12px; }
 }
+
+@media (max-width: 700px) {
+  .day-title, .tx-name { font-size: 16px; }
+  .day-total, .tx-category { font-size: 14px; }
+  .tx-name { white-space: normal; overflow-wrap: anywhere; }
+  .tx-amount { display: block; font-size: 18px; }
+}
 </style>

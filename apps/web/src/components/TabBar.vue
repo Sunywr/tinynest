@@ -163,6 +163,8 @@ const canWrite = computed(() => session.canWrite.value)
   .entry-label { color: #fff; font-size: 14px; margin: 0; }
 }
 @media (max-width: 700px) {
-  .tab, .tab-label { font-size: 12px; }
+  .tab, .tab-label { font-size: 14px; }
+  .tab > svg { width: 26px; height: 26px; }
+  .entry-key { font-size: 30px; }
 }
 </style>

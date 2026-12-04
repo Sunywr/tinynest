@@ -395,4 +395,11 @@ onMounted(() => void load())
   .inv-owner-name span, .inv-owner-return span, .inv-owner-dividend { font-size: 11px; }
   .inv-rank-row .rank-name small, .inv-rank-meta, .inv-footnote { font-size: 11px; }
 }
+
+@media (max-width: 700px) {
+  .inv-summary-head { flex-wrap: wrap; }
+  .inv-market { font-size: 28px; white-space: normal; overflow-wrap: anywhere; }
+  .inv-metrics strong, .inv-owner-return strong, .rank-amount { font-size: 18px; }
+  .inv-metrics span, .inv-summary-head span { font-size: 14px; }
+}
 </style>
