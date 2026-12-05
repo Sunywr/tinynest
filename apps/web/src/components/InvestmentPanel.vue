@@ -7,6 +7,7 @@ import StockPriceTrend from './StockPriceTrend.vue'
 import type { MarketDetail } from '../services/stockMarket'
 import InvestmentEditor from './InvestmentEditor.vue'
 import InvestmentAccountSettings from './InvestmentAccountSettings.vue'
+import DividendPlanProgress from './DividendPlanProgress.vue'
 import { prefetchHoldingOperations, type Account, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 
 const props = defineProps<{ overview: InvestmentOverview; canWrite: boolean; cashAccounts: Account[]; stockDetails?: Record<string, MarketDetail> }>()
@@ -129,17 +130,8 @@ function tone(value: number): string {
           <div><dt>股息率</dt><dd>{{ formatBasisPoints(account.dividend_yield_bp) }}</dd></div>
         </dl>
 
-        <section v-if="account.dividend_targets_minor?.length" class="dividend-plan" aria-label="股息分阶段计划">
-          <h3>股息分阶段计划</h3>
-          <p>近 12 个月实收净股息 <strong>{{ formatMinor(account.trailing_dividends_minor ?? 0) }}</strong></p>
-          <ul>
-            <li v-for="target in account.dividend_targets_minor" :key="target">
-              <strong>{{ formatMinor(target) }}/年</strong>
-              <span v-if="(account.trailing_dividends_minor ?? 0) >= target" class="dividend-achieved">已达成</span>
-              <span v-else>还差 {{ formatMinor(target - (account.trailing_dividends_minor ?? 0)) }}</span>
-            </li>
-          </ul>
-        </section>
+        <DividendPlanProgress v-if="account.dividend_targets_minor?.length"
+          :targets="account.dividend_targets_minor" :dividends="account.trailing_dividends_minor ?? 0" />
         <div v-if="canWrite" class="investment-account-actions">
           <button type="button" class="btn-quiet" @click="editor?.edit(account)">新建投资</button>
           <button type="button" class="btn-quiet" :aria-label="`设置 ${account.name} 投资账户`" @click="settings?.open(account)">账户设置</button>
@@ -221,12 +213,6 @@ function tone(value: number): string {
 .investment-holdings summary { min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--primary-deep); font-size: 11px; font-weight: 700; cursor: pointer; }
 .investment-holdings summary span { color: var(--muted); font-weight: 500; }
 .investment-account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.dividend-plan { display: grid; gap: 6px; padding: 10px; border-radius: 12px; background: var(--soft); font-size: .875rem; }
-.dividend-plan h3, .dividend-plan p { margin: 0; font-size: inherit; }
-.dividend-plan ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 6px; margin: 0; padding: 0; list-style: none; }
-.dividend-plan li { display: grid; gap: 2px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; overflow-wrap: anywhere; }
-.dividend-plan li span { color: var(--muted); }
-.dividend-plan li .dividend-achieved { color: #47705a; }
 .holdings-collapse, .investment-holdings[open] .holdings-expand { display: none; }
 .investment-holdings[open] .holdings-collapse { display: inline; }
 .holding-list { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }

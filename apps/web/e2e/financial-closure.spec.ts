@@ -1374,12 +1374,35 @@ test.describe('E 资产', () => {
     await expect(settings).toBeHidden()
     await expect(page.getByRole('button', { name: '设置 PFM 红利账户 投资账户' })).toBeVisible()
     const plan = page.getByRole('region', { name: '股息分阶段计划' })
+    const progress = plan.getByRole('progressbar', { name: '年度股息阶段进度' })
     await expect(plan).toContainText('¥12,500.00')
+    await expect(progress).toHaveAttribute('aria-valuenow', '25')
+    await expect(progress.locator('.dividend-stage-mark')).toHaveCount(2)
+    await expect(progress.locator('.dividend-stage-mark').first()).toHaveCSS('border-left-style', 'dashed')
     await expect(plan.getByRole('listitem').filter({ hasText: '¥10,000.00/年' })).toContainText('已达成')
     await expect(plan.getByRole('listitem').filter({ hasText: '¥20,000.00/年' })).toContainText('还差 ¥7,500.00')
+    await expect(plan.getByRole('listitem')).toHaveCount(2)
+    await expect.poll(() => plan.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+
+    broker.trailing_dividends_minor = 226757
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.reload()
     await details.click()
-    await expect(plan.getByRole('listitem')).toHaveCount(4)
+    await expect(progress).toHaveAttribute('aria-valuenow', '11')
+    await expect(plan.getByRole('listitem')).toContainText(['¥10,000.00/年', '¥20,000.00/年'])
+
+    broker.trailing_dividends_minor = 8000000
+    await page.reload()
+    await details.click()
+    await expect(progress).toHaveAttribute('aria-valuenow', '100')
+    await expect(plan.getByRole('listitem')).toContainText(['¥50,000.00/年', '¥80,000.00/年'])
+
+    broker.dividend_targets_minor = [1000000]
+    broker.trailing_dividends_minor = -500
+    await page.reload()
+    await details.click()
+    await expect(progress).toHaveAttribute('aria-valuenow', '0')
+    await expect(plan.getByRole('listitem')).toHaveCount(1)
   })
 
   test('E08d 持仓浮窗展示历史，可新增、删除并联动刷新', async ({ page }) => {
