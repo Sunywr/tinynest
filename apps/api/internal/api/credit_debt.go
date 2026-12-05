@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"tinynest/api/internal/db"
+	"tinynest/api/internal/ledger"
 	"tinynest/api/internal/money"
 )
 
@@ -81,6 +82,7 @@ type creditCardState struct {
 
 type creditCharge struct {
 	repaymentPeriodEnd string
+	historyAdjustment  bool
 	importedHistory    bool
 	bankStatement      bool
 	placeholder        bool
@@ -358,6 +360,10 @@ func loadCreditEvents(ctx context.Context, q db.Queryer, householdID, today stri
 		  AND e.status='posted' AND e.reversal_of IS NULL
 		  AND (
 		    (e.biz_type='opening_liability' AND e.occurred_on<=?)
+		    OR (e.biz_type='credit_history_adjustment' AND e.occurred_on<=? AND NOT EXISTS (
+		      SELECT 1 FROM journal_entries reversed WHERE reversed.household_id=e.household_id
+		        AND reversed.reversal_of=e.id
+		    ))
 		    OR (t.status='posted' AND (
 		      (e.biz_type='expense' AND t.type='expense' AND t.account_id=a.id
 		       AND (p.statement_id IS NOT NULL OR e.occurred_on<=?))
@@ -365,7 +371,7 @@ func loadCreditEvents(ctx context.Context, q db.Queryer, householdID, today stri
 		    ))
 		  )
 		GROUP BY a.id,e.id,e.occurred_on,e.biz_type
-		ORDER BY a.id,e.occurred_on,e.id`, householdID, today, today)
+		ORDER BY a.id,e.occurred_on,MIN(e.created_at),e.id`, householdID, today, today, today)
 	if err != nil {
 		return err
 	}
@@ -420,7 +426,10 @@ func loadCreditEvents(ctx context.Context, q db.Queryer, householdID, today stri
 			card.charges = append(card.charges, charge)
 		} else {
 			card.reductions += money.Minor(-delta)
-			card.payments = append(card.payments, creditCharge{amount: money.Minor(-delta), occurredOn: on, importedHistory: importedHistory, repaymentPeriodEnd: repaymentEnd.String})
+			card.payments = append(card.payments, creditCharge{
+				amount: money.Minor(-delta), occurredOn: on, importedHistory: importedHistory,
+				historyAdjustment: bizType == ledger.BizCreditHistoryAdjustment, repaymentPeriodEnd: repaymentEnd.String,
+			})
 		}
 	}
 	return rows.Err()
@@ -504,6 +513,20 @@ func allocateCreditPayments(charges, payments []creditCharge, reductions money.M
 	for _, payment := range payments {
 		unattributed -= payment.amount
 		left := payment.amount
+		if payment.historyAdjustment {
+			for i := range charges {
+				charge := &charges[i]
+				if charge.importedHistory && !charge.placeholder && charge.dueOn.Before(payment.occurredOn) {
+					offset := min(charge.amount, left)
+					charge.amount -= offset
+					left -= offset
+				}
+				if left == 0 {
+					break
+				}
+			}
+			continue
+		}
 		if payment.repaymentPeriodEnd != "" {
 			for i := range charges {
 				charge := &charges[i]

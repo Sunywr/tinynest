@@ -333,6 +333,7 @@ async function loadJournalPage(number: number, size = journalSize.value) {
 
 function journalLabel(row: JournalRow) {
   if (row.kind === 'cash_balance_adjustment') return '余额调整'
+  if (row.kind === 'credit_history_adjustment') return '历史账目平账'
   if (row.reversal_of) return '冲正'
   if (row.kind === 'investment_transfer') return '投资转账'
   return ({ expense: '支出', income: '收入', transfer: '转账', credit_repayment: '信用卡还款',

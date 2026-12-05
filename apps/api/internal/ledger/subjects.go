@@ -15,14 +15,15 @@ const (
 
 // Business types recorded on journal entries.
 const (
-	BizOpeningCash           = "opening_cash"
-	BizCashBalanceAdjustment = "cash_balance_adjustment"
-	BizOpeningLiability      = "opening_liability"
-	BizExpense               = "expense"
-	BizIncome                = "income"
-	BizTransfer              = "transfer"
-	BizCreditRepayment       = "credit_repayment"
-	BizRefund                = "refund"
+	BizOpeningCash             = "opening_cash"
+	BizCashBalanceAdjustment   = "cash_balance_adjustment"
+	BizCreditHistoryAdjustment = "credit_history_adjustment"
+	BizOpeningLiability        = "opening_liability"
+	BizExpense                 = "expense"
+	BizIncome                  = "income"
+	BizTransfer                = "transfer"
+	BizCreditRepayment         = "credit_repayment"
+	BizRefund                  = "refund"
 )
 
 // Subj composes a concrete ledger account code.
