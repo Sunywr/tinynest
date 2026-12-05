@@ -1874,6 +1874,7 @@ test.describe('E 资产', () => {
         items: [
           {
             id: 'stmt_configured', account_id: configured.id, account_name: configured.name,
+            email_source: true,
             period_start_on: '2026-10-02', period_end_on: '2026-11-01', due_on: statementDueOn,
             currency: 'CNY', amount_due_minor: 120000, status: 'pending_review',
             review_reason: '同一账期出现不同应还金额', source_count: 2,
@@ -1892,8 +1893,11 @@ test.describe('E 资产', () => {
       },
     }))
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto('/assets')
-    await page.getByRole('button', { name: '查看信用卡债务详情' }).click()
+    await page.goto('/bills')
+    await page.getByRole('button', { name: /^消息中心/ }).click()
+    const message = page.getByRole('dialog', { name: '消息中心' }).getByRole('link', { name: /新信用卡账单/ })
+    await expect(message).toContainText('差额 ¥600.00')
+    await message.click()
     const panel = page.getByRole('region', { name: '信用卡还款计划' })
     await expect(panel).toBeVisible()
 
@@ -1917,6 +1921,10 @@ test.describe('E 资产', () => {
       .not.toContainText('¥1,200.00')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+    await panel.locator('.credit-debt-row', { hasText: configured.name }).getByRole('button', { name: '补录或更正流水' }).click()
+    const reconciliation = page.getByRole('dialog', { name: '信用卡账单对账' })
+    await expect(reconciliation.getByLabel('选择账期')).toHaveValue('2026-11-01')
+    await expect(reconciliation.getByRole('button', { name: '补记流水' })).toBeVisible()
   })
 
   test('E10 银行账单读取失败时如实提示且不显示旧数据', async ({ page }) => {

@@ -15,15 +15,17 @@ import (
 )
 
 // card_statements holds what the BANK reported for one closing period. The
-// ledger stays the only accounting fact: nothing here writes transactions or
-// journal entries, and the credit repayment plan never reads these rows.
+// ledger stays the accounting source. The repayment forecast and reconciliation
+// can also show the bank report.
 // ledger_charge_minor is derived from the journal for the same period so the
 // two views can be compared without either one rewriting the other.
 const cardStatementColumns = `
 	SELECT s.id, s.account_id, a.name, s.period_start_on, s.period_end_on, s.due_on,
-	       s.currency, s.amount_due_minor, s.status, s.review_reason,
+	       s.currency, s.amount_due_minor, s.review_reason,
 	       (SELECT COUNT(*) FROM card_statement_sources src
 		  WHERE src.household_id=s.household_id AND src.statement_id=s.id) AS source_count,
+	       EXISTS(SELECT 1 FROM card_statement_sources src
+		  WHERE src.household_id=s.household_id AND src.statement_id=s.id AND src.kind='email') AS email_source,
 	       CASE WHEN s.period_start_on IS NULL THEN NULL ELSE (
 			SELECT COALESCE(SUM(l.credit_minor-l.debit_minor),0)
 			FROM journal_entries e
@@ -33,6 +35,8 @@ const cardStatementColumns = `
 			  AND e.occurred_on>=s.period_start_on AND e.occurred_on<=s.period_end_on
 			  AND e.status='posted' AND e.reversal_of IS NULL AND e.biz_type='expense'
 			  AND t.status='posted' AND t.type='expense' AND t.account_id=s.account_id
+			  AND NOT EXISTS (SELECT 1 FROM statement_placeholders p
+			    WHERE p.household_id=t.household_id AND p.transaction_id=t.id)
 	       ) END AS ledger_charge_minor,
 	       pt.id AS placeholder_transaction_id,
 	       pt.status AS placeholder_status
@@ -55,12 +59,13 @@ func (a *API) handleListCardStatements(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	items := []map[string]any{}
 	for rows.Next() {
-		var id, accountID, accountName, periodEnd, currency, status, reviewReason string
+		var id, accountID, accountName, periodEnd, currency, reviewReason string
+		var emailSource bool
 		var amount, sourceCount int64
 		var periodStart, dueOn, ledgerCharge sql.NullString
 		var placeholderID, placeholderStatus sql.NullString
 		if err := rows.Scan(&id, &accountID, &accountName, &periodStart, &periodEnd, &dueOn,
-			&currency, &amount, &status, &reviewReason, &sourceCount, &ledgerCharge,
+			&currency, &amount, &reviewReason, &sourceCount, &emailSource, &ledgerCharge,
 			&placeholderID, &placeholderStatus); err != nil {
 			internalErr(w, err)
 			return
@@ -69,7 +74,7 @@ func (a *API) handleListCardStatements(w http.ResponseWriter, r *http.Request) {
 			"id": id, "account_id": accountID, "account_name": accountName,
 			"period_start_on": nullable(periodStart), "period_end_on": periodEnd,
 			"due_on": nullable(dueOn), "currency": currency, "amount_due_minor": amount,
-			"status": status, "review_reason": reviewReason, "source_count": sourceCount,
+			"status": "pending_review", "review_reason": reviewReason, "source_count": sourceCount, "email_source": emailSource,
 			"ledger_charge_minor": nil, "difference_minor": nil,
 			"placeholder_transaction_id": nullable(placeholderID),
 			"placeholder_state":          placeholderState(placeholderStatus),
@@ -82,6 +87,9 @@ func (a *API) handleListCardStatements(w http.ResponseWriter, r *http.Request) {
 			}
 			row["ledger_charge_minor"] = charge
 			row["difference_minor"] = amount - charge
+			if charge == amount && reviewReason == "" && placeholderState(placeholderStatus) != "awaiting_detail" {
+				row["status"] = "reconciled"
+			}
 		}
 		items = append(items, row)
 	}

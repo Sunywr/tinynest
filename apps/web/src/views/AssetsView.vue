@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PageControls from "../components/PageControls.vue"
 import SurfaceTransition from "../components/SurfaceTransition.vue"
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
@@ -70,7 +70,9 @@ const stockScope = computed(() => JSON.stringify([session.me.value?.household_id
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
 const reconcileAccount = ref<Account>()
-const detailCard = ref<{ id: string; name: string } | null>(null)
+const focusedStatement = ref<string>()
+const reconcilePeriod = ref<string>()
+const detailCard = ref<{ id: string; name: string; statementId?: string } | null>(null)
 const journalDialog = ref<HTMLDialogElement>()
 const journalScroll = ref<HTMLElement>()
 const journalPages = ref<number>()
@@ -234,14 +236,15 @@ function openRepayment(card: CreditDebtCard) {
   repayment.value = { card: account, bills: card.bills }
 }
 
-function openReconciliation(accountId: string) {
+function openReconciliation(accountId: string, periodEnd?: string) {
   const account = accounts.value.find(item => item.id === accountId && item.kind === 'credit')
   if (!account) return
   debtDialog.value?.close()
+  reconcilePeriod.value = periodEnd
   reconcileAccount.value = account
 }
 
-function openDetails(accountId: string) {
+function openDetails(accountId: string, statementId?: string) {
   const account = accounts.value.find(item => item.id === accountId && item.kind === 'credit')
   const card = plan.value?.cards.find(item => item.account_id === accountId)
   if (!account && !card) {
@@ -249,7 +252,7 @@ function openDetails(accountId: string) {
     return
   }
   debtDialog.value?.close()
-  detailCard.value = { id: accountId, name: card?.name ?? account?.name ?? '信用卡' }
+  detailCard.value = { id: accountId, name: card?.name ?? account?.name ?? '信用卡', statementId }
 }
 
 const placeholderMessage = computed(() => {
@@ -375,19 +378,32 @@ function openTransfer() {
   transferOpen.value = true
 }
 
-watch([() => route.query.reminder, loading], ([target, busy]) => {
+watch([() => route.query.reminder, () => route.query.statement, loading], async ([target, statementId, busy]) => {
   if (busy || error.value) return
   if (target === 'stocks' && investmentDialog.value) {
     openInvestments()
     investmentTab.value = 'stocks'
   } else if (target === 'credit' && debtDialog.value) {
-    debtDialog.value.showModal()
+    if (typeof statementId === 'string' && !statements.value.some(row => row.id === statementId)) {
+      await loadStatements(true)
+      if (route.name !== 'assets' || route.query.statement !== statementId) return
+    }
+    const selected = statements.value.find(row => row.id === statementId)
+    focusedStatement.value = selected?.id
+    if (!debtDialog.value.open) debtDialog.value.showModal()
+    if (selected) {
+      await nextTick()
+      const row = Array.from(debtDialog.value?.querySelectorAll<HTMLElement>('[data-bank-statement]') ?? [])
+        .find(row => row.dataset.bankStatement === selected.id)
+      row?.scrollIntoView({ block: 'center' })
+    }
   } else if (target === 'dividend' && dividendSection.value) {
     dividendSection.value.scrollIntoView({ block: 'center' })
     dividendSection.value.focus({ preventScroll: true })
   } else return
   const query = { ...route.query }
   delete query.reminder
+  if (target === 'credit') delete query.statement
   void router.replace({ query })
 }, { flush: 'post' })
 onMounted(() => void load())
@@ -575,12 +591,12 @@ onMounted(() => void load())
           </span>
         </span>
       </button>
-      <dialog ref="debtDialog" class="asset-detail-dialog" aria-label="信用卡债务详情">
+      <dialog ref="debtDialog" class="asset-detail-dialog" aria-label="信用卡债务详情" @close="focusedStatement = undefined">
         <form method="dialog" class="asset-detail-controls">
           <button type="submit" aria-label="关闭信用卡债务详情"><X :size="20" aria-hidden="true" /></button>
         </form>
         <CreditDebtPanel :plan="{ ...plan, cards: repaymentCards }" :can-write="canWrite"
-          :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy"
+          :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy" :focused-statement="focusedStatement"
           :can-repay="cashAccounts.length > 0" @repay="openRepayment"
           @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" @reconcile="openReconciliation" />
       </dialog>
@@ -672,12 +688,12 @@ onMounted(() => void load())
       <TransferForm v-else-if="transferOpen" :accounts="active" @close="transferOpen = false" @saved="load" />
     </SurfaceTransition>
     <StatementReconciliation v-if="reconcileAccount && plan" :account="reconcileAccount"
-      :today="plan.today"
+      :today="plan.today" :initial-period-end="reconcilePeriod"
       :statements="statements.filter(item => item.account_id === reconcileAccount?.id)" :scope="stockScope"
       :can-write="canWrite" :statements-failed="statementsFailed" @close="reconcileAccount = undefined" @saved="load()" />
     <SurfaceTransition>
       <StatementDetailImport v-if="detailCard" :account-id="detailCard.id" :card-name="detailCard.name"
-        :statements="detailStatements" @close="detailCard = null" @imported="loadStatements(creditAccounts.length > 0)" />
+        :statements="detailStatements" :initial-statement-id="detailCard.statementId" @close="detailCard = null" @imported="loadStatements(creditAccounts.length > 0)" />
     </SurfaceTransition>
 
     <ConfirmSheet :open="!!placeholderFor" title="生成待补明细流水？" :message="placeholderMessage"

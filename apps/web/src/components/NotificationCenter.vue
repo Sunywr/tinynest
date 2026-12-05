@@ -2,12 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, Trash2, X } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
-import { api, type AccountsOverview } from '../services/api'
+import { api, type AccountsOverview, type CardStatement } from '../services/api'
+import { formatMinor } from '../services/format'
 
 const props = defineProps<{ scope: string }>()
 const route = useRoute()
 const dialog = ref<HTMLDialogElement>()
 const data = ref<AccountsOverview>()
+const statements = ref<CardStatement[]>([])
 const loading = ref(false)
 const failed = ref(false)
 const studyKey = `tinynest:stocks:${props.scope}:study`
@@ -18,7 +20,7 @@ function stored<T>(key: string, fallback: T): T {
   catch { return fallback }
 }
 type Change = { text: string; unread: boolean; at?: string }
-type Notice = { id: string; title: string; detail: string; target: 'credit' | 'dividend' | 'stocks' }
+type Notice = { id: string; title: string; detail: string; target: 'credit' | 'dividend' | 'stocks'; statement?: string }
 const changes = ref<Record<string, Change>>({})
 const read = ref(new Set(stored<string[]>(readKey, [])))
 const dismissed = ref(new Set(stored<string[]>(dismissedKey, [])))
@@ -26,6 +28,17 @@ const money = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY
 const amount = (minor: number) => money.format(minor / 100)
 const notices = computed(() => {
   const items: Notice[] = []
+  for (const statement of statements.value) {
+    if (!statement.email_source) continue
+    const result = statement.difference_minor == null ? '待确认账期' :
+      statement.difference_minor !== 0 ? `差额 ${formatMinor(statement.difference_minor)} · 待对账` :
+      statement.review_reason || (statement.placeholder_state === 'awaiting_detail' ? '待冲正占位' : '与账本金额一致')
+    items.push({
+      id: `statement:${statement.id}`, statement: statement.id, target: 'credit',
+      title: `${statement.account_name} · 新信用卡账单`,
+      detail: `${statement.period_end_on} 出账 · 应还 ${formatMinor(statement.amount_due_minor)} · ${result}`,
+    })
+  }
   const plan = data.value?.credit_debt
   if (plan) {
     const last = new Date(Date.parse(plan.today) + 7 * 86400000).toISOString().slice(0, 10)
@@ -80,9 +93,12 @@ async function refresh() {
   syncStock()
   if (loading.value || document.hidden) return
   loading.value = true
-  try { data.value = await api.accountsOverview(); failed.value = false }
-  catch { failed.value = true }
-  finally { loading.value = false }
+  try {
+    const [overview, bills] = await Promise.allSettled([api.accountsOverview(), api.cardStatements()])
+    if (overview.status === 'fulfilled') data.value = overview.value
+    if (bills.status === 'fulfilled') statements.value = bills.value.items
+    failed.value = overview.status === 'rejected' || bills.status === 'rejected'
+  } finally { loading.value = false }
 }
 function open() {
   dialog.value?.showModal()
@@ -119,12 +135,12 @@ watch(() => route.path, refresh)
         <button type="button" class="icon-btn" aria-label="关闭消息中心" @click="dialog?.close()"><X :size="20" /></button>
       </header>
       <button v-if="readNotices.length" type="button" class="btn-quiet clear-read" @click="dismiss(readNotices)">清理已读</button>
-      <p v-if="failed" role="status">还款和分红提醒更新失败。<button class="btn-quiet" @click="refresh">重试</button></p>
+      <p v-if="failed" role="status">部分提醒更新失败。<button class="btn-quiet" @click="refresh">重试</button></p>
       <p v-else-if="loading && !data" role="status">正在更新提醒…</p>
       <p v-else-if="!notices.length">暂无提醒</p>
       <ul v-if="notices.length">
         <li v-for="item in notices" :key="item.id">
-          <RouterLink :to="{ name: 'assets', query: { reminder: item.target } }" @click="markRead([item]); dialog?.close()">
+          <RouterLink :to="{ name: 'assets', query: { reminder: item.target, statement: item.statement } }" @click="markRead([item]); dialog?.close()">
             <strong>{{ item.title }}<span v-if="!read.has(item.id)" class="unread-dot" aria-label="未读" /></strong>
             <small>{{ item.detail }}</small>
           </RouterLink>

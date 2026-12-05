@@ -148,6 +148,40 @@ func TestAutomaticStatementSyncRespectsUnbindDuringRead(t *testing.T) {
 	}
 }
 
+func TestEmailStatementComparisonTracksLedgerCorrections(t *testing.T) {
+	f := newStatementSyncFixture(t)
+	f.api.opts.Clock = fixedBusinessClock()
+	f.expense(60000, "2026-10-15")
+	f.setMails(summaryMail(701, "2026-11-01", "2026-11-25", 120000))
+	f.api.syncAutomaticStatements(context.Background())
+	row := f.statements()[0]
+	if row["email_source"] != true || row["status"] != "pending_review" || number(row["difference_minor"]) != 60000 {
+		t.Fatalf("scan should expose an email statement with a difference: %v", row)
+	}
+	f.expense(60000, "2026-10-16")
+	aligned := f.statements()[0]
+	if aligned["id"] != row["id"] || aligned["status"] != "reconciled" || number(aligned["difference_minor"]) != 0 {
+		t.Fatalf("comparison did not refresh after ledger correction: %v", aligned)
+	}
+	f.expense(100, "2026-10-17")
+	extra := f.statements()[0]
+	if extra["status"] != "pending_review" || number(extra["difference_minor"]) != -100 {
+		t.Fatalf("comparison did not reopen after additional expense: %v", extra)
+	}
+}
+
+func TestStatementComparisonExcludesPlaceholderOnClosingDay(t *testing.T) {
+	f := newStatementSyncFixture(t)
+	statement := f.postedStatement(t, "2026-11-01", "2026-11-01", 120000)
+	if status, body := f.placeholder(statement["id"]); status != http.StatusCreated {
+		t.Fatalf("placeholder = %d %v", status, body)
+	}
+	row := f.statements()[0]
+	if row["status"] != "pending_review" || number(row["ledger_charge_minor"]) != 0 || number(row["difference_minor"]) != 120000 {
+		t.Fatalf("placeholder cannot match the statement by itself: %v", row)
+	}
+}
+
 func (f *statementSyncFixture) bindingPath() string {
 	return "/api/v1/accounts/" + f.cardID + "/credit-statement-binding"
 }

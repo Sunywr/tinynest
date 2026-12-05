@@ -242,6 +242,7 @@ export type CardStatement = {
   status: string
   review_reason: string
   source_count: number
+  email_source?: boolean
   ledger_charge_minor: number | null
   difference_minor: number | null
   placeholder_transaction_id: string | null

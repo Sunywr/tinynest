@@ -12,23 +12,28 @@ const props = defineProps<{
   statementsFailed?: boolean
   placeholderBusy?: boolean
   canRepay?: boolean
+  focusedStatement?: string
 }>()
 const emit = defineEmits<{
   configure: [accountId: string]
   placeholder: [accountId: string, statementId: string]
-  details: [accountId: string]
-  reconcile: [accountId: string]
+  details: [accountId: string, statementId?: string]
+  reconcile: [accountId: string, periodEnd?: string]
   repay: [card: CreditDebtCard]
 }>()
 const router = useRouter()
 
 // Statements arrive newest period first, so the first row per card is the
-// latest bank report. A bank report never joins the ledger-derived plan below.
+// latest bank report. A reminder can select a specific older statement.
 const cardRows = computed(() => {
   const latest = new Map<string, CardStatement>()
   for (const item of props.statements ?? []) {
+    if (item.id === props.focusedStatement) {
+      latest.set(item.account_id, item)
+      continue
+    }
     const card = props.plan.cards.find(card => card.account_id === item.account_id)
-    if (item.due_on && item.due_on < props.plan.today && !card?.overdue_minor) continue
+    if (item.status === 'reconciled' && item.due_on && item.due_on < props.plan.today && !card?.overdue_minor) continue
     if (!latest.has(item.account_id)) latest.set(item.account_id, item)
   }
   return props.plan.cards.map(card => ({ card, bank: latest.get(card.account_id) ?? null }))
@@ -47,11 +52,12 @@ function reconcile() {
 // Only a closed period with a bank-reported amount can become a placeholder, and
 // a statement carries at most one live row, so the panel mirrors those three
 // facts instead of offering a button the server has to refuse.
-function bankAction(row: CardStatement): 'awaiting' | 'reversed' | 'offer' | 'open' | 'unknown' {
+function bankAction(row: CardStatement): 'awaiting' | 'reversed' | 'offer' | 'open' | 'unknown' | 'review' {
   if (row.placeholder_state === 'awaiting_detail') return 'awaiting'
   if (row.placeholder_state === 'reversed') return 'reversed'
   if (row.period_end_on > props.plan.today) return 'open'
   if (!(row.amount_due_minor > 0)) return 'unknown'
+  if (row.review_reason || (row.ledger_charge_minor ?? 0) !== 0) return 'review'
   return 'offer'
 }
 function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
@@ -81,7 +87,8 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
     </div>
     <p v-if="statementsFailed" class="credit-debt-bank-failed" data-testid="bank-statement-error" role="status">银行账单暂时无法读取</p>
     <ul class="credit-debt-list">
-      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row">
+      <li v-for="row in cardRows" :key="row.card.account_id" class="credit-debt-row"
+        :data-bank-statement="row.bank?.id">
         <div class="credit-debt-row-head">
           <strong class="credit-debt-name">{{ row.card.name }}</strong>
         </div>
@@ -104,8 +111,7 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
             设置账单日
           </button>
         </div>
-        <details v-if="row.bank || canWrite" class="credit-debt-more">
-          <summary>更多</summary>
+        <template v-if="row.bank">
           <p v-if="row.bank" class="credit-debt-bank" data-testid="bank-statement">
             银行账单 {{ dateLabel(row.bank.period_end_on) }} 期 ·
             应还 {{ formatMinor(row.bank.amount_due_minor) }}
@@ -115,15 +121,24 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
             </template>
             <template v-else>· 未设置账单日，无法比对账本</template>
             · 来源 {{ row.bank.source_count }} 条
-            <span class="credit-debt-bank-status">{{ row.bank.status === 'reconciled' ? '已对账' : '待对账' }}</span>
+            <span class="credit-debt-bank-status">{{ row.bank.status === 'reconciled' ? '金额一致' : '待对账' }}</span>
           </p>
           <p v-if="row.bank?.review_reason" class="credit-debt-review" role="status">
             待核对：{{ row.bank.review_reason }}
           </p>
+          <div class="credit-debt-actions">
+            <button type="button" class="btn-quiet" @click="emit('reconcile', row.card.account_id, row.bank.period_end_on)">
+              {{ canWrite && row.bank.status !== 'reconciled' && row.bank.difference_minor !== null ? '补录或更正流水' : '查看账期流水' }}
+            </button>
+          </div>
+        </template>
+        <details v-if="row.bank || canWrite" class="credit-debt-more"
+          :open="(focusedStatement && row.bank?.id === focusedStatement) || undefined">
+          <summary>更多</summary>
 
           <div v-if="row.bank" class="credit-debt-placeholder-block" data-testid="placeholder-block">
             <p v-if="bankAction(row.bank) === 'awaiting'" class="credit-debt-placeholder" data-testid="placeholder-awaiting">
-              已按银行应还挂起 {{ formatMinor(row.bank.amount_due_minor) }} 的待补明细流水，记在还款截止日；补录明细后可删除这笔占位。
+              已按银行应还挂起 {{ formatMinor(row.bank.amount_due_minor) }} 的待补明细流水，记在还款截止日。请先冲正占位，再补录明细。
             </p>
             <p v-else-if="bankAction(row.bank) === 'reversed'" class="credit-debt-placeholder" data-testid="placeholder-reversed">
               这笔账单的待补明细流水已冲正，不再占用现金，请补录真实明细。
@@ -136,11 +151,11 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
             <p v-else-if="bankAction(row.bank) === 'open'" class="credit-debt-placeholder">
               账期到 {{ dateLabel(row.bank.period_end_on) }} 才出账，尚未结束的账期不能生成待补流水。
             </p>
-            <p v-else class="credit-debt-placeholder">银行未报出应还金额，无法生成待补流水。</p>
+            <p v-else-if="bankAction(row.bank) === 'unknown'" class="credit-debt-placeholder">银行应还金额为零或未报出应还金额。</p>
           </div>
 
           <div v-if="canWrite" class="credit-debt-tools">
-            <button type="button" class="btn-quiet" data-testid="detail-upload" @click="emit('details', row.card.account_id)">上传账单明细</button>
+            <button type="button" class="btn-quiet" data-testid="detail-upload" @click="emit('details', row.card.account_id, row.bank?.id)">上传账单明细</button>
             <button v-if="row.card.configured" type="button" class="btn-quiet" @click="emit('configure', row.card.account_id)">调整账期</button>
           </div>
         </details>

@@ -8,11 +8,12 @@ import { formatMinor, monthKey, monthRange, shiftMonth } from '../services/forma
 const props = defineProps<{
   account: Account; statements: CardStatement[]; today: string;
   scope: string; canWrite: boolean; statementsFailed: boolean
+  initialPeriodEnd?: string
 }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const panel = ref<HTMLDialogElement>()
 type Period = { start: string; end: string; amount: number | null }
-const selectedEnd = ref('')
+const selectedEnd = ref(props.initialPeriodEnd ?? '')
 const months = ref(12)
 const activePeriod = ref<Period>()
 const statementDay = computed(() => props.account.statement_day ?? 0)
@@ -50,6 +51,11 @@ const periods = computed(() => {
   return result.sort((a, b) => b.end.localeCompare(a.end))
 })
 const selected = computed(() => periods.value.find(period => period.end === selectedEnd.value))
+const statement = computed(() => props.statements.find(bill => bill.period_end_on === selectedEnd.value))
+const reversedPlaceholderId = ref<string>()
+const placeholder = computed(() => statement.value?.placeholder_state === 'awaiting_detail' &&
+  statement.value.placeholder_transaction_id !== reversedPlaceholderId.value
+  ? statement.value.placeholder_transaction_id : null)
 const results = ref<Transaction[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -70,9 +76,31 @@ const checked = computed(() => new Set(progress.value.checked[activeKey.value] ?
 const total = computed(() => results.value.reduce((sum, row) => sum + row.amount_minor, 0))
 const matched = computed(() => results.value.filter(row => checked.value.has(row.id)).length)
 const difference = computed(() => activePeriod.value?.amount == null ? null : activePeriod.value.amount - total.value)
-const aligned = computed(() => difference.value === 0 && matched.value === results.value.length)
+const aligned = computed(() => difference.value === 0 && !placeholder.value &&
+  !statement.value?.review_reason && matched.value === results.value.length)
 const lookupEnd = computed(() => activePeriod.value && (activePeriod.value.end > props.today ? props.today : activePeriod.value.end))
 const supportsEditing = computed(() => props.canWrite && props.account.status === 'active')
+const confirmReversal = ref(false)
+const reversing = ref(false)
+const reverseError = ref('')
+watch(selectedEnd, () => { confirmReversal.value = false; reverseError.value = '' })
+
+async function reversePlaceholder() {
+  if (!placeholder.value || !supportsEditing.value || reversing.value) return
+  const id = placeholder.value
+  reversing.value = true
+  reverseError.value = ''
+  try {
+    await api.deleteTransaction(id)
+    reversedPlaceholderId.value = id
+    confirmReversal.value = false
+    emit('saved')
+  } catch (e) {
+    reverseError.value = e instanceof Error ? e.message : '占位冲正失败'
+  } finally {
+    reversing.value = false
+  }
+}
 function store(next: Progress) {
   progress.value = next
   try {
@@ -137,15 +165,15 @@ onMounted(() => panel.value?.showModal())
 
 <template>
   <dialog ref="panel" class="reconcile-dialog" aria-labelledby="reconcile-title"
-    @close="emit('close')" @cancel="editor && $event.preventDefault()">
+    @close="emit('close')" @cancel="(editor || reversing) && $event.preventDefault()">
     <div class="reconcile-content" :inert="!!editor">
       <header>
         <div><h2 id="reconcile-title">信用卡账单对账</h2><p>{{ account.name }}</p></div>
-        <button type="button" class="icon-btn" aria-label="关闭账单对账" @click="panel?.close()"><X :size="20" /></button>
+        <button type="button" class="icon-btn" aria-label="关闭账单对账" :disabled="reversing" @click="panel?.close()"><X :size="20" /></button>
       </header>
       <div v-if="periods.length" class="period-fields">
         <label class="field-label">选择账期
-          <select v-model="selectedEnd">
+          <select v-model="selectedEnd" :disabled="reversing">
             <option v-for="period in periods" :key="period.end" :value="period.end">
               {{ period.start }} 至 {{ period.end }}{{ period.end > today ? ' · 未出账' : '' }}
             </option>
@@ -167,9 +195,21 @@ onMounted(() => panel.value?.showModal())
           <div v-if="activePeriod.amount !== null"><dt>银行账单</dt><dd>{{ formatMinor(activePeriod.amount) }}</dd></div>
           <div v-if="difference !== null"><dt>差额</dt><dd>{{ formatMinor(difference) }}</dd></div>
         </dl>
+        <p v-if="statement?.review_reason" role="status">{{ statement.review_reason }}</p>
+        <p v-else-if="difference" role="status">金额有差异，请核对银行明细，再补记遗漏消费或更正已有流水。</p>
+        <p v-else-if="difference === 0 && !aligned && !placeholder" role="status">银行应还与账本消费金额一致。</p>
+        <div v-if="placeholder">
+          <p>该账期有待补明细占位。请先冲正，再录入真实消费。</p>
+          <button v-if="supportsEditing && !confirmReversal" type="button" class="btn-quiet" @click="confirmReversal = true">冲正占位</button>
+          <div v-if="confirmReversal" class="reconcile-toolbar">
+            <button type="button" class="btn-quiet" :disabled="reversing" @click="confirmReversal = false">取消</button>
+            <button type="button" class="btn-primary" :disabled="reversing" @click="reversePlaceholder">确认冲正待补明细</button>
+          </div>
+          <p v-if="reverseError" role="alert">{{ reverseError }}</p>
+        </div>
         <div class="reconcile-toolbar">
           <p role="status">{{ aligned ? '账单已对齐' : `已核对 ${matched} / ${results.length} 笔` }}</p>
-          <button v-if="supportsEditing" type="button" class="btn-primary" @click="editor = { transaction: null }">补记流水</button>
+          <button v-if="supportsEditing && !placeholder" type="button" class="btn-primary" @click="editor = { transaction: null }">补记流水</button>
         </div>
         <ul v-if="results.length" class="reconcile-list">
           <li v-for="row in results" :key="row.id">
@@ -179,7 +219,7 @@ onMounted(() => panel.value?.showModal())
                 <small>{{ row.occurred_on }} · {{ row.category_name || '未分类' }}</small></span>
               <strong>{{ formatMinor(row.amount_minor) }}</strong>
             </button>
-            <button v-if="supportsEditing" type="button" class="btn-quiet" @click="editor = { transaction: row }">更正</button>
+            <button v-if="supportsEditing && !placeholder" type="button" class="btn-quiet" @click="editor = { transaction: row }">更正</button>
           </li>
         </ul>
         <p v-else>该账期暂无消费流水。</p>

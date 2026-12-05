@@ -13,7 +13,7 @@ import { readDetailWorkbook } from '../services/statementXls'
 // server classifies each line, decides what may become an expense and answers
 // with the same summary the preview showed, so the operator confirms exactly
 // what gets booked and nothing is claimed on their behalf.
-const props = defineProps<{ accountId: string; cardName: string; statements: CardStatement[] }>()
+const props = defineProps<{ accountId: string; cardName: string; statements: CardStatement[]; initialStatementId?: string }>()
 const emit = defineEmits<{ close: []; imported: [] }>()
 
 const KIND_LABEL: Record<StatementDetailKind, string> = {
@@ -25,7 +25,7 @@ const STATE_LABEL: Record<StatementDetailState, string> = {
 
 const fileName = ref('')
 const cardTail = ref('')
-const statementId = ref('')
+const statementId = ref(props.initialStatementId ?? '')
 const rows = ref<string[][]>([])
 const preview = ref<StatementDetailSummary | null>(null)
 const result = ref<StatementDetailSummary | null>(null)
