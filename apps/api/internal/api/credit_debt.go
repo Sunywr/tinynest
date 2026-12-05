@@ -141,7 +141,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 		return creditDebtPlanResponse{}, err
 	}
 
-	horizon, err := a.cashFlowPaydayHorizon(ctx, householdID, today)
+	horizon, paydays, err := a.cashFlowPaydays(ctx, householdID, userID, today)
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
@@ -268,6 +268,7 @@ func (a *API) creditDebtPlan(ctx context.Context, householdID, userID string, no
 	if err != nil {
 		return creditDebtPlanResponse{}, err
 	}
+	out.CashFlow.Paydays = paydays
 	scheduled, err := a.cashScheduledDues(ctx, householdID, today, horizon)
 	if err != nil {
 		return creditDebtPlanResponse{}, err

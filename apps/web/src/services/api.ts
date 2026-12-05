@@ -207,6 +207,7 @@ export type CreditDebtPlan = {
   cash_flow?: {
     start_on: string
     end_on: string
+    paydays?: string[]
     history: { account_id: string; on: string; change_minor: number }[]
     dues: { kind?: 'mortgage' | 'insurance'; name: string; on: string; amount_minor: number; owner_member_id: string; unbilled: boolean }[]
   }

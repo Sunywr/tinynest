@@ -24,6 +24,7 @@ type cashDue struct {
 type cashFlowTrend struct {
 	StartOn string             `json:"start_on"`
 	EndOn   string             `json:"end_on"`
+	Paydays []string           `json:"paydays"`
 	History []cashHistoryPoint `json:"history"`
 	Dues    []cashDue          `json:"dues"`
 }
@@ -61,7 +62,7 @@ func (a *API) cashFlowHistory(ctx context.Context, householdID string, today, ho
 	return trend, rows.Err()
 }
 
-func (a *API) cashFlowPaydayHorizon(ctx context.Context, householdID string, today time.Time) (time.Time, error) {
+func (a *API) cashFlowPaydays(ctx context.Context, householdID, userID string, today time.Time) (time.Time, []string, error) {
 	rows, err := a.DB.QueryContext(ctx, `
 		SELECT u.id, u.payday, SUBSTR(t.occurred_on, 9, 2) AS salary_day
 		FROM users u
@@ -79,17 +80,18 @@ func (a *API) cashFlowPaydayHorizon(ctx context.Context, householdID string, tod
 		ORDER BY u.id, COUNT(t.id) DESC, salary_day
 	`, householdID, today.Format(time.DateOnly), "cat_"+householdID+"_salary", householdID)
 	if err != nil {
-		return today, err
+		return today, nil, err
 	}
 	defer rows.Close()
 
 	horizon := today
+	paydays := make([]string, 0, 3)
 	var previousUser string
 	for rows.Next() {
 		var user string
 		var configured, inferred sql.NullInt64
 		if err := rows.Scan(&user, &configured, &inferred); err != nil {
-			return today, err
+			return today, nil, err
 		}
 		if user == previousUser {
 			continue
@@ -102,11 +104,19 @@ func (a *API) cashFlowPaydayHorizon(ctx context.Context, householdID string, tod
 		if configured.Valid && configured.Int64 >= 1 && configured.Int64 <= 31 {
 			day = int(configured.Int64)
 		}
+		if user == userID {
+			thisMonth := clampDay(today.Year(), today.Month(), day)
+			paydays = append(paydays, thisMonth.Format(time.DateOnly),
+				clampDay(today.Year(), today.Month()+1, day).Format(time.DateOnly))
+			if thisMonth.Before(today) {
+				paydays = append(paydays, clampDay(today.Year(), today.Month()+2, day).Format(time.DateOnly))
+			}
+		}
 		first := nextPaydayAfter(today, day)
 		second := clampDay(first.Year(), first.Month()+1, day)
 		if second.After(horizon) {
 			horizon = second
 		}
 	}
-	return horizon, rows.Err()
+	return horizon, paydays, rows.Err()
 }

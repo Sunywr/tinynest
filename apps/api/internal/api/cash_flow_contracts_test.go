@@ -1,6 +1,46 @@
 package api
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestCashFlowPaydays(t *testing.T) {
+	for _, tc := range []struct {
+		name, today string
+		payday      int
+		want        []string
+	}{
+		{"before", "2026-12-04", 5, []string{"2026-12-05", "2027-01-05"}},
+		{"on payday", "2026-12-05", 5, []string{"2026-12-05", "2027-01-05"}},
+		{"after", "2026-12-06", 5, []string{"2026-12-05", "2027-01-05", "2027-02-05"}},
+		{"short month", "2027-01-31", 31, []string{"2027-01-31", "2027-02-28"}},
+		{"default", "2026-12-11", 0, []string{"2026-12-10", "2027-01-10", "2027-02-10"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now, err := time.Parse(time.DateOnly, tc.today)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts, c, database := newTestServerWithOptions(t, Options{Clock: func() time.Time { return now }})
+			defer database.Close()
+			defer ts.Close()
+			if tc.payday != 0 {
+				mustSetPayday(t, c, tc.payday)
+			}
+			trend := getCreditDebtPlan(t, c)["cash_flow"].(map[string]any)
+			got, ok := trend["paydays"].([]any)
+			if !ok || len(got) != len(tc.want) {
+				t.Fatalf("paydays = %v, want %v", got, tc.want)
+			}
+			for i, want := range tc.want {
+				if got[i] != want || trend["end_on"].(string) < want {
+					t.Fatalf("paydays = %v, end_on = %s, want %v within horizon", got, trend["end_on"], tc.want)
+				}
+			}
+		})
+	}
+}
 
 func TestCashFlowIncludesMortgageAfterFundAndRecurringCashInsurance(t *testing.T) {
 	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})

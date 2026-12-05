@@ -928,6 +928,39 @@ test.describe('E 资产', () => {
     await expect(trend.getByRole('combobox')).toHaveValue('')
   })
 
+  test('过了本月发薪日仍标记本月，缺口滚动至接下来两次发薪', async ({ page }) => {
+    const csrf = await signIn(page)
+    const cash = await ensureAccount(page.request, csrf)
+    await page.route(url => url.pathname === '/api/v1/accounts' &&
+      url.searchParams.get('include') === 'credit_debt,investments', async route => {
+      const response = await route.fetch()
+      const body = await response.json()
+      body.credit_debt.today = '2026-12-06'
+      body.credit_debt.cash_flow = {
+        start_on: '2026-11-06',
+        end_on: '2027-02-06',
+        paydays: ['2026-12-05', '2027-01-05', '2027-02-05'],
+        history: [{ account_id: cash.id, on: '2026-11-06', change_minor: 10000 }],
+        dues: [
+          { on: '2027-01-05', name: '第一期', amount_minor: 15000 },
+          { on: '2027-02-03', name: '第二期', amount_minor: 7000 },
+          { on: '2027-02-06', name: '发薪日后', amount_minor: 10000 },
+        ].map(due => ({ ...due, owner_member_id: '', unbilled: false })),
+      }
+      await route.fulfill({ response, json: body })
+    })
+    await page.goto('/assets')
+    const trend = page.getByRole('region', { name: '现金流趋势' })
+    const markers = trend.locator('.payday-line')
+    await expect(markers).toHaveCount(2)
+    await expect(markers.nth(0)).toHaveAttribute('data-payday', '2026-12-05')
+    await expect(markers.nth(1)).toHaveAttribute('data-payday', '2027-01-05')
+    const summaries = trend.locator('.minimum')
+    await expect(summaries).toHaveCount(2)
+    await expect(summaries.nth(0)).toContainText('截至 2027-01-05 发薪日 · 最低预计余额 -¥50.00')
+    await expect(summaries.nth(1)).toContainText('截至 2027-02-05 发薪日 · 最低预计余额 -¥120.00')
+  })
+
   test('待同步还款在选定同步账单前无法提交', async ({ page }) => {
     const csrf = await signIn(page)
     const cash = await ensureAccount(page.request, csrf, 'cash')
