@@ -2,7 +2,7 @@
 import PageControls from "./PageControls.vue"
 import { formatTradeRate, investmentFeeCaption, parseTradeRate } from '../services/investmentFee'
 import { formatMinor } from '../services/format'
-import { computed, nextTick, onBeforeUnmount, reactive, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { api, ApiError, idempotencyKey, request, type HoldingOperationRecord, type HoldingOperations, type Account, type DividendReminder, type InvestmentHolding, type InvestmentOverview } from '../services/api'
 import { suggestSecurities, type SecuritySuggestion } from '../services/stockMarket'
 
@@ -35,6 +35,9 @@ let listScrollTop = 0
 let editTrigger: HTMLElement | null = null
 
 function resetHistory() {
+  clearNAV()
+  institution.value = ''
+  openingFeeRate.value = ''
   replacement.value = ''
   editTrigger = null
   listScrollTop = 0
@@ -129,6 +132,50 @@ const needsQuantity = computed(() => ['open', 'buy', 'sell', 'reconcile'].includ
 const chooseAccount = ref(false)
 const dividendReminder = ref(false)
 const kind = computed(() => chooseAccount.value ? props.accounts?.find(account => account.id === form.account)?.kind : form.kind)
+const openingWealth = computed(() => kind.value === 'wealth' && form.action === 'open' && !form.holding)
+type WealthNAV = { price_micros: number; date: string; source: string }
+const institution = ref('')
+const openingFeeRate = ref('')
+const nav = ref<WealthNAV>()
+const navBusy = ref(false)
+const navIssue = ref('')
+let navTimer: number | undefined
+let navRequest: AbortController | undefined
+
+const navReady = computed(() => openingWealth.value && !!institution.value &&
+  (institution.value === 'fund' ? /^\d{6}$/ : /^[a-z0-9][a-z0-9._-]{0,63}$/i).test(form.symbol.trim()))
+
+function clearNAV() {
+  window.clearTimeout(navTimer)
+  navRequest?.abort()
+  navRequest = undefined
+  nav.value = undefined
+  navIssue.value = ''
+  navBusy.value = false
+}
+
+async function testNAV() {
+  if (!navReady.value || navBusy.value) return
+  clearNAV()
+  const controller = new AbortController()
+  navRequest = controller
+  navBusy.value = true
+  const query = new URLSearchParams({ institution: institution.value, code: form.symbol.trim() })
+  try {
+    const result = await request<WealthNAV>('/investment-wealth-nav?' + query, { signal: controller.signal })
+    if (navRequest === controller) nav.value = result
+  } catch (error) {
+    if (navRequest === controller) navIssue.value = error instanceof Error ? error.message : '净值查询失败'
+  } finally {
+    if (navRequest === controller) navBusy.value = false
+  }
+}
+
+watch([institution, () => form.symbol, () => form.account, openingWealth], () => {
+  clearNAV()
+  if (navReady.value && editor.value?.open) navTimer = window.setTimeout(testNAV, 450)
+}, { flush: 'sync' })
+
 const needsAmount = computed(() => form.action !== 'break_even')
 const suggestions = ref<SecuritySuggestion[]>([])
 const suggestBusy = ref(false)
@@ -174,7 +221,10 @@ function pickSuggestion(row: SecuritySuggestion) {
   clearSuggestions()
 }
 
-onBeforeUnmount(clearSuggestions)
+onBeforeUnmount(() => {
+  clearSuggestions()
+  clearNAV()
+})
 
 function edit(account?: InvestmentOverview['accounts'][number], holding?: InvestmentHolding) {
   resetHistory()
@@ -333,7 +383,11 @@ async function saveFeeRate() {
 
 const chargesFee = computed(() => ['open', 'buy', 'sell'].includes(form.action))
 const tradeFee = computed(() => {
-  const rate = replacement.value ? replacementRate.value : history.value?.holding.trade_fee_rate_ppm
+  let rate = replacement.value ? replacementRate.value : history.value?.holding.trade_fee_rate_ppm
+  if (openingWealth.value) {
+    if (!openingFeeRate.value.trim()) return '留空时沿用持仓费率。新标的默认 0.03%，最低 ¥5.00。'
+    try { rate = parseTradeRate(openingFeeRate.value) } catch { return '输入 0 至 100，最多四位小数。' }
+  }
   let amount = 0
   try { amount = scaled(form.amount, 2) } catch { /* Show the rate while the amount is incomplete. */ }
   return investmentFeeCaption(form.action, rate, amount)
@@ -344,7 +398,7 @@ async function save() {
     await saveFeeRate()
     return
   }
-  if (busy.value || (!importedEdit.value && !props.canWrite)) return
+  if (busy.value || navBusy.value || (!importedEdit.value && !props.canWrite)) return
   issue.value = ''
   busy.value = true
   try {
@@ -361,13 +415,22 @@ async function save() {
       await returnToHistory()
       return
     }
+    if (openingWealth.value && !navReady.value) throw new Error('请选择机构并填写有效的产品代码')
+    if (openingWealth.value && !nav.value && !navIssue.value) {
+      const account = form.account
+      const code = form.symbol
+      const provider = institution.value
+      await testNAV()
+      if (account !== form.account || code !== form.symbol || provider !== institution.value) return
+    }
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
       id: form.id, replaces_id: replacement.value, dividend_reminder: dividendReminder.value, account_id: form.account, holding_id: form.holding,
       action: form.action, symbol: form.symbol, name: form.name, occurred_on: form.date,
       amount_minor: needsAmount.value ? scaled(form.amount, 2) : 0,
       quantity_micros: needsQuantity.value ? scaled(form.quantity, 6) : 0,
       break_even_micros: needsAmount.value ? 0 : scaled(form.breakEven, 6),
-      valuation_price_micros: isReconciliation.value ? scaled(tradePrice.value, 6) : undefined,
+      valuation_price_micros: isReconciliation.value ? scaled(tradePrice.value, 6) : openingWealth.value ? nav.value?.price_micros : undefined,
+      trade_fee_rate_ppm: openingWealth.value ? parseTradeRate(openingFeeRate.value) : undefined,
       cash_account_id: needsAmount.value ? form.cash : '',
     }) })
     if (replacement.value) {
@@ -416,6 +479,13 @@ defineExpose({ edit, recordDividend })
         <option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option>
       </select></label>
       <template v-if="!form.holding">
+        <label v-if="openingWealth" class="field-label">机构<select v-model="institution" required>
+          <option value="" disabled>请选择机构</option>
+          <option value="fund">公募基金</option>
+          <option value="cmb">招商银行／招银理财</option>
+          <option value="bocomm">交通银行／交银理财</option>
+          <option value="other">其他机构（招商银行理财平台代销）</option>
+        </select></label>
         <label class="field-label">代码<input v-model="form.symbol" maxlength="64" required @input="queueSuggest(true)"></label>
         <label class="field-label">名称<input v-model="form.name" maxlength="191" required @input="queueSuggest(false)"></label>
         <ul v-if="suggestBusy || suggestions.length" class="investment-suggest" aria-label="证券与理财搜索建议">
@@ -426,6 +496,13 @@ defineExpose({ edit, recordDividend })
             </button>
           </li>
         </ul>
+        <template v-if="openingWealth">
+          <button type="button" class="btn-quiet" data-repeat-click :disabled="!navReady || navBusy || busy" @click="testNAV">
+            {{ navBusy ? '正在查询净值…' : '测试净值查询' }}
+          </button>
+          <p v-if="nav" class="form-hint" role="status">最新净值 ¥{{ nav.price_micros / 1000000 }} · {{ nav.date }} · {{ nav.source }}</p>
+          <p v-else-if="navIssue" class="inline-error" role="status">{{ navIssue }}。仍可按成交价建仓。</p>
+        </template>
       </template>
       <label class="field-label" v-else>操作<select v-model="form.action" :disabled="dividendReminder || !!replacement" @change="selectAction(form.action)">
         <option v-if="replacement && form.action === 'open'" value="open">建仓</option>
@@ -439,6 +516,7 @@ defineExpose({ edit, recordDividend })
       <label class="field-label" v-if="needsQuantity">份额<input v-model="form.quantity" inputmode="decimal" required @input="replacement && !isReconciliation && tradePrice && updateTradeAmount()"></label>
       <label class="field-label" v-if="needsAmount">{{ isReconciliation ? '总持仓成本（元）' : chargesFee ? '成交金额（元，不含手续费）' : '实收或实付金额（元）' }}<input v-model="form.amount" inputmode="decimal" required></label>
       <label class="field-label" v-else>保本价（元）<input v-model="form.breakEven" inputmode="decimal" required></label>
+      <label v-if="openingWealth" class="field-label">交易费率（%）<input v-model="openingFeeRate" inputmode="decimal" placeholder="可选，填写 0 免手续费"></label>
       <p v-if="isReconciliation" class="form-hint">按对账结果更新持仓估值，不产生资金流水。</p>
       <p v-else-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
       <label class="field-label" v-if="needsAmount && !isReconciliation && kind === 'wealth'">家庭账本<select v-model="form.cash">
@@ -451,7 +529,7 @@ defineExpose({ edit, recordDividend })
       <div class="investment-actions">
       <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="cancelEdit()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
       <button v-if="feeRateEditing" type="button" class="btn-primary" data-repeat-click :disabled="busy" @click="saveFeeRate">{{ busy ? '保存中' : '保存费率' }}</button>
-      <button v-else-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy">{{ busy ? '保存中' : '保存' }}</button>
+      <button v-else-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy || navBusy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
       <section v-if="editingHolding" v-show="!editingOperation && !feeRateEditing" class="editor-history" aria-label="交易记录">
         <h3>交易记录</h3>

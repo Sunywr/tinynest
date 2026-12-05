@@ -349,6 +349,11 @@
 - 贷款按固定利率和整月计息，试算支持等额本息、等额本金、缩短期限和降低月供。公积金按配置顺序、余额日期和缴存日推演，银行实扣以账单为准。
 - `GET /accounts?include=investments&investment_page=1&investment_order=desc` 返回默认每页五条 `page_items`、实际页码及全量汇总。可通过 `investment_page_size` 指定每页 1–50 条。排序方向支持 `asc` 和 `desc`。
 
+## 理财建仓净值
+
+- `GET /api/v1/investment-wealth-nav?institution=fund&code=000001` 需要登录及家庭身份。机构参数支持 `fund`（公募基金）、`cmb`（招商银行／招银理财）、`bocomm`（交通银行／交银理财）和 `other`（招商银行理财平台代销）。返回 `price_micros`、净值日期 `date` 和来源 `source`。无匹配净值返回 404，数据源故障返回 502。
+- `POST /api/v1/investment-operations` 的理财建仓可传 `trade_fee_rate_ppm`（百万分率，整数，0 表示免手续费）和 `valuation_price_micros`（初始估值净值）。自定义费率同时应用于建仓和后续交易。成交金额与份额仍由表单提交，净值用于市场估值。
+
 ## 投资流水和月度盈亏
 
 `GET /accounts?include=investments&investment_history_page=1` 额外返回 `history`（默认每页 20 项，可通过 `investment_history_page_size` 指定每页 1–50 条）、`history_page`、`history_pages` 和 `monthly`。投资流水按家庭及 pfm 来源记录编号同步，独立存档，不重放到现有账户余额。银证划转的正负号从银行卡视角表示。

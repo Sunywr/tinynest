@@ -80,6 +80,7 @@ func (a *API) replaceInvestmentOperation(ctx context.Context, tx *sql.Tx, p Prin
 		}
 		if change.Action == "open" {
 			change.Symbol, change.Name, change.HoldingID = symbol, name, ""
+			change.ValuationPrice = row.valuationPrice.Int64
 		}
 		if err := a.applyInvestmentOperation(ctx, tx, p, change, kind, row.terms); err != nil {
 			return err

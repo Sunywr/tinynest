@@ -90,6 +90,7 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 	a.route(mux, "GET /api/v1/accounts", a.handleListAccounts)
 	a.route(mux, "POST /api/v1/investment-transfers", a.handleInvestmentTransfer)
 	a.route(mux, "POST /api/v1/investment-operations", a.handleInvestmentOperation)
+	a.route(mux, "GET /api/v1/investment-wealth-nav", a.handleWealthNAV)
 	a.route(mux, "DELETE /api/v1/investment-operations/{id}", a.handleDeleteInvestmentOperation)
 	a.route(mux, "GET /api/v1/investment-holdings/{id}/operations", a.handleHoldingOperations)
 	a.route(mux, "PUT /api/v1/investment-holdings/{id}/trade-fee", a.handleHoldingTradeFee)

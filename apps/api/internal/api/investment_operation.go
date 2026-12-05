@@ -29,6 +29,7 @@ type investmentOperationInput struct {
 	Quantity         int64  `json:"quantity_micros"`
 	Amount           int64  `json:"amount_minor"`
 	ValuationPrice   int64  `json:"valuation_price_micros"`
+	TradeFeeRate     *int64 `json:"trade_fee_rate_ppm"`
 	BreakEven        int64  `json:"break_even_micros"`
 }
 
@@ -43,6 +44,10 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 400, "invalid_request", "请填写有效的操作日期")
 		return
 	}
+	if in.TradeFeeRate != nil && (in.Action != "open" || in.ReplacesID != "" || *in.TradeFeeRate < 0 || *in.TradeFeeRate > tradeFeeRateScale) {
+		writeErr(w, 400, "invalid_request", "建仓交易费率须在 0% 至 100% 之间")
+		return
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Symbol = strings.ToUpper(strings.TrimSpace(in.Symbol))
 	ctx := r.Context()
@@ -54,6 +59,9 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		}
 		if err := tx.QueryRowContext(ctx, "SELECT kind FROM investment_accounts WHERE household_id=? AND id=? AND status='active'", p.HouseholdID, in.AccountID).Scan(&kind); err != nil {
 			return err
+		}
+		if (in.TradeFeeRate != nil || (in.Action == "open" && in.ValuationPrice != 0)) && kind != "wealth" {
+			return errInvestmentOperation
 		}
 		var replay string
 		err := tx.QueryRowContext(ctx, "SELECT account_id FROM investment_operations WHERE household_id=? AND id=?", p.HouseholdID, in.ID).Scan(&replay)
@@ -169,6 +177,12 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		if err := tx.QueryRowContext(ctx, query, p.HouseholdID, holdingID).Scan(&feeRate); err != nil {
 			return err
 		}
+		if in.TradeFeeRate != nil {
+			feeRate = in.TradeFeeRate
+			if _, err := tx.ExecContext(ctx, "UPDATE investment_holdings SET trade_fee_rate_ppm=? WHERE household_id=? AND id=?", feeRate, p.HouseholdID, holdingID); err != nil {
+				return err
+			}
+		}
 	}
 	openingQuantity := position.quantityMicros
 	if in.Action == "sell" && in.Quantity > openingQuantity {
@@ -221,7 +235,12 @@ func (a *API) applyInvestmentOperation(ctx context.Context, tx *sql.Tx, p Princi
 		}
 		cash, next.netCostMinor = netCash.Int64(), netCost.Int64()
 	}
-	if in.Action == "open" {
+	if in.Action == "open" && in.ValuationPrice != 0 {
+		if in.ValuationPrice < 0 || kind != "wealth" {
+			return errInvestmentOperation
+		}
+		price, valuationPrice = in.ValuationPrice, &in.ValuationPrice
+	} else if in.Action == "open" {
 		computed := new(big.Int).Mul(big.NewInt(in.Amount), big.NewInt(10_000_000_000))
 		computed.Quo(computed, big.NewInt(in.Quantity))
 		if !computed.IsInt64() {

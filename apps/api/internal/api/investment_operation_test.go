@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 )
 
@@ -46,6 +47,39 @@ func TestInvestmentOperationCashAndReplay(t *testing.T) {
 		t.Fatalf("sell fee %d, want 600", actual)
 	}
 
+}
+
+func TestWealthOpeningTerms(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+	if _, err := database.Exec("INSERT INTO investment_accounts(id,household_id,kind,name) SELECT 'wealth-open',id,'wealth','Wealth' FROM households"); err != nil {
+		t.Fatal(err)
+	}
+	cash := c.mustOK("POST", "/api/v1/accounts", map[string]any{"name": "Cash", "kind": "cash", "opening_minor": 200000})["id"].(string)
+	body := map[string]any{"id": "custom-open", "account_id": "wealth-open", "symbol": "FUND", "name": "Fund", "occurred_on": "2026-11-01", "quantity_micros": 100000000, "amount_minor": 10000, "action": "open", "cash_account_id": cash, "trade_fee_rate_ppm": 0, "valuation_price_micros": 1234567}
+	path := "/api/v1/investment-operations"
+	c.mustOK("POST", path, body)
+	c.mustOK("POST", path, body)
+	var holding string
+	var rate sql.NullInt64
+	var price, value int64
+	if err := database.QueryRow("SELECT id,trade_fee_rate_ppm,price_micros,market_value_minor FROM investment_holdings WHERE account_id='wealth-open'").Scan(&holding, &rate, &price, &value); err != nil {
+		t.Fatal(err)
+	}
+	if !rate.Valid || rate.Int64 != 0 || price != 1234567 || value != 12346 {
+		t.Fatalf("opening rate=%v price=%d value=%d", rate, price, value)
+	}
+	if got := number(c.mustOK("GET", "/api/v1/accounts/"+cash, nil)["balance_minor"]); got != 190000 {
+		t.Fatalf("balance after zero-fee opening: %d", got)
+	}
+	delete(body, "trade_fee_rate_ppm")
+	delete(body, "valuation_price_micros")
+	body["id"], body["holding_id"], body["replaces_id"], body["amount_minor"] = "correct-open", holding, "custom-open", 10100
+	c.mustOK("POST", path, body)
+	if err := database.QueryRow("SELECT price_micros FROM investment_holdings WHERE id=?", holding).Scan(&price); err != nil || price != 1234567 {
+		t.Fatalf("opening correction changed the quote: %d, %v", price, err)
+	}
 }
 
 func TestHoldingTradeFeeOverride(t *testing.T) {

@@ -1510,6 +1510,46 @@ test.describe('E 资产', () => {
     await expect(editor.getByRole('list', { name: '证券与理财搜索建议' }).getByRole('button', { name: /招商银行/ })).toBeVisible()
   })
 
+  test('理财建仓自动查询净值、可测试重查并提交零费率', async ({ page }) => {
+    const overview = sampleInvestmentOverview()
+    const account = { ...overview.accounts[0], kind: 'wealth', name: '测试理财', holdings: [] }
+    await signIn(page)
+    await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
+      route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: { ...overview, accounts: [account] } } }))
+    await page.route('**/api/v1/stock-market?*', route => route.fulfill({ status: 502 }))
+    let lookups = 0
+    await page.route('**/api/v1/investment-wealth-nav?*', route => {
+      const query = new URL(route.request().url()).searchParams
+      expect(query.get('institution')).toBe('fund')
+      expect(query.get('code')).toBe('000001')
+      lookups++
+      return route.fulfill({ json: { price_micros: 1200000 + lookups, date: '2026-11-20', source: '天天基金' } })
+    })
+    let submitted: unknown
+    await page.route('**/api/v1/investment-operations', route => {
+      submitted = route.request().postDataJSON()
+      return route.fulfill({ json: { saved: true } })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    await page.getByRole('button', { name: '＋ 建仓' }).click()
+    const editor = page.getByRole('dialog', { name: '建仓' })
+    await editor.getByRole('combobox', { name: '投资账户' }).selectOption(account.id)
+    await editor.getByRole('combobox', { name: '机构', exact: true }).selectOption('fund')
+    await editor.getByLabel('代码').fill('000001')
+    await expect(editor.getByRole('status')).toHaveText(/1\.200001.*天天基金/)
+    await editor.getByRole('button', { name: '测试净值查询' }).click()
+    await expect(editor.getByRole('status')).toHaveText(/1\.200002.*天天基金/)
+    await editor.getByLabel('名称').fill('测试基金')
+    await editor.getByLabel('份额').fill('100')
+    await editor.getByLabel('成交金额（元，不含手续费）').fill('150')
+    await editor.getByLabel('交易费率（%）').fill('0')
+    await expect(editor.getByText(/本笔 ¥0\.00/)).toBeVisible()
+    await editor.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(editor).toBeHidden()
+    expect(submitted).toMatchObject({ amount_minor: 15000, trade_fee_rate_ppm: 0, valuation_price_micros: 1200002 })
+  })
+
   const statementDueOn = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 
   test('手动扫描标出初筛失败并保留观察仓和持仓', async ({ page }) => {
