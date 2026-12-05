@@ -288,13 +288,17 @@
 
 ### 11.1 待补明细占位
 
-用户懒得上传明细时，可把银行已报的当期应还**先记成一笔真实支出**，科目是自动确保存在的单层分类「待补明细」（`code=pending`，`cat_<householdID>_pending`），日期是还款截止日，备注写明账期、金额与「明细补录后请冲正本笔」。该接口是 §11 中唯一写账本的路径，契约要点：
+银行已报的当期应还可先记成一笔信用卡支出。使用单层分类「待补明细」（`code=pending`，`cat_<householdID>_pending`），业务日期为还款截止日，备注写明账期、金额与「明细补录后请冲正本笔」。
+
+启用 `TINYNEST_AUTO_CREDIT_STATEMENTS=true` 后，后台启动时及每小时使用现有绑定只读同步 QQ 或 163 邮箱。自动占位限于最新且尚未超过还款截止日的已出人民币账单，须确认账期、银行金额与截止日。存在当期消费、卡上已有余额、出账后已有还款、账单信息冲突或该账单曾生成占位时，保留账单供对账。流水与分录、账单关联及审计原子写入，审计记录标明后台来源。手动同步接口仍只同步账单。
+
+手动占位接口契约：
 
 - **只接受 `statement_id`**：金额、账期、截止日全部取自已落库的 `card_statements` 行，客户端不能提交金额；`statement_id` 不属于本家庭这张卡时按 404 处理，不泄露他人数据。分类行由事务内 `placeholderCategory()` 确保存在（缺失则按 `kind='expense'` 追加排序插入，已被软删除则重新激活），不新增迁移种子。
 - 拒绝条件（均 409，`message` 即界面文案）：`cycle_not_closed`（`period_end_on` 晚于业务今天，账期没结束就没有应还）、`amount_unknown`（银行未报金额或 ≤0）、`due_date_unknown`（银行未报截止日且账户未配 `due_day`，或日期无法解析）、`cycle_already_recorded`（该账期已有有效支出净额，重复占位会双计）。银行未报截止日但账户配了还款日时，按账期结束日 + `dueAfter()` 推算截止日。
 - 幂等：`PRIMARY KEY(household_id, statement_id)` + 幂等键 `statement-placeholder:<statement_id>`。已挂占位再请求返回 409 `placeholder_exists`（响应带 `transaction_id`）；占位已被冲正则返回 409 `placeholder_reversed`。事务内会**重新检查**关联与账期净额，因此并发同步或重复点击不会双计；唯一键冲突回滚后重读关联再回 409，而不是 500。
 - 一次性写入：`transactions` 行、配平分录（`journal_entries` / `journal_lines`）、`statement_placeholders` 关联、审计日志在同一 `WithTx` 内完成，任一失败整体回滚。
-- 删除方式：走标准 `DELETE /transactions/{id}`（冲正，`reversal_of` 沿用原 `occurred_on`），同一账期净额归零；关联行保留以便界面显示「已冲正」并阻止重复占位。补录真实明细后可直接冲正占位，顺序不限。
+- 冲正方式：走标准 `DELETE /transactions/{id}`，冲正分录沿用原业务日期。关联行保留以便显示「已冲正」并阻止重复占位。上传并确认入账前，先冲正该账期的待补明细。
 - 与还款计划的关系：计划把这笔占位按 `statement_placeholders` 里的**银行账期**归入对应账期（而不是 `occurred_on` 所在的下一期），因此逾期未还会显示为 `overdue`、待还合计包含该金额；被冲正的占位不再计入。
 
 ### 11.2 账单明细补录

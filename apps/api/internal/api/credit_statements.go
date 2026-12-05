@@ -160,60 +160,100 @@ func (a *API) handleStatementSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, linked, conflicts, reported := 0, 0, 0, []map[string]any{}
-	err := a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
+	result, err := a.saveStatementSync(r.Context(), target, items, false)
+	if err != nil {
+		writeStatementMailboxError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"since": since.Format(time.DateOnly), "created": result.created, "linked": result.linked,
+		"conflicts": result.conflicts, "needs_review": len(items) - result.created - result.linked - result.conflicts,
+		"items": result.reported,
+	})
+}
+
+type statementSyncResult struct {
+	created, linked, conflicts int
+	reported                   []map[string]any
+}
+
+func (a *API) saveStatementSync(ctx context.Context, target statementReadTarget, items []statementMailPreview,
+	automatic bool) (statementSyncResult, error) {
+	result := statementSyncResult{reported: []map[string]any{}}
+	var options *sql.TxOptions
+	if automatic {
+		options = &sql.TxOptions{Isolation: sql.LevelSerializable}
+	}
+	tx, err := a.DB.BeginTx(ctx, options)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	err = func() error {
 		// Re-verify before writing: disabling the mailbox releases the binding
 		// and rotating the authorisation code raises the config version.
-		config, err := loadStatementMailbox(r.Context(), tx, principalOf(target), target.provider)
+		config, err := loadStatementMailbox(ctx, tx, principalOf(target), target.provider)
 		if err != nil {
 			return err
 		}
 		if config.version != target.version || config.cipher == "" {
 			return errConflict
 		}
-		if _, err := a.statementCardName(r.Context(), tx, target); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return errConflict
-			}
+		name, err := a.statementCardName(ctx, tx, target)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		statementDay, err := a.statementCardDay(r.Context(), tx, target)
+		if name != target.cardName {
+			return errConflict
+		}
+		var keyword string
+		if err := tx.QueryRowContext(ctx, `SELECT subject_keyword FROM statement_mailbox_card_links
+			WHERE household_id=? AND account_id=? AND user_id=? AND provider=?`,
+			target.householdID, target.accountID, target.userID, target.provider).Scan(&keyword); err != nil {
+			return err
+		}
+		if keyword != target.subjectKeyword {
+			return errConflict
+		}
+		statementDay, err := a.statementCardDay(ctx, tx, target)
 		if err != nil {
 			return err
 		}
 		for _, item := range items {
-			result, err := a.storeStatementSummary(r.Context(), tx, target, item, statementDay)
+			outcome, err := a.storeStatementSummary(ctx, tx, target, item, statementDay)
 			if err != nil {
 				return err
 			}
-			reported = append(reported, map[string]any{
-				"statement_on": item.StatementOn, "due_on": item.DueOn, "result": result,
+			result.reported = append(result.reported, map[string]any{
+				"statement_on": item.StatementOn, "due_on": item.DueOn, "result": outcome,
 			})
-			switch result {
+			switch outcome {
 			case "created":
-				created++
+				result.created++
 			case "linked", "unchanged":
-				linked++
+				result.linked++
 			case "conflict":
-				conflicts++
+				result.conflicts++
 			}
 		}
-		if created+conflicts > 0 {
-			return audit(r.Context(), tx, principalOf(target), "sync_card_statement",
+		p := principalOf(target)
+		if automatic {
+			p.Username = "statement-mailbox-worker"
+			if err := a.maybePlaceSyncedStatement(ctx, tx, p, target.accountID, items); err != nil {
+				return err
+			}
+		}
+		if result.created+result.conflicts > 0 {
+			return audit(ctx, tx, p, "sync_card_statement",
 				"card_statement", target.accountID, fmt.Sprintf(
-					`{"created":%d,"linked":%d,"conflicts":%d}`, created, linked, conflicts))
+					`{"created":%d,"linked":%d,"conflicts":%d}`, result.created, result.linked, result.conflicts))
 		}
 		return nil
-	})
+	}()
 	if err != nil {
-		writeStatementMailboxError(w, err)
-		return
+		return result, err
 	}
-	writeJSON(w, 200, map[string]any{
-		"since": since.Format(time.DateOnly), "created": created, "linked": linked,
-		"conflicts": conflicts, "needs_review": len(items) - created - linked - conflicts,
-		"items": reported,
-	})
+	return result, tx.Commit()
 }
 
 func principalOf(target statementReadTarget) Principal {

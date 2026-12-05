@@ -95,6 +95,7 @@ V2 不做旧库原地升级。若本地库是 V1 结构（缺少 `schema_meta.ba
 | `TINYNEST_MYSQL_SOCKET` / `_DATABASE` / `_USER` | MySQL 模式必填；通过本机 Unix socket 连接 |
 | `TINYNEST_MYSQL_PASSWORD_FILE` | MySQL 口令文件；也支持 `CREDENTIALS_DIRECTORY/mysql-password` |
 | `TINYNEST_MAIL_KEY_FILE` | 可选，32 字节邮件加密密钥；也支持 `CREDENTIALS_DIRECTORY/mail-key` |
+| `TINYNEST_AUTO_CREDIT_STATEMENTS` | 默认为 `false`。设为 `true` 后启用绑定邮箱的账单同步及符合条件的自动占位，需配置邮件加密密钥 |
 | `TINYNEST_SETUP_TOKEN` | 一次性初始化令牌；未配置时 `POST /api/v1/setup` 返回 403 `setup_disabled` |
 | `TINYNEST_SETUP_DISABLED` | 严格 `true`/`false`；`true` 时初始化端点对任何请求都返回 403 |
 | `TINYNEST_COOKIE_SECURE` | **必填** `true`（生产 HTTPS）/ `false`（本地纯 HTTP）；缺失或非法拒绝启动 |

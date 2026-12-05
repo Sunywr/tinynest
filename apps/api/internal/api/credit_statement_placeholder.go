@@ -116,14 +116,7 @@ func (a *API) handleStatementPlaceholder(w http.ResponseWriter, r *http.Request)
 	}
 
 	transactionID, entryID, key := newID("tx"), newID("je"), placeholderKey(statementID)
-	note := placeholderNote(source, dueOn)
-	values := transactionValues{
-		Type:       "expense",
-		Amount:     money.Minor(source.amountMinor),
-		OccurredOn: dueOn,
-		AccountID:  &accountID,
-		Note:       &note,
-	}
+	var categoryID string
 	err = a.DB.WithTx(r.Context(), func(tx *sql.Tx) error {
 		// Re-check the two facts that make this write safe after the tx lock is
 		// held: the statement may have been synchronised again, and the same
@@ -143,30 +136,8 @@ func (a *API) handleStatementPlaceholder(w http.ResponseWriter, r *http.Request)
 			recorded = charge
 			return errPlaceholderCycleRecorded
 		}
-		categoryID, err := a.placeholderCategory(r.Context(), tx, p.HouseholdID)
-		if err != nil {
-			return err
-		}
-		values.CategoryID = &categoryID
-		entry, err := a.buildTransactionEntry(r.Context(), tx, p.HouseholdID, values, transactionID, entryID)
-		if err != nil {
-			return err
-		}
-		if err := db.SaveEntry(r.Context(), tx, entry, p.HouseholdID, key, p.Username); err != nil {
-			return err
-		}
-		if err := insertTransactionRow(r.Context(), tx, p.HouseholdID, values, transactionID, entryID, key, p.Username); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(r.Context(), `INSERT INTO statement_placeholders
-			(household_id,statement_id,transaction_id,period_start_on,period_end_on,due_on,created_at)
-			VALUES(?,?,?,?,?,?,?)`,
-			p.HouseholdID, statementID, transactionID, nullableText(source.periodStart),
-			source.periodEnd, dueOn, a.nowUTC()); err != nil {
-			return err
-		}
-		return audit(r.Context(), tx, p, placeholderAuditAction, "transaction", transactionID,
-			fmt.Sprintf(`{"statement_id":%q,"amount_minor":%d,"due_on":%q}`, statementID, source.amountMinor, dueOn))
+		categoryID, err = a.saveStatementPlaceholder(r.Context(), tx, p, accountID, source, dueOn, transactionID, entryID, key)
+		return err
 	})
 	switch {
 	case err == nil:
@@ -176,7 +147,7 @@ func (a *API) handleStatementPlaceholder(w http.ResponseWriter, r *http.Request)
 			"amount_minor": source.amountMinor, "currency": "CNY",
 			"occurred_on": dueOn, "due_on": dueOn,
 			"period_start_on": nullableText(source.periodStart), "period_end_on": source.periodEnd,
-			"category_id": *values.CategoryID, "category_name": placeholderCategoryName,
+			"category_id": categoryID, "category_name": placeholderCategoryName,
 		})
 	case errors.Is(err, errPlaceholderCycleRecorded):
 		writeErr(w, http.StatusConflict, "cycle_already_recorded", placeholderRecordedMessage(recorded))
@@ -191,6 +162,37 @@ func (a *API) handleStatementPlaceholder(w http.ResponseWriter, r *http.Request)
 		}
 		internalErr(w, err)
 	}
+}
+
+func (a *API) saveStatementPlaceholder(ctx context.Context, tx *sql.Tx, p Principal, accountID string,
+	source statementPlaceholderSource, dueOn, transactionID, entryID, key string) (string, error) {
+	categoryID, err := a.placeholderCategory(ctx, tx, p.HouseholdID)
+	if err != nil {
+		return "", err
+	}
+	note := placeholderNote(source, dueOn)
+	values := transactionValues{
+		Type: "expense", Amount: money.Minor(source.amountMinor), OccurredOn: dueOn,
+		AccountID: &accountID, CategoryID: &categoryID, Note: &note,
+	}
+	entry, err := a.buildTransactionEntry(ctx, tx, p.HouseholdID, values, transactionID, entryID)
+	if err != nil {
+		return "", err
+	}
+	if err := db.SaveEntry(ctx, tx, entry, p.HouseholdID, key, p.Username); err != nil {
+		return "", err
+	}
+	if err := insertTransactionRow(ctx, tx, p.HouseholdID, values, transactionID, entryID, key, p.Username); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO statement_placeholders
+		(household_id,statement_id,transaction_id,period_start_on,period_end_on,due_on,created_at)
+		VALUES(?,?,?,?,?,?,?)`, p.HouseholdID, source.statementID, transactionID, nullableText(source.periodStart),
+		source.periodEnd, dueOn, a.nowUTC()); err != nil {
+		return "", err
+	}
+	return categoryID, audit(ctx, tx, p, placeholderAuditAction, "transaction", transactionID,
+		fmt.Sprintf(`{"statement_id":%q,"amount_minor":%d,"due_on":%q}`, source.statementID, source.amountMinor, dueOn))
 }
 
 // loadStatementForPlaceholder reads one stored bank summary, scoped to the

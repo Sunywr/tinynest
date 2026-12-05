@@ -9,7 +9,7 @@
 > 迁移 007 的 `project_budgets` 只做「预算 − 关联流水」额度统计（无 V1 `projects` 表与项目路由）；
 > 迁移 009–011 的账单邮箱只读 IMAP 并只存 AES-GCM 密文授权码；迁移 012 的 `card_statements` / `card_statement_sources`
 > 只保存**银行报的**账期金额用于只读比对，不写分录、不参与还款计划，命名刻意避开 V1 的 `credit_statements` / `credit_statement_items`。
-> 迁移 013 的 `statement_placeholders` 只是「银行账单 ↔ 待补明细占位流水」的一对一关联 + 银行自己报的账期日期：占位本身是一条**真实的信用卡支出分录**（分类「待补明细」、`occurred_on`=还款截止日），由用户点按钮确认后生成，不是 V1 的自动过账/分期/利息，明细补录后冲正即归零。
+> 迁移 013 的 `statement_placeholders` 是「银行账单 ↔ 待补明细占位流水」的一对一关联，并保存账期日期。占位是一条**真实的信用卡支出分录**（分类「待补明细」、`occurred_on`=还款截止日）。用户可手动生成。运维启用 `TINYNEST_AUTO_CREDIT_STATEMENTS` 后，后台可按 [API 契约](docs/api-v2.md#111-待补明细占位) 为符合条件的最新空账期生成占位。补录明细前先冲正。
 > 迁移 014 的 `statement_details` 是「银行导出的账单明细文件 ↔ 逐行判定结果」的登记表：每行明细按 `row_key`（日期+金额+卡尾+币种+摘要的哈希 + 出现序号）存一条分类与状态，只有识别为**消费**且账本没有对应流水的行，才在用户点「确认入账」后生成一笔分类「账单补录」的信用卡支出；退款、还款或转入、费用利息与未识别行只登记不记账，明细的语义判定全部在服务端完成，不做 V1 的 IMAP 自动过账、分期或利息计提。生产数据库**不做 V1 原地升级**，
 > 清理与切换由用户按 [生产清理手册](docs/plans/v2-prod-purge-runbook.md) 与
 > [新库切换手册](docs/plans/v2-cutover-runbook.md) 执行；未执行前相关结论一律 `UNVERIFIED`。
@@ -119,7 +119,7 @@
 | 保留 | 前端五界面：账单 / 记账面板 / 图表 / 资产 / 我的；账户行内转账；前端 xlsx 导出；PWA |
 | 退役 | V1 信用账单（`credit_statements` / `credit_statement_items` 及其还款、调整、计提）、分期、负债、到期调度、**V1 投资交易**、股票自选、V1 账单导入（`statement_import_*`）、V1 信用账单邮件（`credit_mailbox*` / IMAP 自动过账）、V1 项目（`projects` 表）、仪表盘、退款、家庭公告 |
 
-退役模块的路由、视图与表结构已删除；`internal/credit`、`internal/invest` 包不存在。不要以「历史兼容」为名恢复它们。信用卡还款计划只保留 `accounts` 两列配置与 `internal/api/credit_debt.go` 的只读派生，不构成恢复 V1 信用账单模块。这些例外都只是数据或人工确认的记账：只读投资估值快照是 pfm 导入的展示数据，不提供买卖、转账、估值重算或已实现收益账务；`card_statements` 是银行报的账期金额，只用于与账本派生值比对差异，本身不产生分录——用户显式点击「生成待补流水」才由 `statement_placeholders` 关联一笔占位支出；`statement_details` 是明细文件的逐行登记表，入账动作由用户点「确认入账」触发、金额与日期一律取银行原文，解析、分类、匹配、幂等全在服务端完成，浏览器不提交金额。三者都不是 V1 的 IMAP 自动过账、分期或利息计提，也不等于恢复 `statement_import_*`。009/010 留下的 `credit_statement_mailboxes` / `credit_statement_bindings` 是 011 拆分前的旧结构，011 复制数据但不删表，新代码不再读写。
+退役模块的路由、视图与表结构已删除；`internal/credit`、`internal/invest` 包不存在。不要以「历史兼容」为名恢复它们。信用卡还款计划只保留 `accounts` 两列配置与 `internal/api/credit_debt.go` 的只读派生，不构成恢复 V1 信用账单模块。只读投资估值快照是 pfm 导入的展示数据，不提供买卖、转账、估值重算或已实现收益账务；`card_statements` 保存银行报的账期金额供对账，待补占位透过 `statement_placeholders` 单独登记。自动占位只处理符合条件的账单，不解析邮件里的消费明细。`statement_details` 是明细文件的逐行登记表，入账动作由用户点「确认入账」触发、金额与日期一律取银行原文，解析、分类、匹配、幂等全在服务端完成，浏览器不提交金额。上述功能不恢复 V1 分期、利息计提或 `statement_import_*`。009/010 留下的 `credit_statement_mailboxes` / `credit_statement_bindings` 是 011 拆分前的旧结构，011 复制数据但不删表，新代码不再读写。
 
 ## Phase 0（历史，仅存档，不再约束当前代码）
 

@@ -26,6 +26,7 @@ type statementSyncFixture struct {
 	server     *httptest.Server
 	client     *testClient
 	database   *db.DB
+	api        *API
 	mails      []statementMailPreview
 	beforeRead func()
 	cardID     string
@@ -36,7 +37,7 @@ type statementSyncFixture struct {
 func newStatementSyncFixture(t *testing.T) *statementSyncFixture {
 	t.Helper()
 	fixture := &statementSyncFixture{t: t}
-	ts, client, database := newTestServerWithOptions(t, Options{
+	options := Options{
 		MailKey:               bytes.Repeat([]byte{7}, 32),
 		StatementMailboxProbe: func(context.Context, string, string) error { return nil },
 		StatementMailboxFetch: func(context.Context, string, string, string, string, string, time.Time) ([]statementMailPreview, error) {
@@ -46,12 +47,14 @@ func newStatementSyncFixture(t *testing.T) *statementSyncFixture {
 			}
 			return fixture.mails, nil
 		},
-	})
+	}
+	ts, client, database := newTestServerWithOptions(t, options)
 	t.Cleanup(func() {
 		_ = database.Close()
 		ts.Close()
 	})
 	fixture.server, fixture.client, fixture.database = ts, client, database
+	fixture.api = New(database, options)
 	fixture.category = client.firstCategory("expense")
 	card := client.mustOK("POST", "/api/v1/accounts", map[string]any{
 		"kind": "credit", "name": "浦发信用卡(4321)", "statement_day": 1, "due_day": 25,
@@ -63,6 +66,86 @@ func newStatementSyncFixture(t *testing.T) *statementSyncFixture {
 		t.Fatalf("bind card: %d %v", status, body)
 	}
 	return fixture
+}
+
+func TestAutomaticStatementSyncPostsOnlyAnEmptyCurrentCycle(t *testing.T) {
+	for _, tc := range []struct {
+		name                                                                                 string
+		existing, conflict, dateConflict, unreadableLatest, expired, repayment, priorBalance bool
+		want                                                                                 int
+	}{
+		{name: "empty cycle", want: 1},
+		{name: "partial ledger", existing: true},
+		{name: "conflicting mail", conflict: true},
+		{name: "different deadlines", dateConflict: true},
+		{name: "newer statement needs review", unreadableLatest: true},
+		{name: "historical bill", expired: true},
+		{name: "payment after close", repayment: true},
+		{name: "prior outstanding card balance", priorBalance: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStatementSyncFixture(t)
+			f.api.opts.Clock = fixedBusinessClock()
+			due := "2026-11-25"
+			if tc.expired {
+				due = "2026-11-21"
+			}
+			f.setMails(summaryMail(401, "2026-11-01", due, 10000))
+			if tc.existing {
+				f.expense(100, "2026-10-15")
+			}
+			if tc.priorBalance {
+				f.expense(100, "2026-09-15")
+			}
+			if tc.repayment {
+				cash := f.client.createAccount("cash", "还款账户", 10000)
+				f.client.transfer(cash, f.cardID, 100, "2026-11-05")
+			}
+			if tc.conflict {
+				f.setMails(f.mails[0], summaryMail(402, "2026-11-01", due, 20000))
+			}
+			if tc.dateConflict {
+				f.setMails(f.mails[0], summaryMail(402, "2026-11-01", "2026-11-27", 10000))
+			}
+			if tc.unreadableLatest {
+				f.setMails(f.mails[0], statementMailPreview{UID: 402, StatementOn: "2026-11-15", NeedsReview: "应还金额无法识别"})
+			}
+			before := f.counts()
+			f.api.syncAutomaticStatements(context.Background())
+			f.api.syncAutomaticStatements(context.Background())
+			after := f.counts()
+			if after.statements != 1 || after.placeholders != tc.want ||
+				after.transactions != before.transactions+tc.want || after.lines != before.lines+2*tc.want {
+				t.Fatalf("automatic sync counts before=%+v after=%+v", before, after)
+			}
+			if tc.want == 1 {
+				row := f.statements()[0]
+				if f.client.accountBalance(f.cardID) != -10000 || row["placeholder_state"] != "awaiting_detail" {
+					t.Fatalf("automatic placeholder did not enter the ledger once: %v", row)
+				}
+				f.client.mustOK("DELETE", "/api/v1/transactions/"+row["placeholder_transaction_id"].(string), nil)
+				f.api.syncAutomaticStatements(context.Background())
+				if f.client.accountBalance(f.cardID) != 0 || f.statements()[0]["placeholder_state"] != "reversed" {
+					t.Fatal("automatic sync recreated a reversed placeholder")
+				}
+			}
+		})
+	}
+}
+
+func TestAutomaticStatementSyncRespectsUnbindDuringRead(t *testing.T) {
+	f := newStatementSyncFixture(t)
+	f.api.opts.Clock = fixedBusinessClock()
+	f.setMails(summaryMail(401, "2026-11-01", "2026-11-25", 10000))
+	f.beforeRead = func() {
+		if status, body := f.client.do("DELETE", f.bindingPath()+"?version=1", nil); status != http.StatusNoContent {
+			t.Fatalf("unbind during fetch: %d %v", status, body)
+		}
+	}
+	f.api.syncAutomaticStatements(context.Background())
+	if counts := f.counts(); counts.statements != 0 || counts.placeholders != 0 {
+		t.Fatalf("wrote data after unbind: %+v", counts)
+	}
 }
 
 func (f *statementSyncFixture) bindingPath() string {

@@ -216,6 +216,18 @@ func main() {
 	defer stop()
 
 	businessAPI.StartMailWorker(ctx)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TINYNEST_AUTO_CREDIT_STATEMENTS"))) {
+	case "true":
+		if len(mailKey) == 0 {
+			slog.Error("automatic credit statements require a mail key")
+			os.Exit(1)
+		}
+		businessAPI.StartStatementWorker(ctx)
+	case "", "false":
+	default:
+		slog.Error("TINYNEST_AUTO_CREDIT_STATEMENTS must be true or false")
+		os.Exit(1)
+	}
 
 	go func() {
 		<-ctx.Done()
