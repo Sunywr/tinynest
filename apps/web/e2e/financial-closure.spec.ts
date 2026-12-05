@@ -1949,7 +1949,7 @@ test.describe('E 资产', () => {
   const placeholderStatement = (cardName: string, cardId: string, state: string) => ({
     id: 'stmt_ph', account_id: cardId, account_name: cardName,
     period_start_on: '2026-10-02', period_end_on: '2026-11-01', due_on: statementDueOn,
-    currency: 'CNY', amount_due_minor: 120000, status: 'reconciled', review_reason: '',
+    currency: 'CNY', amount_due_minor: 120000, status: 'pending_review', review_reason: '',
     source_count: 1, ledger_charge_minor: 0, difference_minor: 120000,
     placeholder_transaction_id: state === 'awaiting_detail' ? 'tx_ph' : null, placeholder_state: state,
   })
@@ -1965,12 +1965,9 @@ test.describe('E 资产', () => {
 
   test('E11 生成待补流水需确认，成功后回显占位状态', async ({ page }) => {
     const { card } = await openPlaceholderCard(page)
-    let listed = 0
     let posted = 0
-    await page.route('**/api/v1/credit-statements', route => {
-      listed += 1
-      return route.fulfill({ json: { items: [placeholderStatement(card.name, card.id, listed > 1 ? 'awaiting_detail' : '')] } })
-    })
+    await page.route('**/api/v1/credit-statements', route =>
+      route.fulfill({ json: { items: [placeholderStatement(card.name, card.id, posted ? 'awaiting_detail' : '')] } }))
     await page.route('**/api/v1/accounts/*/credit-statement-placeholder', route => {
       posted += 1
       return route.fulfill({
