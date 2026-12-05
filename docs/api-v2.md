@@ -368,6 +368,10 @@
 
 ## 持仓股息率及 pfm 房产导入
 
+家庭写入成员可以通过 `PUT /investment-accounts/{id}/settings` 保存投资账户名称 `name` 和股息目标 `dividend_targets_minor`。名称保存为本地显示名，PFM 同步继续使用原账户标识。目标为证券账户独立配置的年度正整数分金额，最多 12 个，自动升序，空数组清除计划。理财账户可以改名，且须提交空数组。
+
+`GET /accounts?include=investments` 在配置了计划的证券账户上返回 `dividend_targets_minor` 和 `trailing_dividends_minor`。进度按上海业务日期统计近 12 个月已记录的实收净股息，包括本地分红及差别税、已匹配的 PFM 分红及其更正。去年同日为起点且不含，当日为终点且包含。无日期的快照总额不计入进度。
+
 持仓的 `dividend_yield_bp` 使用累计记录股息除以持仓成本，`manual_dividend_yield_bp` 独立展示。家庭写入成员可调用 `PUT /investment-holdings/{id}/dividend-yield` 保存基点值或以 `null` 清除。手填值只作查看，不改变股息金额或盈亏。
 
 迁移 021 扩充 MySQL 房产 JSON 容量。维护脚本 `scripts/pfm-import-properties.mysql.sql` 按已绑定的 pfm 家庭成员导入启用的房产、冲还账户及未来计划；默认回滚，指定 `@pfm_apply=1` 才提交。来源 ID 固定，重跑不覆盖已经导入的房产。未来贷款计划保留 pfm 的逐期金额，TinyNest 新记提前还款后按当前利率和重算策略更新受影响期数。

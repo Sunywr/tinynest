@@ -88,6 +88,7 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 
 	// Accounts
 	a.route(mux, "GET /api/v1/accounts", a.handleListAccounts)
+	a.route(mux, "PUT /api/v1/investment-accounts/{id}/settings", a.handleInvestmentAccountSettings)
 	a.route(mux, "POST /api/v1/investment-transfers", a.handleInvestmentTransfer)
 	a.route(mux, "POST /api/v1/investment-operations", a.handleInvestmentOperation)
 	a.route(mux, "GET /api/v1/investment-wealth-nav", a.handleWealthNAV)

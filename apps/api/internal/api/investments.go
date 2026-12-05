@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -50,6 +52,7 @@ type investmentAccountDTO struct {
 	ID                 string                 `json:"id"`
 	Kind               string                 `json:"kind"`
 	Name               string                 `json:"name"`
+	NameOverridden     bool                   `json:"name_overridden,omitempty"`
 	Institution        string                 `json:"institution"`
 	OwnerMemberID      string                 `json:"owner_member_id"`
 	OwnerName          string                 `json:"owner_name"`
@@ -63,6 +66,8 @@ type investmentAccountDTO struct {
 	ReturnMinor        int64                  `json:"return_minor"`
 	ReturnBP           int64                  `json:"return_bp"`
 	DividendYieldBP    int64                  `json:"dividend_yield_bp"`
+	DividendTargets    []int64                `json:"dividend_targets_minor,omitempty"`
+	TrailingDividends  *int64                 `json:"trailing_dividends_minor,omitempty"`
 	HoldingCount       int64                  `json:"holding_count"`
 	Holdings           []investmentHoldingDTO `json:"holdings"`
 }
@@ -189,7 +194,8 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 	accounts := []investmentAccountDTO{}
 	accountIndex := map[string]int{}
 	rows, err := a.DB.QueryContext(ctx, `
-		SELECT ia.id, ia.kind, ia.name, COALESCE(ia.institution,''),
+		SELECT ia.id, ia.kind, COALESCE(ia.display_name,ia.name), ia.display_name IS NOT NULL,
+		       ia.dividend_targets_minor, COALESCE(ia.institution,''),
 		       COALESCE(ia.owner_member_id,''), COALESCE(hm.name,''),
 		       ia.status, ia.cash_minor + COALESCE((
 		         SELECT SUM(l.debit_minor-l.credit_minor) FROM journal_lines l
@@ -202,7 +208,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		FROM investment_accounts ia
 		LEFT JOIN household_members hm ON hm.id=ia.owner_member_id
 		WHERE ia.household_id=? AND ia.status<>'deleted'
-		ORDER BY CASE ia.kind WHEN 'security' THEN 0 ELSE 1 END, ia.name, ia.id`,
+		ORDER BY CASE ia.kind WHEN 'security' THEN 0 ELSE 1 END, COALESCE(ia.display_name,ia.name), ia.id`,
 		householdID)
 	if err != nil {
 		return nil, err
@@ -210,15 +216,26 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 	for rows.Next() {
 		var v investmentAccountDTO
 		var holdingDividends int64
-		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.Institution, &v.OwnerMemberID, &v.OwnerName,
+		var targets sql.NullString
+		if err := rows.Scan(&v.ID, &v.Kind, &v.Name, &v.NameOverridden, &targets, &v.Institution, &v.OwnerMemberID, &v.OwnerName,
 			&v.Status, &v.CashMinor, &v.DividendsMinor, &holdingDividends); err != nil {
 			_ = rows.Close()
 			return nil, err
+		}
+		if targets.Valid {
+			if err := json.Unmarshal([]byte(targets.String), &v.DividendTargets); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
 		}
 		v.DividendsMinor = max(v.DividendsMinor, holdingDividends)
 		v.Holdings = []investmentHoldingDTO{}
 		accountIndex[v.ID] = len(accounts)
 		accounts = append(accounts, v)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -305,7 +322,7 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		filtered := accounts[:0]
 		accountIndex = map[string]int{}
 		for _, account := range accounts {
-			if !matchedAccounts[account.ID] {
+			if !matchedAccounts[account.ID] && !strings.Contains(strings.ToLower(account.Name), needle) {
 				continue
 			}
 			accountIndex[account.ID] = len(filtered)
@@ -394,6 +411,18 @@ func (a *API) investmentOverview(ctx context.Context, householdID, query string)
 		if idx, ok := accountIndex[position.accountID]; ok {
 			for _, dividend := range dividends {
 				accounts[idx].DividendsMinor += dividend.Cash - dividend.importedTax
+			}
+		}
+	}
+	if slices.ContainsFunc(accounts, func(acc investmentAccountDTO) bool { return len(acc.DividendTargets) > 0 }) {
+		net, err := a.investmentTrailingDividends(ctx, householdID)
+		if err != nil {
+			return nil, err
+		}
+		for i := range accounts {
+			if len(accounts[i].DividendTargets) > 0 {
+				amount := net[accounts[i].ID]
+				accounts[i].TrailingDividends = &amount
 			}
 		}
 	}

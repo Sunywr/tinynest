@@ -66,7 +66,7 @@ func (a *API) handleInvestmentTransfer(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var investmentName string
-		if err := tx.QueryRowContext(ctx, "SELECT name FROM investment_accounts WHERE household_id=? AND id=? AND status='active' AND kind IN ('security','wealth')",
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(display_name,name) FROM investment_accounts WHERE household_id=? AND id=? AND status='active' AND kind IN ('security','wealth')",
 			p.HouseholdID, in.InvestmentID).Scan(&investmentName); err != nil {
 			return err
 		}

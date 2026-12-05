@@ -1,6 +1,6 @@
 # 运行与部署指引（服务器 A/B 完全独立）
 
-> 适用版本：**V2 记账重置**。数据层为 V2 基线：两个方言各 29 个迁移文件（`001`–`029`），空库迁移后 56 张表、MySQL 运行时 57 张、SQLite 58 张；不支持 V1 旧库原地升级。
+> 适用版本：**V2 记账重置**。数据层为 V2 基线。SQLite 和 MySQL 各有 34 个迁移文件（`001`–`034`）。不支持 V1 旧库原地升级。
 > 生产清理与新库切换由用户执行，步骤与证据要求以 [生产清理手册](plans/v2-prod-purge-runbook.md) 与 [新库切换手册](plans/v2-cutover-runbook.md) 为准。
 > 本地开发见 [DEVELOPMENT.md](DEVELOPMENT.md)，架构与边界见 [architecture.md](architecture.md)，安全底线见 [security.md](security.md)。
 
@@ -58,12 +58,14 @@
 
 ## 4. 数据库迁移与基线
 
-- 迁移文件：SQLite 在 `apps/api/internal/db/migrations/`、MySQL 在 `apps/api/internal/db/mysql/` 下同名，各 **33 个版本文件**：`001_core.sql`、`002_bookkeeping.sql`、`003_category_style.sql`、`004_credit_cycle.sql`、`005_investments.sql`、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`、`012_card_statements.sql`、`013_statement_placeholders.sql`、`014_statement_details.sql`、`015_investment_annual_returns.sql`、`016_statement_subject_keyword.sql`、`017_investment_operations.sql`、`018_pfm_sync_outbox.sql`、`019_properties.sql`、`020_investment_dividend_reminders.sql`、`021_investment_manual_yields.sql`、`022_investment_yield_history.sql`、`023_investment_wealth_values.sql`、`024_investment_return_estimates.sql`、`025_investment_operation_links.sql`、`026_pfm_wealth_history.sql`、`027_investment_history_corrections.sql`、`028_pfm_trade_actions.sql`、`029_pfm_history_deletions.sql`、`030_pfm_trade_terms.sql`、`031_investment_trade_fees.sql`、`032_investment_operation_replay.sql`、`033_investment_position_reconciliation.sql`。文件名前 3 位是版本号。
+- 迁移文件：SQLite 在 `apps/api/internal/db/migrations/`、MySQL 在 `apps/api/internal/db/mysql/` 下同名，各 **34 个版本文件**：`001_core.sql`、`002_bookkeeping.sql`、`003_category_style.sql`、`004_credit_cycle.sql`、`005_investments.sql`、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`、`012_card_statements.sql`、`013_statement_placeholders.sql`、`014_statement_details.sql`、`015_investment_annual_returns.sql`、`016_statement_subject_keyword.sql`、`017_investment_operations.sql`、`018_pfm_sync_outbox.sql`、`019_properties.sql`、`020_investment_dividend_reminders.sql`、`021_investment_manual_yields.sql`、`022_investment_yield_history.sql`、`023_investment_wealth_values.sql`、`024_investment_return_estimates.sql`、`025_investment_operation_links.sql`、`026_pfm_wealth_history.sql`、`027_investment_history_corrections.sql`、`028_pfm_trade_actions.sql`、`029_pfm_history_deletions.sql`、`030_pfm_trade_terms.sql`、`031_investment_trade_fees.sql`、`032_investment_operation_replay.sql`、`033_investment_position_reconciliation.sql`、`034_investment_account_settings.sql`。文件名前 3 位是版本号。
 - 单一迁移器 `internal/db/migrate.go` 按版本升序应用，记录 SHA-256 校验和，校验版本连续性与已应用版本校验和；`schema_meta` 写入 `baseline=v2`。
 - SQLite 迁移与账本行在同一事务；MySQL DDL 隐式提交，因此每个 MySQL 迁移文件必须可重跑。新表用 `CREATE TABLE IF NOT EXISTS` 与内联索引；`ALTER TABLE` 用 `information_schema.columns` + `PREPARE/EXECUTE` 做幂等保护（003/004 的写法）。
 - 迁移只在版本推进时执行一次；不存在 V1 时期每次启动执行 `UPDATE categories ...` 的副作用；默认分类由 Go 代码幂等写入。
 - 生产 Linux 二进制必须用 **LF** 的嵌入迁移文件构建。Windows CRLF 工作树直接 `go build` 会使 `schema_migrations` 的 checksum 不匹配并拒绝启动；用 `git archive` 取 LF 文件或归一化两套 `internal/db/**/*.sql` 后再交叉编译，不要修改生产账本或守卫。
 - 不支持 V1 旧库原地升级；旧库按 [新库切换手册](plans/v2-cutover-runbook.md) 新建库并导入 11 张身份表，旧库保留为回滚点 ≥30 天。
+
+迁移 034 为 `investment_accounts` 增加可空显示名与股息目标两列。发布前备份。需要回退时，使用已包含同一份 034 迁移的旧逻辑构建，保留迁移账本及用户设置。
 
 迁移 023 增加理财每日收益估值。启用 PFM 投资同步的部署需要给现有同步账号授予 `pfm.account_dailynetvalue` 的 `code`、`date`、`nav` 三列 SELECT，以及 `pfm.stock_account_daily_trend` 的 `owner_key`、`trade_date`、`total_asset` 三列 SELECT，并允许该账号读取、插入和删除 `investment_wealth_values` 估值。发布后运行一次 `tinynest-pfm-investments.service` 回填数据。
 

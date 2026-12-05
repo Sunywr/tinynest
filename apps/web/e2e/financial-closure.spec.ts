@@ -1337,6 +1337,51 @@ test.describe('E 资产', () => {
     expect(overflow).toBeLessThanOrEqual(1)
   })
 
+  test('投资账户可改名并给证券账户设置年度股息目标', async ({ page }) => {
+    const overview = sampleInvestmentOverview()
+    const original = overview.accounts[0]
+    const broker = { ...original, name_overridden: false, dividend_targets_minor: [] as number[], trailing_dividends_minor: 1250000 }
+    overview.accounts[0] = broker
+    overview.accounts.push({ ...original, id: 'wealth-settings', kind: 'wealth', name: '备用理财', holdings: [] })
+    await signIn(page)
+    await page.route(/\/api\/v1\/accounts\?include=(credit_debt(,|%2C))?investments/, route => route.fulfill({
+      json: { items: [], credit_debt: { cards: [] }, investments: overview },
+    }))
+    await page.route('**/api/v1/investment-accounts/inv_1/settings', async route => {
+      expect(route.request().method()).toBe('PUT')
+      expect(route.request().postDataJSON()).toEqual({
+        name: 'PFM 红利账户', dividend_targets_minor: [1000000, 2000000, 5000000, 8000000],
+      })
+      Object.assign(broker, route.request().postDataJSON(), { name_overridden: true })
+      await route.fulfill({ json: route.request().postDataJSON() })
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/assets')
+    const details = page.getByRole('button', { name: '查看投资详情' })
+    await details.click()
+    const settings = page.getByRole('dialog', { name: '投资账户设置' })
+    await page.getByRole('button', { name: '设置 备用理财 投资账户' }).click()
+    await expect(settings.getByLabel('账户名')).toHaveValue('备用理财')
+    await expect(settings.getByRole('button', { name: '添加阶段' })).toHaveCount(0)
+    await settings.getByRole('button', { name: '关闭投资账户设置' }).click()
+    await page.getByRole('button', { name: `设置 ${original.name} 投资账户` }).click()
+    await settings.getByLabel('账户名').fill('PFM 红利账户')
+    await settings.getByRole('button', { name: '使用 1、2、5、10 万元目标' }).click()
+    await settings.getByRole('button', { name: '移除阶段 4' }).click()
+    await settings.getByRole('button', { name: '添加阶段' }).click()
+    await settings.getByLabel('阶段 4（元/年）').fill('80000')
+    await settings.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(settings).toBeHidden()
+    await expect(page.getByRole('button', { name: '设置 PFM 红利账户 投资账户' })).toBeVisible()
+    const plan = page.getByRole('region', { name: '股息分阶段计划' })
+    await expect(plan).toContainText('¥12,500.00')
+    await expect(plan.getByRole('listitem').filter({ hasText: '¥10,000.00/年' })).toContainText('已达成')
+    await expect(plan.getByRole('listitem').filter({ hasText: '¥20,000.00/年' })).toContainText('还差 ¥7,500.00')
+    await page.reload()
+    await details.click()
+    await expect(plan.getByRole('listitem')).toHaveCount(4)
+  })
+
   test('E08d 持仓浮窗展示历史，可新增、删除并联动刷新', async ({ page }) => {
     const overview = sampleInvestmentOverview()
     await signIn(page)

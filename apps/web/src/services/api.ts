@@ -80,7 +80,8 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
       : `请求失败 (${res.status})`
     throw new ApiError(data?.error?.code || 'http_error', hideLegacyName(data?.error?.message || message), res.status)
   }
-  if (method !== 'GET' && (path.startsWith('/investment-operations') || path.startsWith('/investment-holdings/'))) {
+  if (method !== 'GET' && (path.startsWith('/investment-operations') ||
+      path.startsWith('/investment-holdings/') || path.startsWith('/investment-accounts/'))) {
     warmedHoldingPages.clear()
   }
   return data as T
@@ -364,6 +365,7 @@ export type InvestmentAccount = {
   kind: 'security' | 'wealth'
   status?: string
   name: string
+  name_overridden?: boolean
   institution: string
   owner_member_id: string
   owner_name: string
@@ -376,6 +378,8 @@ export type InvestmentAccount = {
   return_minor: number
   return_bp: number
   dividend_yield_bp: number
+  dividend_targets_minor?: number[]
+  trailing_dividends_minor?: number
   holding_count: number
   holdings: InvestmentHolding[]
 }
@@ -595,8 +599,11 @@ function hideLegacyName(text: string): string {
 
 function normalizeInvestmentNames<T extends AccountsWithInvestments>(result: T): T {
   const overview = result.investments
+  const customNames = new Set(overview?.accounts?.filter(account => account.name_overridden).map(account => account.name))
   for (const account of overview?.accounts ?? []) {
-    account.name = hideLegacyName(account.name) || (account.kind === 'wealth' ? '理财账户' : '证券账户')
+    if (!account.name_overridden) {
+      account.name = hideLegacyName(account.name) || (account.kind === 'wealth' ? '理财账户' : '证券账户')
+    }
     for (const holding of account.holdings ?? []) {
       holding.name = hideLegacyName(holding.name) || holding.symbol
     }
@@ -606,7 +613,7 @@ function normalizeInvestmentNames<T extends AccountsWithInvestments>(result: T):
   }
   for (const item of overview?.top_holdings ?? []) {
     item.name = hideLegacyName(item.name) || item.symbol
-    item.account_name = hideLegacyName(item.account_name)
+    if (!customNames.has(item.account_name)) item.account_name = hideLegacyName(item.account_name)
   }
   for (const item of overview?.stock_positions ?? []) {
     item.name = hideLegacyName(item.name) || item.symbol
@@ -615,7 +622,7 @@ function normalizeInvestmentNames<T extends AccountsWithInvestments>(result: T):
     item.name = hideLegacyName(item.name) || item.symbol
   }
   for (const item of overview?.history ?? []) {
-    item.account = hideLegacyName(item.account)
+    if (!customNames.has(item.account)) item.account = hideLegacyName(item.account)
     item.note = hideLegacyName(item.note)
   }
   return result
@@ -698,6 +705,9 @@ export const api = {
     (historyPage ? '&investment_history_page=' + historyPage + '&investment_history_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
   holdingOperations: readHoldingOperations,
+  saveInvestmentAccountSettings: (id: string, name: string, dividendTargets: number[]) =>
+    put<{ name: string; dividend_targets_minor: number[] }>(`/investment-accounts/${encodeURIComponent(id)}/settings`,
+      { name, dividend_targets_minor: dividendTargets }),
   setHoldingTradeFee: (id: string, rate: number | null) => put<{ rate_ppm: number | null }>(
     `/investment-holdings/${encodeURIComponent(id)}/trade-fee`, { rate_ppm: rate }),
   deleteImportedInvestmentOperation: (holding: string, operation: string) => del<{ deleted: boolean }>(

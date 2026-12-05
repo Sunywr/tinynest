@@ -70,14 +70,14 @@ func (a *API) investmentHistory(ctx context.Context, householdID string, page in
 		size = sizes[0]
 	}
 	const history = `WITH history AS (
-		SELECT h.source_id AS id,a.name,h.occurred_on,
+		SELECT h.source_id AS id,COALESCE(a.display_name,a.name) AS name,h.occurred_on,
 			CASE WHEN h.dividend_holding_id IS NOT NULL THEN 'dividend' ELSE h.kind END AS kind,
 			h.amount_minor,h.note
 		FROM investment_history h JOIN investment_accounts a ON a.id=h.account_id AND a.household_id=h.household_id
 		LEFT JOIN investment_history_corrections c ON c.household_id=h.household_id AND c.source_id=h.source_id
 		WHERE h.household_id=? AND COALESCE(c.deleted,0)=0
 		UNION ALL
-		SELECT -l.id,a.name,e.occurred_on,'transfer',l.credit_minor-l.debit_minor,l.memo
+		SELECT -l.id,COALESCE(a.display_name,a.name),e.occurred_on,'transfer',l.credit_minor-l.debit_minor,l.memo
 		FROM investment_accounts a JOIN journal_lines l ON l.account_code=CONCAT('1020:',a.id)
 		JOIN journal_entries e ON e.id=l.entry_id AND e.household_id=a.household_id
 		WHERE a.household_id=? AND e.biz_type='investment_transfer'

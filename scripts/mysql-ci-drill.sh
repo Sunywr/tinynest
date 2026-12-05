@@ -63,7 +63,7 @@ fi
 databases=(
   lifecycle correction reversal idempotency isolation stats budget
   setup members accounts account_delete category_delete categories household
-  profile mailquota smtp migrations purge cutover cutover_alt restore
+  profile mailquota smtp investment_settings migrations purge cutover cutover_alt restore
 )
 
 stage='provision test databases'
@@ -71,7 +71,7 @@ mysql_root mysql --protocol=socket --user=root \
   -e "CREATE USER 'tinynest_drill'@'localhost' IDENTIFIED BY 'tinynest-ci-fixture-password';"
 for name in "${databases[@]}"; do
   mysql_root mysql --protocol=socket --user=root \
-    -e "CREATE DATABASE tinynest_${name}; GRANT ALL ON tinynest_${name}.* TO 'tinynest_drill'@'localhost';"
+    -e "CREATE DATABASE tinynest_${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin; GRANT ALL ON tinynest_${name}.* TO 'tinynest_drill'@'localhost';"
 done
 
 stage='check the host socket'
@@ -119,6 +119,7 @@ run_api_test tinynest_household      TestHouseholdIsolation
 run_api_test tinynest_profile        TestUserSelfServiceProfileAndPassword
 run_api_test tinynest_mailquota      TestRecipientDailyLimitSharedAndReset
 run_api_test tinynest_smtp           TestGenericSMTPProviderConfiguration
+run_api_test tinynest_investment_settings TestInvestmentAccountSettingsAndDividendProgress
 run_api_test tinynest_migrations     TestMigrationsAreIdempotent
 
 # --- destructive purge rehearsal --------------------------------------------

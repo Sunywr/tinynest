@@ -56,7 +56,7 @@ func (a *API) handleHoldingOperations(w http.ResponseWriter, r *http.Request) {
 	var detail investmentHoldingDetail
 	var lastTrade sql.NullString
 	err := a.DB.QueryRowContext(r.Context(), `
-		SELECT h.id,h.account_id,ia.name,ia.kind,h.symbol,h.name,h.status,
+		SELECT h.id,h.account_id,COALESCE(ia.display_name,ia.name),ia.kind,h.symbol,h.name,h.status,
 		       h.quantity_micros,h.price_micros,h.cost_minor,h.market_value_minor,
 		       h.unrealized_pnl_minor,h.dividends_minor,h.last_trade_on,h.trade_fee_rate_ppm,
 		       COALESCE((SELECT o.net_cost_minor FROM investment_operations o
