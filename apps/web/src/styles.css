@@ -549,9 +549,9 @@ dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-
 }
 .sheet.entry-sheet { padding-bottom: 0; }
 .entry-sheet > * { flex-shrink: 0; }
-.entry-sheet .keypad { display: contents; }
-.entry-sheet .keypad-grid { padding: 10px 12px; }
-.entry-sheet .keypad-done {
+.sheet.entry-sheet .keypad { display: contents; }
+.sheet.entry-sheet .keypad-grid { padding: 10px 12px; }
+.sheet.entry-sheet .keypad-done {
   position: sticky;
   bottom: 0;
   z-index: 1;

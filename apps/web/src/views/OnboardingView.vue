@@ -86,7 +86,7 @@ function refresh() {
 <template>
   <main class="onboarding">
     <section class="login-dialog" aria-labelledby="onboarding-title">
-      <img src="/icons/tinynest-original.png" alt="" class="dialog-logo" />
+      <img src="/icons/icon-192.png" alt="" class="dialog-logo" />
       <h2 id="onboarding-title">{{ verified ? '创建或加入家庭' : '验证邮箱' }}</h2>
       <p>{{ verified ? '邮箱已验证，可使用密码找回。创建或加入家庭后即可记账、查看资产与报表。' : '你已登录。验证邮箱后可找回密码，也可以创建或申请加入家庭。' }}</p>
       <form v-if="!verified" class="flow-in" @submit.prevent="verify">

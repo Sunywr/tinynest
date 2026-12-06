@@ -44,7 +44,7 @@ function scrollToFeatures() {
     <div class="landing">
       <header class="landing-header">
         <div class="landing-brand">
-          <img src="/icons/tinynest-original.png" alt="TinyNest 原始糯米团子图标" class="landing-brand-icon" />
+          <img src="/icons/icon-192.png" alt="TinyNest 糯米团子图标" class="landing-brand-icon" />
           <div><strong>TinyNest</strong><span>小家 · 家庭账本</span></div>
         </div>
         <nav class="landing-nav" aria-label="公开导航">
@@ -69,7 +69,7 @@ function scrollToFeatures() {
           </div>
           <div class="hero-visual" aria-hidden="true">
             <div class="mochi-glow"></div>
-            <div class="mochi-float"><img src="/icons/tinynest-original.png" alt="" /></div>
+            <div class="mochi-float"><img src="/icons/icon-512.png" alt="" width="512" height="512" /></div>
           </div>
         </section>
 
@@ -98,7 +98,7 @@ function scrollToFeatures() {
       </main>
 
       <footer class="landing-footer">
-        <div class="footer-brand"><img src="/icons/tinynest-original.png" alt="" /> <span>TinyNest · 小家</span></div>
+        <div class="footer-brand"><img src="/icons/icon-192.png" alt="" /> <span>TinyNest · 小家</span></div>
         <p>家庭账本 · V2 记账模块重建中，发布门禁尚未全部通过</p>
         <a href="https://github.com/Sunywr/tinynest" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>
       </footer>

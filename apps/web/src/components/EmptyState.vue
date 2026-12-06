@@ -11,7 +11,7 @@ const emit = defineEmits<{ action: [] }>()
 
 <template>
   <section class="empty-state" :class="{ compact }" role="status">
-    <img src="/icons/tinynest-original.png" alt="" class="empty-mascot" />
+    <img src="/icons/icon-192.png" alt="" class="empty-mascot" />
     <h3>{{ title }}</h3>
     <p v-if="hint">{{ hint }}</p>
     <button v-if="actionLabel" type="button" class="btn-primary" @click="emit('action')">{{ actionLabel }}</button>

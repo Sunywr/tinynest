@@ -40,6 +40,13 @@ async function loginViaDialog(page: import('@playwright/test').Page) {
 const PRIVATE_PATHS = ['/stats/', '/transactions', '/accounts', '/categories', '/budgets/', '/admin/', '/household/']
 
 test('L01 未登录首页是产品介绍，默认没有登录表单和初始化入口', async ({ page }) => {
+  const deferredModules: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/(?:BillsView|AssetsView|ChartsView|BudgetsView|MeView|SettingsView|OnboardingView|EntrySheet)\.vue$|\/xlsx\.js$/.test(path)) {
+      deferredModules.push(path)
+    }
+  })
   await page.goto('/')
   await expect(page.getByRole('heading', { name: HERO })).toBeVisible()
   await expect(page.getByRole('button', { name: CTA })).toBeVisible()
@@ -48,6 +55,7 @@ test('L01 未登录首页是产品介绍，默认没有登录表单和初始化�
   await expect(page.getByText('首次初始化')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '创建家庭账本' })).toHaveCount(0)
   await expect(page.getByLabel('一次性初始化令牌')).toHaveCount(0)
+  expect(deferredModules).toEqual([])
 })
 
 test('L02 公开页不会请求私人账务接口，也不显示真实金额', async ({ page }) => {

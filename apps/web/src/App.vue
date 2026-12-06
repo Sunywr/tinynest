@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import SurfaceTransition from "./components/SurfaceTransition.vue"
-import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from './components/NotificationCenter.vue'
 import AppToast from './components/AppToast.vue'
 import RequestProgress from './components/RequestProgress.vue'
-import EntrySheet from './components/EntrySheet.vue'
 import TabBar from './components/TabBar.vue'
 import { useEntrySheet } from './composables/useEntrySheet'
 import { useSession } from './composables/useSession'
 import { APP_ROUTES } from './router'
 
 const route = useRoute()
+const EntrySheet = defineAsyncComponent(() => import('./components/EntrySheet.vue'))
 const router = useRouter()
 const session = useSession()
 const entry = useEntrySheet()
@@ -19,14 +19,15 @@ const { authed, booted, hasHousehold } = session
 
 const notificationScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const onPublicRoute = computed(() => APP_ROUTES.has(String(route.name)))
+const shouldOpenBills = computed(() => authed.value && hasHousehold.value && (onPublicRoute.value || route.name === 'onboarding'))
 
 /** Public landing pages never render private data; protected pages need a session. */
 function syncRoute() {
-  if (!booted.value) return
+  if (!booted.value || !route.name) return
   if (!authed.value && !onPublicRoute.value) router.replace('/')
   else if (authed.value && !hasHousehold.value && route.name !== 'onboarding') {
     router.replace({ name: 'onboarding', query: route.query.invite ? { invite: route.query.invite } : {} })
-  } else if (authed.value && hasHousehold.value && (onPublicRoute.value || route.name === 'onboarding')) {
+  } else if (shouldOpenBills.value) {
     router.replace('/bills')
   }
 }
@@ -51,8 +52,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="!booted" class="boot-splash" role="status" aria-live="polite">
-    <img src="/icons/tinynest-original.png" alt="" />
+  <div v-if="!booted || !route.name || shouldOpenBills" class="boot-splash" role="status" aria-live="polite">
+    <img src="/icons/icon-192.png" alt="" />
     <p>正在打开小家…</p>
   </div>
 

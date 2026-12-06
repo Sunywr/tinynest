@@ -6,8 +6,6 @@
  *  server parses them, which keeps the yuan→cent conversion on one side.
  */
 
-import * as XLSX from 'xlsx'
-
 // A card bill is a few hundred lines. The cap mirrors the server's own limit and
 // stops a wrong file (a full year of exports, a statement of someone else's) from
 // being turned into a request the server would refuse anyway.
@@ -27,7 +25,8 @@ const TAIL_COLUMN = 3
 
 export async function readDetailWorkbook(file: File): Promise<DetailWorkbook> {
   if (file.size > MAX_DETAIL_BYTES) throw new Error(`明细文件超过 ${MAX_DETAIL_BYTES / 1024 / 1024}MB，请只导出本期账单`)
-  const book = XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array', cellDates: false })
+  const [XLSX, buffer] = await Promise.all([import('xlsx'), file.arrayBuffer()])
+  const book = XLSX.read(new Uint8Array(buffer), { type: 'array', cellDates: false })
   const sheetName = pickSheet(book.SheetNames)
   if (!sheetName) throw new Error('文件里没有工作表')
   const sheet = book.Sheets[sheetName]

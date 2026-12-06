@@ -2,7 +2,6 @@
  *  the existing cursor-paginated /transactions list is read and rendered locally.
  *  Amounts are converted to yuan only for the spreadsheet cell text. */
 
-import * as XLSX from 'xlsx'
 import { api, type Transaction, type TransactionQuery } from './api'
 
 const PAGE_LIMIT = 200
@@ -63,6 +62,7 @@ function download(blob: Blob, filename: string) {
 export async function exportBills(filter: ExportFilter): Promise<number> {
   const items = await collect(filter)
   if (!items.length) return 0
+  const XLSX = await import('xlsx')
   const sheet = XLSX.utils.aoa_to_sheet(exportRows(items))
   sheet['!cols'] = [
     { wch: 12 }, { wch: 8 }, { wch: 12 }, { wch: 24 },

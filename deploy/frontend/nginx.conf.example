@@ -42,5 +42,13 @@ server {
     # Without these exact locations, /assets would 301 to /assets/ and return 403.
     location = /assets { add_header Cache-Control "no-cache" always; try_files /index.html =404; }
     location = /assets/ { return 301 /assets; }
+    # Vite emits content-hashed JS and CSS. Keep missing chunks out of the SPA fallback.
+    location /assets/ {
+        gzip on;
+        gzip_vary on;
+        gzip_types application/javascript text/javascript text/css;
+        expires 1y;
+        try_files $uri =404;
+    }
     location / { try_files $uri $uri/ /index.html; }
 }
