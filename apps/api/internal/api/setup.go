@@ -51,6 +51,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	a.adminRoute(mux, "POST /api/v1/admin/users/{id}/disable", a.handleDisableUser)
 	a.adminRoute(mux, "GET /api/v1/admin/audit-logs", a.handleAuditLogs)
 	a.registerV014(mux)
+	a.registerInvestmentPush(mux)
 
 	// --- system mail: SMTP config, identity, challenges, queue (kept) ---
 	a.registerMail(mux)

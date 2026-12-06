@@ -71,12 +71,13 @@ const selectedIndex = computed(() => {
   return index < 0 ? todayIndex.value : index
 })
 const focus = computed(() => points.value[selectedIndex.value])
-const paydayMarkers = computed(() => (props.trend.paydays ?? []).slice(0, 2)
+const upcomingPaydays = computed(() => (props.trend.paydays ?? []).filter(on => on >= props.today).slice(0, 2))
+const paydayMarkers = computed(() => upcomingPaydays.value
   .map(on => ({ on, index: points.value.findIndex(point => point.on === on) }))
   .filter(marker => marker.index >= 0))
 const summaries = computed(() => {
   const forecast = points.value.slice(todayIndex.value)
-  const paydays = props.trend.paydays?.filter(on => on >= props.today) ?? []
+  const paydays = upcomingPaydays.value
   return (paydays.length ? paydays : [props.trend.end_on]).map(on => ({
     on,
     payday: paydays.length > 0,

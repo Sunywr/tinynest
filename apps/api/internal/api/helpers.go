@@ -30,7 +30,7 @@ const principalKey contextKey = 1
 // statement preview, the read-only statement sync plus its list, the
 // 待补明细 placeholder and the 账单明细 preview plus import. The investment
 // holding history, corrections, transfers, fee and account settings are included.
-const maxRoutes = 91
+const maxRoutes = 94
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {
@@ -53,6 +53,9 @@ type LoginLimiterConfig struct {
 // implicit "guess from r.TLS" behaviour: security attributes must be declared.
 // A zero value is a local-development default, never a production default.
 type Options struct {
+	InvestmentPushSocket   string
+	InvestmentPushUserID   string
+	InvestmentReviewOrigin string
 	// SetupToken is the one-time bootstrap token required by POST /api/v1/setup.
 	// Empty means initialization is refused outright (fail closed).
 	SetupToken string
@@ -80,6 +83,7 @@ type Options struct {
 }
 
 type API struct {
+	investmentPush       *http.Client
 	captchas             captchaStore
 	loginShards          [64]sync.Mutex
 	DB                   *db.DB
@@ -105,6 +109,7 @@ func New(database *db.DB, opts ...Options) *API {
 		trusted:              parseTrustedProxies(o.TrustedProxies),
 		limiter:              newLoginLimiter(o.LoginLimiter, o.Clock),
 		registrationAttempts: newLoginLimiter(o.LoginLimiter, o.Clock),
+		investmentPush:       investmentPushClient(o.InvestmentPushSocket),
 	}
 }
 

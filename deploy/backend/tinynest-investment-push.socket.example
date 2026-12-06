@@ -1,0 +1,11 @@
+[Unit]
+Description=TinyNest investment research notification socket
+
+[Socket]
+ListenStream=/run/tinynest-investment-push.sock
+SocketGroup=tinynest
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

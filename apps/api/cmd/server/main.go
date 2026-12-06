@@ -195,11 +195,14 @@ func main() {
 		}
 	}
 	businessAPI := api.New(database, api.Options{
-		SetupToken:     setupToken,
-		MailKey:        mailKey,
-		SetupDisabled:  setupDisabled,
-		CookieSecure:   cookieSecure,
-		TrustedProxies: trustedProxies,
+		SetupToken:             setupToken,
+		MailKey:                mailKey,
+		SetupDisabled:          setupDisabled,
+		CookieSecure:           cookieSecure,
+		TrustedProxies:         trustedProxies,
+		InvestmentPushSocket:   os.Getenv("TINYNEST_INVESTMENT_PUSH_SOCKET"),
+		InvestmentPushUserID:   os.Getenv("TINYNEST_INVESTMENT_PUSH_USER_ID"),
+		InvestmentReviewOrigin: os.Getenv("TINYNEST_INVESTMENT_REVIEW_ORIGIN"),
 		LoginLimiter: api.LoginLimiterConfig{
 			MaxFailures: envInt("TINYNEST_LOGIN_MAX_FAILURES"),
 			Window:      envSeconds("TINYNEST_LOGIN_WINDOW_SECONDS"),

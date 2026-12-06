@@ -1,0 +1,14 @@
+[Unit]
+Description=TinyNest adapter to Invest Rogue notifications
+After=invest-rogue.service
+
+[Service]
+DynamicUser=true
+EnvironmentFile=/path/to/invest-rogue/paper.env
+Environment=TINYNEST_INVESTMENT_UPSTREAM_PORT=38081
+ExecStart=/usr/bin/python3 /opt/tinynest/investment-push-bridge.py
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET

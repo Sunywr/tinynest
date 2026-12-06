@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, Trash2, X } from 'lucide-vue-next'
 import { useRoute } from 'vue-router'
 import { api, type AccountsOverview, type CardStatement } from '../services/api'
@@ -8,6 +8,8 @@ import { formatMinor } from '../services/format'
 const props = defineProps<{ scope: string }>()
 const route = useRoute()
 const dialog = ref<HTMLDialogElement>()
+const pushSettingsOpen = ref(false)
+const InvestmentPushSettings = defineAsyncComponent(() => import('./InvestmentPushSettings.vue'))
 const data = ref<AccountsOverview>()
 const statements = ref<CardStatement[]>([])
 const loading = ref(false)
@@ -101,6 +103,7 @@ async function refresh() {
   } finally { loading.value = false }
 }
 function open() {
+  pushSettingsOpen.value = true
   dialog.value?.showModal()
   void refresh()
 }
@@ -127,13 +130,15 @@ watch(() => route.path, refresh)
     <Bell :size="20" aria-hidden="true" />
     <span v-if="unread" class="badge" aria-hidden="true">{{ unread > 99 ? '99+' : unread }}</span>
   </button>
-  <dialog ref="dialog" class="notification-panel" aria-labelledby="notification-title" @click.self="dialog?.close()">
+  <dialog ref="dialog" class="notification-panel" aria-labelledby="notification-title" @click.self="dialog?.close()"
+    @close="pushSettingsOpen = false">
     <div class="notification-content">
       <header>
         <h2 id="notification-title">消息中心</h2>
         <button v-if="unread" type="button" class="btn-quiet" @click="markRead(notices)">全部标为已读</button>
         <button type="button" class="icon-btn" aria-label="关闭消息中心" @click="dialog?.close()"><X :size="20" /></button>
       </header>
+      <InvestmentPushSettings v-if="pushSettingsOpen" />
       <button v-if="readNotices.length" type="button" class="btn-quiet clear-read" @click="dismiss(readNotices)">清理已读</button>
       <p v-if="failed" role="status">部分提醒更新失败。<button class="btn-quiet" @click="refresh">重试</button></p>
       <p v-else-if="loading && !data" role="status">正在更新提醒…</p>

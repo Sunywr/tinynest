@@ -57,6 +57,11 @@
 - 验证：B 机 loopback `curl -fsS http://127.0.0.1:8787/api/v1/healthz`，A 机 `curl -fsS https://<站点域名>/api/v1/healthz` 与 `/api/v1/readyz`。不要公网开放 `8787` / `8443`（8443 仅私网）。
 - 首次启动会让 V2 二进制在**空库**上建立 `schema_meta.baseline=v2` 并写入默认分类。若数据库不是 V2 基线，启动会拒绝并提示按切换手册处理；不要绕过守卫。
 
+### 投资研究浏览器通知（可选）
+
+- 在与 Invest Rogue 同机的后端安装 `deploy/backend/investment-push-bridge.py` 和 `tinynest-investment-push` 的 socket / service 模板。填写 TinyNest 服务组、Invest Rogue 的受保护环境文件、回环 API 端口与脚本路径，启用 socket 单元。适配器仅转发通知配置、订阅、退订和测试。TinyNest 服务继续使用自己的运行账号。
+- TinyNest 服务配置 `TINYNEST_INVESTMENT_PUSH_SOCKET`（该 socket 的绝对路径）及 `TINYNEST_INVESTMENT_REVIEW_ORIGIN`（Invest Rogue 的 HTTPS 站点地址）。源服务须已开启 VAPID 与风口投递任务。TinyNest 站点管理员以及可选的 `TINYNEST_INVESTMENT_PUSH_USER_ID` 指定的账号，可在「消息中心」开启、关闭并测试当前浏览器的通知。通知只显示候选数量，详情由源站在登录后提供。
+
 ## 4. 数据库迁移与基线
 
 - 迁移文件：SQLite 在 `apps/api/internal/db/migrations/`、MySQL 在 `apps/api/internal/db/mysql/` 下同名，各 **34 个版本文件**：`001_core.sql`、`002_bookkeeping.sql`、`003_category_style.sql`、`004_credit_cycle.sql`、`005_investments.sql`、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、`009_credit_statement_mailboxes.sql`、`010_credit_statement_bindings.sql`、`011_statement_mailbox_providers.sql`、`012_card_statements.sql`、`013_statement_placeholders.sql`、`014_statement_details.sql`、`015_investment_annual_returns.sql`、`016_statement_subject_keyword.sql`、`017_investment_operations.sql`、`018_pfm_sync_outbox.sql`、`019_properties.sql`、`020_investment_dividend_reminders.sql`、`021_investment_manual_yields.sql`、`022_investment_yield_history.sql`、`023_investment_wealth_values.sql`、`024_investment_return_estimates.sql`、`025_investment_operation_links.sql`、`026_pfm_wealth_history.sql`、`027_investment_history_corrections.sql`、`028_pfm_trade_actions.sql`、`029_pfm_history_deletions.sql`、`030_pfm_trade_terms.sql`、`031_investment_trade_fees.sql`、`032_investment_operation_replay.sql`、`033_investment_position_reconciliation.sql`、`034_investment_account_settings.sql`。文件名前 3 位是版本号。

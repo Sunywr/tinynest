@@ -928,7 +928,7 @@ test.describe('E 资产', () => {
     await expect(trend.getByRole('combobox')).toHaveValue('')
   })
 
-  test('过了本月发薪日仍标记本月，缺口滚动至接下来两次发薪', async ({ page }) => {
+  test('过了本月发薪日后仅标记并汇总接下来两次发薪', async ({ page }) => {
     const csrf = await signIn(page)
     const cash = await ensureAccount(page.request, csrf)
     await page.route(url => url.pathname === '/api/v1/accounts' &&
@@ -953,8 +953,8 @@ test.describe('E 资产', () => {
     const trend = page.getByRole('region', { name: '现金流趋势' })
     const markers = trend.locator('.payday-line')
     await expect(markers).toHaveCount(2)
-    await expect(markers.nth(0)).toHaveAttribute('data-payday', '2026-12-05')
-    await expect(markers.nth(1)).toHaveAttribute('data-payday', '2027-01-05')
+    await expect(markers.nth(0)).toHaveAttribute('data-payday', '2027-01-05')
+    await expect(markers.nth(1)).toHaveAttribute('data-payday', '2027-02-05')
     const summaries = trend.locator('.minimum')
     await expect(summaries).toHaveCount(2)
     await expect(summaries.nth(0)).toContainText('截至 2027-01-05 发薪日 · 最低预计余额 -¥50.00')
