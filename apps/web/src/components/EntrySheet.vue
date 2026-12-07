@@ -2,6 +2,9 @@
 import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
+import { ElInputTag } from 'element-plus'
+import 'element-plus/es/components/input-tag/style/css'
+import { request } from '../services/api'
 import AmountKeypad from './AmountKeypad.vue'
 import CategoryEditor from './CategoryEditor.vue'
 import CategoryGrid from './CategoryGrid.vue'
@@ -41,15 +44,95 @@ const {
   selectType, press, backspace, save, load, reloadCategories,
 } = form
 const hasMultipleMembers = form.session.hasMultipleMembers
+const tagPattern = /(?:^|\s)[#＃]([\p{L}\p{M}\p{N}_-]+)/gu
+const tagField = ref<InstanceType<typeof ElInputTag> | null>(null)
+const tagFieldKey = ref(0)
+const tagDraft = ref('')
+const tagError = ref('')
+const tagSearchError = ref(false)
+const tagSuggestions = ref<{ tag: string; count: number }[]>([])
+let tagTimer: ReturnType<typeof setTimeout> | undefined
+let tagRequest: AbortController | undefined
+
 const noteTags = computed(() => {
   const tags = new Map<string, string>()
-  for (const match of note.value.matchAll(/(?:^|\s)[#＃]([\p{L}\p{M}\p{N}_-]+)/gu)) {
+  for (const match of note.value.matchAll(tagPattern)) {
     const tag = match[1]
     if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag)
   }
   return [...tags.values()]
 })
+const availableTags = computed(() => {
+  const selected = new Set(noteTags.value.map(tag => tag.toLowerCase()))
+  return tagSuggestions.value.filter(item => !selected.has(item.tag.toLowerCase()))
+})
 
+function setTags(values: string[]) {
+  tagError.value = ''
+  const tags = new Map<string, string>()
+  for (const value of values) {
+    const tag = value.trim().replace(/^[#＃]+/, '')
+    if (!/^[\p{L}\p{M}\p{N}_-]+$/u.test(tag)) {
+      tagError.value = '标签可包含文字、数字、下划线和连字符'
+      return false
+    }
+    const key = tag.toLowerCase()
+    if (!tags.has(key)) tags.set(key, tag)
+  }
+  const text = note.value.replace(tagPattern, '').trim()
+  const next = [text, ...[...tags.values()].map(tag => `#${tag}`)].filter(Boolean).join(' ')
+  if ([...next].length > 200) {
+    tagError.value = '备注和标签合计最多 200 个字符'
+    return false
+  }
+  note.value = next
+  return true
+}
+
+function cancelTagSearch() {
+  clearTimeout(tagTimer)
+  tagRequest?.abort()
+  tagSuggestions.value = []
+  tagSearchError.value = false
+}
+
+function searchTags(value: string) {
+  tagDraft.value = value
+  tagError.value = ''
+  cancelTagSearch()
+  tagTimer = setTimeout(async () => {
+    const controller = new AbortController()
+    tagRequest = controller
+    try {
+      const result = await request<{ items: { tag: string; count: number }[] }>(
+        `/transaction-tags?q=${encodeURIComponent(value)}`, { signal: controller.signal },
+      )
+      if (!controller.signal.aborted) tagSuggestions.value = result.items
+    } catch {
+      if (!controller.signal.aborted) tagSearchError.value = true
+    }
+  }, 180)
+}
+
+function selectTag(tag: string) {
+  if (!setTags([...noteTags.value, tag])) return
+  tagDraft.value = ''
+  cancelTagSearch()
+  tagFieldKey.value++
+  void nextTick(() => tagField.value?.focus())
+}
+
+function onTagUpdate(tags: string[] = []) {
+  const adding = tags.length > noteTags.value.length
+  if (setTags(tags) && adding) tagDraft.value = ''
+  cancelTagSearch()
+}
+
+function saveEntry() {
+  if (tagError.value) return
+  if (tagDraft.value.trim() && !setTags([...noteTags.value, tagDraft.value])) return
+  void save()
+}
 const TYPES: { key: TransactionType; label: string }[] = [
   { key: 'expense', label: '支出' },
   { key: 'income', label: '收入' },
@@ -71,7 +154,7 @@ const amountBox = ref<HTMLElement | null>(null)
 
 function requestClose() {
   if (saving.value) return
-  if (dirty.value) {
+  if (dirty.value || tagDraft.value.trim()) {
     closeConfirm.value = true
     return
   }
@@ -101,9 +184,9 @@ function onKeydown(event: KeyboardEvent) {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
     return
   }
-  if (event.key === 'Enter' && !saving.value && (event.target as HTMLElement)?.tagName !== 'BUTTON') {
+  if (event.key === 'Enter' && !event.isComposing && !event.defaultPrevented && !saving.value && (event.target as HTMLElement)?.tagName !== 'BUTTON') {
     event.preventDefault()
-    void save()
+    saveEntry()
   }
 }
 
@@ -119,6 +202,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.body.classList.remove('no-scroll')
   window.removeEventListener('keydown', onKeydown)
+  cancelTagSearch()
 })
 </script>
 
@@ -141,7 +225,7 @@ onBeforeUnmount(() => {
         <span class="amount-currency" aria-hidden="true">¥</span>
         <input ref="amountBox" class="amount-value amount-input" type="text" inputmode="decimal"
           autocomplete="off" enterkeyhint="done" :value="amount" :disabled="loading || saving"
-          :aria-label="`金额 ${display} 元`" @input="onAmountInput" @keydown.enter.prevent="save" />
+          :aria-label="`金额 ${display} 元`" @input="onAmountInput" @keydown.enter.prevent="saveEntry" />
       </div>
 
       <p v-if="loading" class="entry-loading" role="status">正在加载分类与账户…</p>
@@ -163,14 +247,22 @@ onBeforeUnmount(() => {
           <label class="meta-row">
             <span class="meta-label">备注</span>
             <input v-model="note" class="meta-control meta-input" maxlength="200" placeholder="写点什么…"
-              aria-describedby="entry-tag-hint"
-              :disabled="saving" @keydown.enter.prevent="save" />
+              :disabled="saving" @keydown.enter.prevent="saveEntry" />
           </label>
-          <div id="entry-tag-hint" class="entry-tag-hint" aria-live="polite">
-            <template v-if="noteTags.length">
-              <span v-for="tag in noteTags" :key="tag" class="entry-tag">#{{ tag }}</span>
-            </template>
-            <span v-else>在备注输入 #装修 #厨房 可添加多个标签</span>
+          <div class="meta-row">
+            <label class="meta-label" for="entry-tags">标签</label>
+            <div class="meta-control tag-control" @keydown.enter.stop>
+              <ElInputTag :key="tagFieldKey" id="entry-tags" ref="tagField" :model-value="noteTags"
+                :disabled="saving" :save-on-blur="false" :maxlength="200"
+                placeholder="输入标签，按回车添加" @update:model-value="onTagUpdate"
+                @input="searchTags" @focus="searchTags(tagDraft)" />
+              <div v-if="availableTags.length" class="tag-options" aria-label="历史标签">
+                <button v-for="item in availableTags" :key="item.tag" type="button" :disabled="saving"
+                  @mousedown.prevent @click="selectTag(item.tag)">#{{ item.tag }} · {{ item.count }} 次</button>
+              </div>
+              <p v-if="tagError" class="tag-feedback" role="alert">{{ tagError }}</p>
+              <p v-else-if="tagSearchError" class="tag-feedback" role="status">历史标签暂时无法加载</p>
+            </div>
           </div>
           <div class="meta-row">
             <span class="meta-label">日期</span>
@@ -196,11 +288,11 @@ onBeforeUnmount(() => {
 
         <div v-if="error" class="entry-error" role="alert">
           <span>{{ error }}</span>
-          <button v-if="!offline" type="button" class="error-retry" @click="save">重试</button>
+          <button v-if="!offline" type="button" class="error-retry" @click="saveEntry">重试</button>
         </div>
 
         <AmountKeypad :disabled="offline" :busy="saving"
-          :done-label="isEdit ? '保存更正' : '完成'" @press="press" @back="backspace" @done="save" />
+          :done-label="isEdit ? '保存更正' : '完成'" @press="press" @back="backspace" @done="saveEntry" />
       </template>
 
       <SurfaceTransition>
@@ -213,3 +305,23 @@ onBeforeUnmount(() => {
       @confirm="closeConfirm = false; emit('close')" @cancel="closeConfirm = false" />
   </div>
 </template>
+
+<style scoped>
+.tag-control {
+  min-width: 0;
+  --el-color-primary: var(--primary-deep);
+  --el-border-color: var(--border);
+  --el-fill-color-blank: var(--card);
+}
+.tag-options { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
+.tag-options button {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: inherit;
+  border-radius: 999px;
+  padding: .2rem .55rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.tag-feedback { margin: .3rem 0 0; font-size: .8rem; }
+</style>

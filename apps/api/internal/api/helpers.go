@@ -31,7 +31,8 @@ const principalKey contextKey = 1
 // 待补明细 placeholder and the 账单明细 preview plus import. The investment
 // holding history, corrections, transfers, fee and account settings are included.
 // The spending structure report and its category setting add two routes.
-const maxRoutes = 96
+// Transaction tag search adds one read route.
+const maxRoutes = 97
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {

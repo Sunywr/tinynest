@@ -199,7 +199,7 @@
 
 同一已登录接口也支持 `GET /api/v1/stock-market?research_symbol=sh600036`，返回公共研究信号 JSON。快照包含策略版本、证据、复核日期和研究用途标记。数据缺失或服务不可用返回 503 `research_unavailable`，响应不缓存。
 
-## 8. 流水（5 条）
+## 8. 流水（6 条）
 
 鉴权：会话；`viewer` 只允许 GET。
 
@@ -210,6 +210,9 @@
 | GET | `/transactions/{id}` | 无 | 200 流水行 + `journal_lines:[{account,debit_minor,credit_minor}]` | 404 |
 | PATCH | `/transactions/{id}` | 部分字段：`amount_minor?`、`occurred_on?`、`category_id?`、`account_id?`、`to_account_id?`、`member_id?`、`note?`；`type` 若传入必须与原值相同 | 200 `{id,replaces,entry_id,status:"posted"}`：原流水冲正并生成新流水 | 400（含「更正不支持修改流水类型」）、404、409 `conflict`（已冲正） |
 | DELETE | `/transactions/{id}` | 无 | 200 `{id,status:"reversed"}`：只写冲正分录，不物理删除 | 404、409（重复删除） |
+| GET | `/transaction-tags` | `q?`，按子串搜索标签 | 200 `{items:[{tag,count}]}`，仅查当前家庭已入账的有效流水，按出现笔数降序返回前 8 个 | 400 |
+
+标签随备注保存为 `#标签`，兼容历史备注中的全角井号。相同流水内同一标签只计一次，大小写合并。
 
 流水行字段：
 
@@ -242,7 +245,7 @@
 | GET | `/stats/spending-structure` | 查询 `month=YYYY-MM` 或 `year=YYYY`，缺省为本月 | 200 `{current:{from,to},prior:{from,to},items:[{id,name,group,current_minor,prior_minor}],current_placeholder_minor,prior_placeholder_minor}` | 400 |
 | PUT | `/stats/spending-structure/categories/{id}` | `{group}`，可选 `essential`、`lifestyle`、`growth`、`family`、`unassigned`、`excluded`（整类不计入消费） | 200 `{id,group}` | 400/404 |
 
-消费结构从家庭分录汇总整数分。本期未结束时按上海业务日期与去年同月同日对齐，遇到去年无对应日时取月末。两期共用当前分类分组映射。信用卡待补明细占位及其冲正只进入占位汇总，补录的已入账消费按交易日期进入同比。提前还贷、契税和投资交易等可识别的特殊支出及其冲正在本报表中排除。家庭也可将专用支出分类设置为 `excluded`。
+消费结构从家庭分录汇总整数分。本期未结束时按上海业务日期与去年同月同日对齐，遇到去年无对应日时取月末。两期共用当前分类分组映射。分类项可带 `tags:[{tag,count}]`，统计两期内计入报表的有效流水，按出现笔数降序。信用卡待补明细占位及其冲正只进入占位汇总，补录的已入账消费按交易日期进入同比。提前还贷、契税和投资交易等可识别的特殊支出及其冲正在本报表中排除。家庭也可将专用支出分类设置为 `excluded`。
 
 口径定义见 [V2 账务规则](accounting-rules-v2.md) §6：收入科目 `4010:%`（贷−借），支出科目 `5010:%`（借−贷），分类 ID 为 `SUBSTR(account_code, 6)`；`share_bp` 为金额占同口径合计的万分比整数（向下取整）。
 

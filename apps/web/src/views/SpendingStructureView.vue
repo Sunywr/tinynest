@@ -13,7 +13,7 @@ const groups = [
 const mappingGroups = [...groups, ['excluded', '不计入消费'] as const]
 type Group = typeof mappingGroups[number][0]
 type Amounts = { current_minor: number; prior_minor: number }
-type Item = Amounts & { id: string; name: string; group: Group }
+type Item = Amounts & { id: string; name: string; group: Group; tags?: { tag: string; count: number }[] }
 type Period = { from: string; to: string }
 type Report = {
   current: Period
@@ -203,7 +203,12 @@ async function move(item: Item, event: Event) {
                 </thead>
                 <tbody>
                   <tr v-for="item in group.items" :key="item.id">
-                    <th scope="row">{{ item.name }}</th>
+                    <th scope="row">
+                      <span class="category-name">{{ item.name }}</span>
+                      <ul v-if="item.tags?.length" class="category-tags" aria-label="标签">
+                        <li v-for="tag in item.tags" :key="tag.tag">#{{ tag.tag }} · {{ tag.count }} 次</li>
+                      </ul>
+                    </th>
                     <td>{{ formatMinor(item.current_minor) }}</td>
                     <td>{{ formatMinor(item.prior_minor) }}</td>
                     <td>{{ signedMinor(delta(item)) }}<span class="change-rate">{{ yoy(item) }}</span></td>
@@ -249,6 +254,8 @@ dd { margin: .25rem 0 0; font-weight: 700; }
 details:not(.panel), .mapping { border-top: 1px solid var(--line, #ebe2d6); padding: .65rem 0; }
 summary { cursor: pointer; }
 summary strong { margin-inline-start: .5rem; }
+.category-tags { display: flex; flex-wrap: wrap; gap: .2rem; margin: .25rem 0 0; padding: 0; list-style: none; font-size: .8em; font-weight: 400; }
+.category-tags li { border-radius: .4rem; padding: .1rem .3rem; background: var(--bg); overflow-wrap: anywhere; min-width: 0; }
 .category-table-scroll { margin-block: .75rem .25rem; overflow-x: auto; }
 .category-table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
 .category-table th, .category-table td { padding: .5rem .4rem; border-bottom: 1px solid var(--border); }

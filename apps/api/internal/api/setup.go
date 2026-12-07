@@ -110,6 +110,7 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 	// Transactions (public "流水" on the double-entry kernel)
 	a.route(mux, "GET /api/v1/transactions", a.handleListTransactions)
 	a.route(mux, "POST /api/v1/transactions", a.handleCreateTransaction)
+	a.route(mux, "GET /api/v1/transaction-tags", a.handleTransactionTagSearch)
 	a.route(mux, "GET /api/v1/transactions/{id}", a.handleGetTransaction)
 	a.route(mux, "PATCH /api/v1/transactions/{id}", a.handleCorrectTransaction)
 	a.route(mux, "DELETE /api/v1/transactions/{id}", a.handleDeleteTransaction)

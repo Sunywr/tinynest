@@ -68,11 +68,12 @@ func defaultSpendingGroup(household, id, name string) string {
 }
 
 type spendingCategory struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Group   string `json:"group"`
-	Current int64  `json:"current_minor"`
-	Prior   int64  `json:"prior_minor"`
+	ID      string                `json:"id"`
+	Name    string                `json:"name"`
+	Group   string                `json:"group"`
+	Current int64                 `json:"current_minor"`
+	Prior   int64                 `json:"prior_minor"`
+	Tags    []transactionTagCount `json:"tags,omitempty"`
 }
 
 func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
@@ -84,11 +85,12 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
 	}
 	// Resolve reversals to the original transaction so both sides use the same classification.
 	rows, err := a.DB.QueryContext(r.Context(), `
- WITH amounts AS (
+ WITH eligible AS (
    SELECT SUBSTR(l.account_code, 6) AS category_id,
      CASE WHEN sp.transaction_id IS NULL THEN 0 ELSE 1 END AS placeholder,
-     SUM(CASE WHEN e.occurred_on BETWEEN ? AND ? THEN l.debit_minor-l.credit_minor ELSE 0 END) AS current_minor,
-     SUM(CASE WHEN e.occurred_on BETWEEN ? AND ? THEN l.debit_minor-l.credit_minor ELSE 0 END) AS prior_minor
+     e.occurred_on, l.debit_minor-l.credit_minor AS amount_minor,
+     CASE WHEN e.reversal_of IS NULL AND t.status='posted' THEN t.note END AS note,
+     t.id AS transaction_id
    FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
    LEFT JOIN journal_entries original ON original.household_id=e.household_id AND original.id=e.reversal_of
    LEFT JOIN statement_placeholders sp ON sp.household_id=e.household_id
@@ -109,33 +111,48 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
            OR COALESCE(t.note,'') LIKE '%申购%' OR COALESCE(t.note,'') LIKE '%赎回%'))
      ))
      AND (e.occurred_on BETWEEN ? AND ? OR e.occurred_on BETWEEN ? AND ?)
-   GROUP BY SUBSTR(l.account_code, 6), CASE WHEN sp.transaction_id IS NULL THEN 0 ELSE 1 END
+ ), amounts AS (
+   SELECT category_id, placeholder,
+     SUM(CASE WHEN occurred_on BETWEEN ? AND ? THEN amount_minor ELSE 0 END) AS current_minor,
+     SUM(CASE WHEN occurred_on BETWEEN ? AND ? THEN amount_minor ELSE 0 END) AS prior_minor
+   FROM eligible GROUP BY category_id, placeholder
  )
- SELECT c.id,c.name,c.spending_group,0,COALESCE(m.current_minor,0),COALESCE(m.prior_minor,0)
+ SELECT c.id,c.name,c.spending_group,0,COALESCE(m.current_minor,0),COALESCE(m.prior_minor,0),NULL,NULL
  FROM categories c LEFT JOIN amounts m ON m.category_id=c.id AND m.placeholder=0
  WHERE c.household_id=? AND c.kind='expense'
    AND (c.active>=0 OR COALESCE(m.current_minor,0)<>0 OR COALESCE(m.prior_minor,0)<>0)
  UNION ALL
- SELECT '', '', NULL, 1, COALESCE(SUM(current_minor),0), COALESCE(SUM(prior_minor),0)
+ SELECT '', '', NULL, 1, COALESCE(SUM(current_minor),0), COALESCE(SUM(prior_minor),0),NULL,NULL
  FROM amounts WHERE placeholder=1
- ORDER BY 2,1`, current.From, current.To, prior.From, prior.To, p.HouseholdID, expenseAccountPattern, investmentFeeEntryType,
-		current.From, current.To, prior.From, prior.To, p.HouseholdID)
+ UNION ALL
+ SELECT DISTINCT category_id,'',NULL,2,0,0,note,transaction_id FROM eligible
+ WHERE placeholder=0 AND (note LIKE '%#%' OR note LIKE '%＃%')
+ ORDER BY 2,1`, p.HouseholdID, expenseAccountPattern, investmentFeeEntryType,
+		current.From, current.To, prior.From, prior.To, current.From, current.To, prior.From, prior.To, p.HouseholdID)
 	if err != nil {
 		internalErr(w, err)
 		return
 	}
 	defer rows.Close()
 	items := []spendingCategory{}
+	tagCounts := make(map[string]map[string]transactionTagCount)
 	var currentPlaceholder, priorPlaceholder int64
 	for rows.Next() {
 		var item spendingCategory
-		var override sql.NullString
+		var override, note, transactionID sql.NullString
 		var placeholder int
-		if err := rows.Scan(&item.ID, &item.Name, &override, &placeholder, &item.Current, &item.Prior); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &override, &placeholder, &item.Current, &item.Prior, &note, &transactionID); err != nil {
 			internalErr(w, err)
 			return
 		}
-		if placeholder != 0 {
+		if placeholder == 2 {
+			if tagCounts[item.ID] == nil {
+				tagCounts[item.ID] = make(map[string]transactionTagCount)
+			}
+			countTransactionTags(tagCounts[item.ID], note.String, "")
+			continue
+		}
+		if placeholder == 1 {
 			currentPlaceholder, priorPlaceholder = item.Current, item.Prior
 			continue
 		}
@@ -151,6 +168,11 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
 	if err := rows.Err(); err != nil {
 		internalErr(w, err)
 		return
+	}
+	for i := range items {
+		if items[i].Group != "excluded" {
+			items[i].Tags = sortedTransactionTags(tagCounts[items[i].ID])
+		}
 	}
 	writeJSON(w, 200, map[string]any{"current": current, "prior": prior, "items": items,
 		"current_placeholder_minor": currentPlaceholder, "prior_placeholder_minor": priorPlaceholder})

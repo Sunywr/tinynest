@@ -3188,6 +3188,7 @@ test('spending structure has a primary tab, compares both periods, and persists 
   for (const [date, amount] of [[periodStart, 30000], [`${year - 1}-01-01`, 20000]] as const) {
     await addTransaction(page, csrf, {
       type: 'expense', account_id: account.id, category_id: food.id, occurred_on: date, amount_minor: amount,
+      note: date === periodStart ? '#周末出行 #周末聚餐' : '#周末出行',
     })
   }
 
@@ -3220,8 +3221,9 @@ test('spending structure has a primary tab, compares both periods, and persists 
   await essentials.locator('summary').click()
   const categoryTable = essentials.getByRole('table', { name: '必要消费分类明细' })
   await expect(categoryTable.getByRole('columnheader', { name: '本期 ↓' })).toHaveAttribute('aria-sort', 'descending')
-  await expect(categoryTable.getByRole('rowheader')).toHaveText(['饮食', '交通'])
+  await expect(categoryTable.getByRole('rowheader').locator('.category-name')).toHaveText(['饮食', '交通'])
   await expect(categoryTable.getByRole('row').filter({ hasText: '饮食' })).toContainText('¥300.00')
+  await expect(categoryTable.getByRole('list', { name: '标签' }).getByRole('listitem')).toHaveText(['#周末出行 · 2 次', '#周末聚餐 · 1 次'])
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 })
     await expect(spending).toBeInViewport()
@@ -3239,4 +3241,22 @@ test('spending structure has a primary tab, compares both periods, and persists 
   await mapping.selectOption('excluded')
   await expect(page.getByText('已保存「饮食」的归属')).toBeVisible()
   await expect(mapping).toHaveValue('excluded')
+  const entry = await openEntrySheet(page)
+  const tagInput = entry.getByRole('textbox', { name: '标签', exact: true })
+  await tagInput.fill('周末')
+  const suggestions = entry.getByRole('button', { name: /^#周末/ })
+  await expect(suggestions).toHaveText(['#周末出行 · 2 次', '#周末聚餐 · 1 次'])
+  await suggestions.first().click()
+  await expect(entry.getByLabel('备注')).toHaveValue('#周末出行')
+  await tagInput.fill('测试新标签')
+  await tagInput.press('Enter')
+  await expect(entry.getByLabel('备注')).toHaveValue('#周末出行 #测试新标签')
+  await expect(entry).toBeVisible()
+  await entry.getByRole('tab', { name: '支出' }).click()
+  await entry.getByRole('option', { name: '饮食', exact: true }).click()
+  const posted = page.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/api/v1/transactions'))
+  await completeExpense(page, entry, ['1'])
+  const saved = await posted
+  expect(saved.ok()).toBeTruthy()
+  expect(saved.request().postDataJSON().note).toBe('#周末出行 #测试新标签')
 })
