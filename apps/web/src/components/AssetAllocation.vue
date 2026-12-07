@@ -275,23 +275,38 @@ function setOtherAmount(item: Other, event: Event) {
         <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
           <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
         </p>
-        <div v-for="item in card.details" :key="item.key" role="group" :aria-label="item.key"
-          class="detail" :class="{ 'stock-strategy': item.strategy }">
-          <div class="line"><strong>{{ item.name }}</strong><span>{{ formatMinor(item.value) }}</span></div>
-          <small>实际 {{ item.base ? display(percent(item.value, item.base)) : '—' }} · 目标 {{ display(item.target) }}
-            {{ deviation(percent(item.value, item.base), item.target, item.base) }}
-          </small>
-          <div v-for="row in bucket(item.key).filter(row => showSold || !row.sold)" :key="row.id" class="pending-row">
-            <div class="line">
-              <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
-                @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
-              <span v-else>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
-            </div>
-            <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
-              <option value="" selected disabled>选择股票细分</option>
-              <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
-            </select>
-          </div>
+        <div class="allocation-table-scroll" role="region" :aria-label="card.name + '表格滚动区'" tabindex="0">
+          <table class="allocation-table" :aria-label="card.name + '资产明细'">
+            <thead>
+              <tr><th scope="col">分类 / 持仓</th><th scope="col">金额</th><th scope="col">实际</th><th scope="col">目标</th></tr>
+            </thead>
+            <tbody v-for="item in card.details" :key="item.key" :aria-label="item.key">
+              <tr class="allocation-subtotal" :class="{ 'stock-strategy': item.strategy }">
+                <th scope="row">{{ item.name }}</th>
+                <td>{{ formatMinor(item.value) }}</td>
+                <td>
+                  {{ item.base ? display(percent(item.value, item.base)) : '—' }}
+                  <small v-if="deviation(percent(item.value, item.base), item.target, item.base)" class="allocation-deviation">
+                    {{ deviation(percent(item.value, item.base), item.target, item.base) }}
+                  </small>
+                </td>
+                <td>{{ display(item.target) }}</td>
+              </tr>
+              <tr v-for="row in bucket(item.key).filter(row => showSold || !row.sold)" :key="row.id" class="allocation-holding">
+                <th scope="row">
+                  <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
+                    @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
+                  <span v-else>{{ row.name }}</span>
+                  <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
+                    <option value="" selected disabled>选择股票细分</option>
+                    <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
+                  </select>
+                </th>
+                <td>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</td>
+                <td colspan="2"></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
       <slot :name="card.key" />
@@ -451,10 +466,25 @@ h3 { font-size: 1rem; }
 .mix-caption, small { color: var(--text-muted, #6d5d55); }
 .mix-caption b, [role="alert"] { color: #9a4326; }
 summary { cursor: pointer; }
-.stock-strategy { padding-inline-start: 12px; border-inline-start: 2px solid var(--border); }
+.allocation-table-scroll { overflow-x: auto; min-width: 0; }
+.allocation-table { width: 100%; min-width: 280px; border-collapse: collapse; font-size: 0.875rem; }
+.allocation-table th, .allocation-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.allocation-table th { text-align: start; overflow-wrap: anywhere; }
+.allocation-table td, .allocation-table thead th:not(:first-child) { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.allocation-table thead { color: var(--muted); }
+.allocation-subtotal { background: var(--soft); }
+.allocation-subtotal th, .allocation-subtotal td { font-weight: 650; }
+.stock-strategy th { padding-inline-start: 16px; }
+.allocation-holding th { padding-inline-start: 20px; font-weight: 400; }
+.allocation-holding .holding-link { min-height: 32px; padding-block: 4px; overflow-wrap: anywhere; }
+.allocation-holding select { display: block; margin-block: 2px 4px; max-width: 100%; }
+.allocation-deviation { display: block; color: var(--primary-deep); }
+@media (pointer: coarse) {
+  .allocation-holding .holding-link { min-height: var(--touch-min); }
+}
 .pending-row { display: grid; gap: 8px; padding-top: 10px; }
 .pending-category { justify-self: end; min-height: var(--touch-min); color: var(--primary-deep); background: var(--soft); }
-.detail, .other-edit { display: grid; gap: 8px; padding-block: 8px; }
+.other-edit { display: grid; gap: 8px; padding-block: 8px; }
 .line > :first-child, .toggle span { overflow-wrap: anywhere; }
 .line > :last-child { flex-shrink: 0; }
 .toggle { display: flex; align-items: flex-start; gap: 8px; }
