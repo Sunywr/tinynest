@@ -594,8 +594,14 @@ onMounted(() => void load())
     </template>
 
     <section v-if="!empty && !error" aria-label="信用卡账户">
-      <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
-        aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">信用卡</button>
+      <button type="button" class="card asset-detail-trigger credit-trigger" aria-haspopup="dialog"
+        aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">
+        <span class="asset-detail-heading">信用卡</span>
+        <span v-if="plan?.cards.length" class="credit-upcoming">
+          <span>近期待还</span>
+          <strong>{{ plan.cards.some(card => card.next_due_on || card.configured) ? formatMinor(nextDueTotal) : '—' }}</strong>
+        </span>
+      </button>
       <dialog ref="debtDialog" class="asset-detail-dialog" aria-label="信用卡债务详情" @close="focusedStatement = undefined">
         <form method="dialog" class="asset-detail-controls">
           <button type="submit" aria-label="关闭信用卡债务详情"><X :size="20" aria-hidden="true" /></button>
@@ -761,6 +767,9 @@ onMounted(() => void load())
   text-align: left;
   cursor: pointer;
 }
+.credit-trigger { grid-template-columns: 1fr auto; align-items: center; }
+.credit-upcoming { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 0.875rem; }
+.credit-upcoming strong { color: var(--primary-deep); font-size: 1rem; font-variant-numeric: tabular-nums; }
 .credit-overview { display: grid; gap: 14px; padding: 16px; }
 .asset-detail-heading {
   display: flex;

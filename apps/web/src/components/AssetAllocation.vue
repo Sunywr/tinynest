@@ -216,7 +216,13 @@ function setOtherAmount(item: Other, event: Event) {
       <button type="button" class="btn-quiet" @click="configure()"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
     </header>
     <p v-if="status !== 'ready'" role="status">{{ status === 'loading' ? '正在读取资产…' : '资产读取失败，请刷新重试。' }}</p>
-    <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
+    <label class="sold-switch">
+      <span class="sold-switch-control">
+        <input v-model="showSold" type="checkbox" role="switch" />
+        <span class="sold-switch-track" aria-hidden="true"></span>
+      </span>
+      <span>显示已清仓</span>
+    </label>
     <div class="allocation-grid" tabindex="0" role="region" aria-label="四类资产卡片">
       <article v-for="card in cards" :key="card.name" class="card allocation-card">
         <button type="button" class="allocation-trigger" data-repeat-click :class="{ 'is-active': activeGroup === card.key }"
@@ -224,6 +230,7 @@ function setOtherAmount(item: Other, event: Event) {
           @click="activeGroup = activeGroup === card.key ? '' : card.key">
           <span class="allocation-name">{{ card.name }}</span>
           <strong>{{ status === 'ready' && total ? display(card.actual) : '—' }}</strong>
+          <span class="allocation-amount">{{ status === 'ready' ? formatMinor(card.value) : '—' }}</span>
         </button>
       </article>
     </div>
@@ -286,7 +293,13 @@ function setOtherAmount(item: Other, event: Event) {
         </fieldset>
         <fieldset v-if="status === 'ready'">
           <legend>批量分类</legend>
-          <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
+          <label class="sold-switch">
+            <span class="sold-switch-control">
+              <input v-model="showSold" type="checkbox" role="switch" />
+              <span class="sold-switch-track" aria-hidden="true"></span>
+            </span>
+            <span>显示已清仓</span>
+          </label>
           <div class="batch-list">
             <label v-for="row in visibleRows" :key="row.id" class="toggle">
               <input v-model="selected" type="checkbox" :value="row.id" />
@@ -347,6 +360,18 @@ function setOtherAmount(item: Other, event: Event) {
 .allocation-trigger.is-active { border-color: var(--primary); background: var(--soft); }
 .allocation-trigger:focus-visible { outline-offset: -3px; }
 .allocation-name { font-weight: 700; }
+.allocation-amount { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.sold-switch { display: inline-flex; width: fit-content; min-height: 44px; align-items: center; gap: 9px; color: var(--text); font-weight: 600; cursor: pointer; }
+.sold-switch-control { position: relative; display: grid; width: 38px; height: 22px; flex-shrink: 0; }
+.sold-switch-control input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.sold-switch-track { display: grid; align-items: center; padding-inline: 2px; border: 1px solid var(--border); border-radius: 999px; background: var(--soft); transition: background-color 160ms; }
+.sold-switch-track::before { content: ''; width: 16px; height: 16px; border-radius: 50%; background: var(--card); border: 1px solid var(--border); transition: transform 160ms; }
+.sold-switch-control input:checked + .sold-switch-track { background: var(--primary); border-color: var(--primary); }
+.sold-switch-control input:checked + .sold-switch-track::before { transform: translateX(16px); }
+.sold-switch-control input:focus-visible + .sold-switch-track { outline: 2px solid var(--primary-deep); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .sold-switch-track, .sold-switch-track::before { transition: none; }
+}
 .allocation-detail { display: grid; gap: 12px; min-width: 0; }
 .holding-link { text-align: start; justify-content: start; padding-inline: 0; }
 
