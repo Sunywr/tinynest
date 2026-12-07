@@ -3171,15 +3171,43 @@ test('household allocation saves a batch including closed holdings and lists cus
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('spending structure opens from charts and persists a household category mapping', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await signIn(page)
+test('spending structure has a primary tab, compares both periods, and persists category mapping', async ({ page }) => {
+  const csrf = await signIn(page)
+  const categories = await page.request.get('/api/v1/categories?kind=expense')
+  const food = (await categories.json()).items.find((item: { name: string }) => item.name === '饮食')
+  const account = await ensureAccount(page.request, csrf)
+  const today = shanghaiDate()
+  const year = Number(today.slice(0, 4))
+  for (const [date, amount] of [[today, 30000], [`${year - 1}-01-01`, 20000]] as const) {
+    await addTransaction(page, csrf, {
+      type: 'expense', account_id: account.id, category_id: food.id, occurred_on: date, amount_minor: amount,
+    })
+  }
+
   await page.goto('/charts')
-  await page.getByRole('link', { name: '消费结构' }).click()
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  const charts = nav.getByRole('link', { name: '图表', exact: true })
+  const spending = nav.getByRole('link', { name: '消费结构' })
+  await expect(charts).toHaveAttribute('aria-current', 'page')
+  await spending.click()
+  await expect(spending).toHaveAttribute('aria-current', 'page')
+  await expect(charts).not.toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: '消费结构' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '支出同比' })).toBeVisible()
   await page.getByLabel('周期').selectOption('year')
-  await expect(page.getByText(new RegExp(shanghaiDate().slice(0, 4) + '-01-01 至'))).toBeVisible()
+  await expect(page.getByText(new RegExp(`${year}-01-01 至`))).toBeVisible()
+
+  const comparison = page.getByRole('region', { name: '消费分组同比' })
+  const essentials = comparison.locator('details').filter({ has: page.locator('summary').getByText('必要消费', { exact: true }) })
+  await expect(essentials.locator('.chart-fill.current')).toBeVisible()
+  await expect(essentials.locator('.chart-fill.prior')).toBeVisible()
+  await essentials.locator('summary').click()
+  await expect(essentials.getByText('饮食', { exact: true })).toBeVisible()
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(spending).toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  }
+
   await page.getByText('调整分类归属', { exact: true }).click()
   const mapping = page.getByLabel('饮食', { exact: true })
   await expect(mapping).toHaveValue('essential')

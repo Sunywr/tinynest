@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { ClipboardList, PieChart, UserRound, Wallet } from 'lucide-vue-next'
+import { ChartNoAxesCombined, ClipboardList, PieChart, UserRound, Wallet } from 'lucide-vue-next'
 import { useSession } from '../composables/useSession'
 
 const emit = defineEmits<{ entry: [] }>()
@@ -27,6 +27,11 @@ const canWrite = computed(() => session.canWrite.value)
     <router-link to="/charts" class="tab" :class="{ active: name === 'charts' }">
       <PieChart :size="22" aria-hidden="true" />
       <span class="tab-label">图表</span>
+    </router-link>
+
+    <router-link to="/charts/spending" class="tab spending-tab" :class="{ active: name === 'spending' }">
+      <ChartNoAxesCombined :size="22" aria-hidden="true" />
+      <span class="tab-label">消费结构</span>
     </router-link>
 
     <button v-if="canWrite" class="tab-entry" type="button" aria-label="记一笔" @click="emit('entry')">
@@ -80,7 +85,7 @@ const canWrite = computed(() => session.canWrite.value)
 .tab.active .tab-label { font-weight: 750; }
 .tab-label { font-size: 11px; line-height: 1.2; }
 .tab-entry {
-  flex: 0 0 76px;
+  flex: 0 0 clamp(54px, 15vw, 76px);
   position: relative;
   display: grid;
   place-items: center;
@@ -164,6 +169,7 @@ const canWrite = computed(() => session.canWrite.value)
 }
 @media (max-width: 700px) {
   .tab, .tab-label { font-size: 14px; }
+  .spending-tab .tab-label { font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
   .tab > svg { width: 26px; height: 26px; }
   .entry-key { font-size: 30px; }
 }

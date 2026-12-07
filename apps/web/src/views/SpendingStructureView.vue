@@ -48,6 +48,27 @@ const breakdown = computed(() => groups.map(([key, label]) => {
   const items = (report.value?.items ?? []).filter(item => item.group === key && hasAmounts(item))
   return { key, label, items, ...summarize(items) }
 }))
+const series = [
+  { key: 'current_minor', label: '本期', color: 'current' },
+  { key: 'prior_minor', label: '去年同期', color: 'prior' },
+] as const
+const chartAmountWidth = computed(() => Math.max(
+  9, ...breakdown.value.flatMap(group => series.map(period => formatMinor(group[period.key]).length + 1)),
+))
+const chartScale = computed(() => {
+  const values = breakdown.value.flatMap(group => series.map(period => group[period.key]))
+  const min = Math.min(0, ...values)
+  const max = Math.max(0, ...values)
+  return { min, span: max - min || 1 }
+})
+function chartPosition(amount: number) {
+  const { min, span } = chartScale.value
+  return {
+    insetInlineStart: `${(Math.min(0, amount) - min) / span * 100}%`,
+    width: `${Math.abs(amount) / span * 100}%`,
+  }
+}
+
 const increases = computed(() => (report.value?.items ?? [])
   .filter(item => delta(item) > 0)
   .sort((a, b) => delta(b) - delta(a) || a.name.localeCompare(b.name))
@@ -114,7 +135,6 @@ async function move(item: Item, event: Event) {
   <section class="page spending-page">
     <header class="page-head">
       <div>
-        <RouterLink to="/charts">返回图表</RouterLink>
         <h1 class="page-title">消费结构</h1>
       </div>
       <div class="period-controls">
@@ -146,25 +166,43 @@ async function move(item: Item, event: Event) {
           待补明细（同比外） · 本期 {{ formatMinor(report.current_placeholder_minor) }} · 去年同期 {{ formatMinor(report.prior_placeholder_minor) }}
         </p>
       </section>
+      <section class="card panel comparison" aria-labelledby="spending-comparison">
+        <h2 id="spending-comparison">消费分组同比</h2>
+        <div v-if="!breakdown.some(hasAmounts)" class="comparison-empty" role="status">所选期间暂无消费记录</div>
+        <template v-else>
+          <ul class="chart-legend">
+            <li v-for="period in series" :key="period.key">
+              <span class="swatch" :class="period.color"></span>{{ period.label }}
+            </li>
+          </ul>
+          <details v-for="group in breakdown.filter(hasAmounts)" :key="group.key" class="chart-group">
+            <summary>
+              <span>{{ group.label }}</span>
+              <span class="group-change">{{ signedMinor(delta(group)) }}<template v-if="yoy(group) !== '—'"> · {{ yoy(group) }}</template></span>
+              <span class="chart-bars" :style="{ '--amount-width': chartAmountWidth + 'ch' }">
+                <span v-for="period in series" :key="period.key" class="chart-bar-row">
+                  <span class="chart-track" aria-hidden="true">
+                    <span v-if="chartScale.min < 0" class="chart-zero" :style="{ insetInlineStart: chartPosition(0).insetInlineStart }"></span>
+                    <span class="chart-fill" :class="period.color" :style="chartPosition(group[period.key])"></span>
+                  </span>
+                  <span class="chart-amount"><span class="sr-only">{{ period.label }} </span>{{ formatMinor(group[period.key]) }}</span>
+                </span>
+              </span>
+            </summary>
+            <ul class="category-list">
+              <li v-for="item in group.items" :key="item.id">
+                <strong>{{ item.name }}</strong>
+                <span>本期 {{ formatMinor(item.current_minor) }} · 去年同期 {{ formatMinor(item.prior_minor) }} · {{ signedMinor(delta(item)) }} · {{ yoy(item) }}</span>
+              </li>
+            </ul>
+          </details>
+        </template>
+      </section>
       <section v-if="increases.length" class="card panel">
         <h2>增长最多的分类</h2>
         <details v-for="item in increases" :key="item.id">
           <summary>{{ item.name }} <strong>{{ signedMinor(delta(item)) }}</strong></summary>
           <p>本期 {{ formatMinor(item.current_minor) }} · 去年同期 {{ formatMinor(item.prior_minor) }} · {{ yoy(item) }}</p>
-        </details>
-      </section>
-      <section class="card panel">
-        <h2>消费分组</h2>
-        <details v-for="group in breakdown" :key="group.key">
-          <summary>{{ group.label }} <strong>{{ formatMinor(group.current_minor) }} · {{ yoy(group) }}</strong></summary>
-          <p>去年同期 {{ formatMinor(group.prior_minor) }} · 增减 {{ signedMinor(delta(group)) }}</p>
-          <ul v-if="group.items.length" class="category-list">
-            <li v-for="item in group.items" :key="item.id">
-              <strong>{{ item.name }}</strong>
-              <span>本期 {{ formatMinor(item.current_minor) }} · 去年同期 {{ formatMinor(item.prior_minor) }} · {{ signedMinor(delta(item)) }} · {{ yoy(item) }}</span>
-            </li>
-          </ul>
-          <p v-else>同期暂无支出</p>
         </details>
       </section>
       <details class="card panel">
@@ -199,4 +237,21 @@ summary strong { margin-inline-start: .5rem; }
 .category-list li { margin-block: .5rem; }
 .category-list span { display: block; }
 .mapping { justify-content: space-between; }
+.comparison { --spending-current: var(--primary-deep); --spending-prior: #e5c29a; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; margin: 0 0 .65rem; list-style: none; font-size: .85rem; }
+.chart-legend li { display: flex; align-items: center; gap: .35rem; }
+.swatch { width: .7rem; height: .7rem; border-radius: 50%; }
+.current { background: var(--spending-current); }
+.prior { background: var(--spending-prior); }
+.chart-group summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: baseline; font-weight: 700; }
+.chart-group summary::after { content: '⌄'; grid-column: 2; grid-row: 2; justify-self: end; }
+.chart-group[open] summary::after { transform: rotate(180deg); }
+.group-change { text-align: end; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.chart-bars { display: grid; font-size: .85rem; font-variant-numeric: tabular-nums; grid-column: 1 / -1; grid-row: 2; gap: .25rem; padding-inline-end: 1rem; }
+.chart-bar-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--amount-width); gap: .5rem; align-items: center; }
+.chart-track { display: block; position: relative; height: .65rem; border-radius: 999px; background: var(--bg); }
+.chart-zero { position: absolute; inset-block: 0; border-inline-start: 1px solid var(--muted); }
+.chart-fill { position: absolute; inset-block: 0; border-radius: inherit; }
+.chart-amount { text-align: end; }
+.comparison-empty { padding-block: .5rem; }
 </style>
