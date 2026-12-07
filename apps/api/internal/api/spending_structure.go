@@ -44,7 +44,11 @@ func spendingPeriods(month, year string, today time.Time) (spendingPeriod, spend
 	return spendingPeriod{start.Format(spendingDate), end}, spendingPeriod{prior.Format(spendingDate), priorEnd}, true
 }
 
-func defaultSpendingGroup(household, id string) string {
+func defaultSpendingGroup(household, id, name string) string {
+	switch strings.TrimSpace(name) {
+	case "提前还贷", "提前还房贷", "房贷提前还款", "契税", "购房契税", "股票买卖", "理财买卖", "投资交易手续费":
+		return "excluded"
+	}
 	code, seeded := strings.CutPrefix(id, "cat_"+household+"_")
 	if !seeded {
 		return "unassigned"
@@ -78,7 +82,7 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_request", "请选择有效且已开始的月份或年份")
 		return
 	}
-	// Resolve both the original posting and its reversal to the same placeholder.
+	// Resolve reversals to the original transaction so both sides use the same classification.
 	rows, err := a.DB.QueryContext(r.Context(), `
  WITH amounts AS (
    SELECT SUBSTR(l.account_code, 6) AS category_id,
@@ -90,7 +94,20 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
    LEFT JOIN statement_placeholders sp ON sp.household_id=e.household_id
      AND sp.transaction_id=COALESCE(original.biz_id,e.biz_id)
      AND COALESCE(original.biz_type,e.biz_type)='expense'
+   LEFT JOIN transactions t ON t.household_id=e.household_id
+     AND t.id=COALESCE(original.biz_id,e.biz_id)
    WHERE e.household_id=? AND l.account_code LIKE ?
+     AND (sp.transaction_id IS NOT NULL OR (
+       COALESCE(original.biz_type,e.biz_type) <> ?
+       AND COALESCE(t.note,'') NOT LIKE '%提前还贷%'
+       AND COALESCE(t.note,'') NOT LIKE '%提前还房贷%'
+       AND COALESCE(t.note,'') NOT LIKE '%房贷提前还款%'
+       AND COALESCE(t.note,'') NOT LIKE '%契税%'
+       AND COALESCE(t.note,'') NOT LIKE '%投资交易手续费%'
+       AND NOT ((COALESCE(t.note,'') LIKE '%股票%' OR COALESCE(t.note,'') LIKE '%理财%')
+         AND (COALESCE(t.note,'') LIKE '%买入%' OR COALESCE(t.note,'') LIKE '%卖出%'
+           OR COALESCE(t.note,'') LIKE '%申购%' OR COALESCE(t.note,'') LIKE '%赎回%'))
+     ))
      AND (e.occurred_on BETWEEN ? AND ? OR e.occurred_on BETWEEN ? AND ?)
    GROUP BY SUBSTR(l.account_code, 6), CASE WHEN sp.transaction_id IS NULL THEN 0 ELSE 1 END
  )
@@ -101,7 +118,7 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
  UNION ALL
  SELECT '', '', NULL, 1, COALESCE(SUM(current_minor),0), COALESCE(SUM(prior_minor),0)
  FROM amounts WHERE placeholder=1
- ORDER BY 2,1`, current.From, current.To, prior.From, prior.To, p.HouseholdID, expenseAccountPattern,
+ ORDER BY 2,1`, current.From, current.To, prior.From, prior.To, p.HouseholdID, expenseAccountPattern, investmentFeeEntryType,
 		current.From, current.To, prior.From, prior.To, p.HouseholdID)
 	if err != nil {
 		internalErr(w, err)
@@ -122,9 +139,12 @@ func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
 			currentPlaceholder, priorPlaceholder = item.Current, item.Prior
 			continue
 		}
-		item.Group = defaultSpendingGroup(p.HouseholdID, item.ID)
+		item.Group = defaultSpendingGroup(p.HouseholdID, item.ID, item.Name)
 		if override.Valid {
 			item.Group = override.String
+		}
+		if item.Group == "excluded" {
+			item.Current, item.Prior = 0, 0
 		}
 		items = append(items, item)
 	}
@@ -146,7 +166,7 @@ func (a *API) handleSpendingGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Group {
-	case "essential", "lifestyle", "growth", "family", "unassigned":
+	case "essential", "lifestyle", "growth", "family", "unassigned", "excluded":
 	default:
 		writeErr(w, 400, "invalid_request", "消费分组无效")
 		return

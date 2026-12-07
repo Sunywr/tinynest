@@ -3175,13 +3175,21 @@ test('household allocation saves a batch including closed holdings and lists cus
 test('spending structure has a primary tab, compares both periods, and persists category mapping', async ({ page }) => {
   const csrf = await signIn(page)
   const categories = await page.request.get('/api/v1/categories?kind=expense')
-  const food = (await categories.json()).items.find((item: { name: string }) => item.name === '饮食')
+  const expenseCategories: { id: string; name: string }[] = (await categories.json()).items
+  const food = expenseCategories.find(item => item.name === '饮食')!
+  const entertainment = expenseCategories.find(item => item.name === '娱乐')!
   const account = await ensureAccount(page.request, csrf)
-  const today = shanghaiDate()
-  const year = Number(today.slice(0, 4))
-  for (const [date, amount] of [[today, 30000], [`${year - 1}-01-01`, 20000]] as const) {
+  const year = 2022
+  const periodStart = `${year}-01-01`
+  for (const [date, amount] of [[periodStart, 30000], [`${year - 1}-01-01`, 20000]] as const) {
     await addTransaction(page, csrf, {
       type: 'expense', account_id: account.id, category_id: food.id, occurred_on: date, amount_minor: amount,
+    })
+  }
+
+  for (const [date, amount] of [[periodStart, 100], [`${year - 1}-01-01`, 200]] as const) {
+    await addTransaction(page, csrf, {
+      type: 'expense', account_id: account.id, category_id: entertainment.id, occurred_on: date, amount_minor: amount,
     })
   }
 
@@ -3195,12 +3203,16 @@ test('spending structure has a primary tab, compares both periods, and persists 
   await expect(charts).not.toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: '消费结构' })).toBeVisible()
   await page.getByLabel('周期').selectOption('year')
+  await page.getByLabel('年份').fill(String(year))
   await expect(page.getByText(new RegExp(`${year}-01-01 至`))).toBeVisible()
 
   const comparison = page.getByRole('region', { name: '消费分组同比' })
   const essentials = comparison.locator('details').filter({ has: page.locator('summary').getByText('必要消费', { exact: true }) })
   await expect(essentials.locator('.chart-fill.current')).toBeVisible()
   await expect(essentials.locator('.chart-fill.prior')).toBeVisible()
+  const lifestyle = comparison.locator('details').filter({ has: page.locator('summary').getByText('品质与享受', { exact: true }) })
+  expect(await lifestyle.locator('.chart-fill.prior').evaluate((bar: HTMLElement) => bar.style.width)).toBe('100%')
+  expect(await lifestyle.locator('.chart-fill.current').evaluate((bar: HTMLElement) => bar.style.width)).toBe('50%')
   await essentials.locator('summary').click()
   await expect(essentials.getByText('饮食', { exact: true })).toBeVisible()
   for (const width of [320, 390, 1440]) {
@@ -3217,4 +3229,7 @@ test('spending structure has a primary tab, compares both periods, and persists 
   await page.reload()
   await page.getByText('调整分类归属', { exact: true }).click()
   await expect(mapping).toHaveValue('lifestyle')
+  await mapping.selectOption('excluded')
+  await expect(page.getByText('已保存「饮食」的归属')).toBeVisible()
+  await expect(mapping).toHaveValue('excluded')
 })

@@ -10,7 +10,8 @@ const groups = [
   ['family', '人情与家庭支持'],
   ['unassigned', '待归类'],
 ] as const
-type Group = typeof groups[number][0]
+const mappingGroups = [...groups, ['excluded', '不计入消费'] as const]
+type Group = typeof mappingGroups[number][0]
 type Amounts = { current_minor: number; prior_minor: number }
 type Item = Amounts & { id: string; name: string; group: Group }
 type Period = { from: string; to: string }
@@ -55,20 +56,15 @@ const series = [
 const chartAmountWidth = computed(() => Math.max(
   9, ...breakdown.value.flatMap(group => series.map(period => formatMinor(group[period.key]).length + 1)),
 ))
-const chartScale = computed(() => {
-  const values = breakdown.value.flatMap(group => series.map(period => group[period.key]))
-  const min = Math.min(0, ...values)
-  const max = Math.max(0, ...values)
-  return { min, span: max - min || 1 }
-})
-function chartPosition(amount: number) {
-  const { min, span } = chartScale.value
+function chartPosition(group: Amounts, amount: number) {
+  const min = Math.min(0, group.current_minor, group.prior_minor)
+  const max = Math.max(0, group.current_minor, group.prior_minor)
+  const span = max - min || 1
   return {
     insetInlineStart: `${(Math.min(0, amount) - min) / span * 100}%`,
     width: `${Math.abs(amount) / span * 100}%`,
   }
 }
-
 const increases = computed(() => (report.value?.items ?? [])
   .filter(item => delta(item) > 0)
   .sort((a, b) => delta(b) - delta(a) || a.name.localeCompare(b.name))
@@ -82,10 +78,10 @@ function signedMinor(amount: number) {
   return (amount > 0 ? '+' : amount < 0 ? '−' : '') + formatMinor(Math.abs(amount))
 }
 
-async function load() {
+async function load(preserveReport = false) {
   const token = ++sequence
   const value = mode.value === 'month' ? month.value : String(year.value)
-  report.value = undefined
+  if (!preserveReport) report.value = undefined
   loadError.value = ''
   loading.value = false
   if (mode.value === 'month' ? !/^\d{4}-\d{2}$/.test(value) || value > currentMonth : !Number.isInteger(year.value) || year.value < 2 || year.value > currentYear) {
@@ -97,7 +93,10 @@ async function load() {
     const result = await request<Report>(`${path}?${mode.value}=${encodeURIComponent(value)}`)
     if (token === sequence) report.value = result
   } catch (error) {
-    if (token === sequence) loadError.value = error instanceof Error ? error.message : '加载失败'
+    if (token === sequence) {
+      report.value = undefined
+      loadError.value = error instanceof Error ? error.message : '加载失败'
+    }
   } finally {
     if (token === sequence) loading.value = false
   }
@@ -120,8 +119,8 @@ async function move(item: Item, event: Event) {
     await request(`${path}/categories/${encodeURIComponent(item.id)}`, {
       method: 'PUT', body: JSON.stringify({ group }),
     })
-    const current = report.value?.items.find(row => row.id === item.id)
-    if (current) current.group = group
+    if (item.group === 'excluded' || group === 'excluded') await load(true)
+    else item.group = group
     saved.value = `已保存「${item.name}」的归属`
   } catch (error) {
     saveError.value = error instanceof Error ? error.message : '归属保存失败'
@@ -153,7 +152,7 @@ async function move(item: Item, event: Event) {
       </div>
     </header>
     <p v-if="loading" role="status">加载中…</p>
-    <p v-else-if="loadError" role="alert">{{ loadError }} <button type="button" @click="load">重试</button></p>
+    <p v-else-if="loadError" role="alert">{{ loadError }} <button type="button" @click="load()">重试</button></p>
     <template v-if="report">
       <section class="card panel">
         <h2>支出同比</h2>
@@ -170,6 +169,7 @@ async function move(item: Item, event: Event) {
         <h2 id="spending-comparison">消费分组同比</h2>
         <div v-if="!breakdown.some(hasAmounts)" class="comparison-empty" role="status">所选期间暂无消费记录</div>
         <template v-else>
+          <p class="chart-caption">每组单独比较两期金额</p>
           <ul class="chart-legend">
             <li v-for="period in series" :key="period.key">
               <span class="swatch" :class="period.color"></span>{{ period.label }}
@@ -182,8 +182,8 @@ async function move(item: Item, event: Event) {
               <span class="chart-bars" :style="{ '--amount-width': chartAmountWidth + 'ch' }">
                 <span v-for="period in series" :key="period.key" class="chart-bar-row">
                   <span class="chart-track" aria-hidden="true">
-                    <span v-if="chartScale.min < 0" class="chart-zero" :style="{ insetInlineStart: chartPosition(0).insetInlineStart }"></span>
-                    <span class="chart-fill" :class="period.color" :style="chartPosition(group[period.key])"></span>
+                    <span v-if="group.current_minor < 0 || group.prior_minor < 0" class="chart-zero" :style="{ insetInlineStart: chartPosition(group, 0).insetInlineStart }"></span>
+                    <span class="chart-fill" :class="period.color" :style="chartPosition(group, group[period.key])"></span>
                   </span>
                   <span class="chart-amount"><span class="sr-only">{{ period.label }} </span>{{ formatMinor(group[period.key]) }}</span>
                 </span>
@@ -207,14 +207,14 @@ async function move(item: Item, event: Event) {
       </section>
       <details class="card panel">
         <summary>调整分类归属</summary>
-        <p>保存后，本期和去年同期都会按新归属重算。</p>
+        <p>调整后两期会一起重算。专用于特殊支出的分类可设为「不计入消费」。</p>
         <p v-if="saving" role="status">正在保存…</p>
         <p v-if="saveError" role="alert">{{ saveError }}</p>
         <p v-if="saved" role="status">{{ saved }}</p>
         <label v-for="item in report.items" :key="item.id" class="mapping">
           {{ item.name }}
           <select :aria-label="item.name" :value="item.group" :disabled="!!saving" @change="move(item, $event)">
-            <option v-for="[key, label] in groups" :key="key" :value="key">{{ label }}</option>
+            <option v-for="[key, label] in mappingGroups" :key="key" :value="key">{{ label }}</option>
           </select>
         </label>
       </details>
@@ -238,6 +238,7 @@ summary strong { margin-inline-start: .5rem; }
 .category-list span { display: block; }
 .mapping { justify-content: space-between; }
 .comparison { --spending-current: var(--primary-deep); --spending-prior: #e5c29a; }
+.chart-caption { margin: 0 0 .5rem; color: var(--muted); font-size: .85rem; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0; margin: 0 0 .65rem; list-style: none; font-size: .85rem; }
 .chart-legend li { display: flex; align-items: center; gap: .35rem; }
 .swatch { width: .7rem; height: .7rem; border-radius: 50%; }

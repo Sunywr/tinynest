@@ -52,3 +52,40 @@ func TestSpendingPeriodsClampsPriorLeapDay(t *testing.T) {
 		t.Fatalf("current month ends on prior leap year: %+v %+v %v", current, prior, ok)
 	}
 }
+
+func TestSpendingStructureExcludesSpecialExpenseWithoutDroppingSameCategory(t *testing.T) {
+	f := newStatementSyncFixture(t)
+	record := func(on, note string, amount int64) string {
+		t.Helper()
+		row := f.client.mustOK("POST", "/api/v1/transactions", map[string]any{
+			"type": "expense", "amount_minor": amount, "occurred_on": on,
+			"category_id": f.category, "account_id": f.cardID, "note": note,
+		})
+		return row["id"].(string)
+	}
+	record("2026-11-02", "日常开销", 8620)
+	record("2025-11-02", "日常开销", 29139)
+	mortgage := record("2026-11-03", "提前还贷 · 住宅 · 商贷", 30000000)
+	record("2026-11-04", "缴纳购房契税", 800000)
+	record("2025-11-04", "理财产品买入", 100000)
+	record("2026-11-05", "股票卖出", 200000)
+	record("2026-11-05", "投资交易手续费", 3000)
+	read := func(wantCurrent, wantPrior int) {
+		t.Helper()
+		report := f.client.mustOK("GET", "/api/v1/stats/spending-structure?month=2026-11", nil)
+		for _, item := range v012Rows(t, report) {
+			if item["id"] == f.category {
+				if number(item["current_minor"]) != int64(wantCurrent) || number(item["prior_minor"]) != int64(wantPrior) {
+					t.Fatalf("ordinary consumption = %v, want %d / %d", item, wantCurrent, wantPrior)
+				}
+				return
+			}
+		}
+		t.Fatalf("category missing from %v", report)
+	}
+	read(8620, 29139)
+	f.client.mustOK("DELETE", "/api/v1/transactions/"+mortgage, map[string]any{})
+	read(8620, 29139)
+	f.client.mustOK("PUT", "/api/v1/stats/spending-structure/categories/"+f.category, map[string]any{"group": "excluded"})
+	read(0, 0)
+}

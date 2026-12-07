@@ -240,9 +240,9 @@
 | GET | `/stats/daily` | 查询 `month?`（`YYYY-MM`，默认当前业务月） | 200 `{month,days:[{day,expense_minor,income_minor}]}`，按日升序，仅返回有净额的日子 | 400 |
 | GET | `/stats/monthly` | 查询 `to?`（`YYYY-MM`，默认当前业务月）、`months?`（1–120，默认 6） | 200 `{months:[{month,income_minor,expense_minor}]}`，含无数据月份（补 0） | 400 |
 | GET | `/stats/spending-structure` | 查询 `month=YYYY-MM` 或 `year=YYYY`，缺省为本月 | 200 `{current:{from,to},prior:{from,to},items:[{id,name,group,current_minor,prior_minor}],current_placeholder_minor,prior_placeholder_minor}` | 400 |
-| PUT | `/stats/spending-structure/categories/{id}` | `{group}`，可选 `essential`、`lifestyle`、`growth`、`family`、`unassigned` | 200 `{id,group}` | 400/404 |
+| PUT | `/stats/spending-structure/categories/{id}` | `{group}`，可选 `essential`、`lifestyle`、`growth`、`family`、`unassigned`、`excluded`（整类不计入消费） | 200 `{id,group}` | 400/404 |
 
-消费结构从家庭分录汇总整数分。本期未结束时按上海业务日期与去年同月同日对齐，遇到去年无对应日时取月末。两期共用当前分类分组映射。信用卡待补明细占位及其冲正只进入占位汇总，补录的已入账消费按交易日期进入同比。
+消费结构从家庭分录汇总整数分。本期未结束时按上海业务日期与去年同月同日对齐，遇到去年无对应日时取月末。两期共用当前分类分组映射。信用卡待补明细占位及其冲正只进入占位汇总，补录的已入账消费按交易日期进入同比。提前还贷、契税和投资交易等可识别的特殊支出及其冲正在本报表中排除。家庭也可将专用支出分类设置为 `excluded`。
 
 口径定义见 [V2 账务规则](accounting-rules-v2.md) §6：收入科目 `4010:%`（贷−借），支出科目 `5010:%`（借−贷），分类 ID 为 `SUBSTR(account_code, 6)`；`share_bp` 为金额占同口径合计的万分比整数（向下取整）。
 
