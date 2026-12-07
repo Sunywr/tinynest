@@ -299,12 +299,13 @@ test.describe('A 登录与会话', () => {
     await expect(dialog).toBeVisible()
   })
 
-  test('A04 正确登录进入账单页并显示底部五槽导航', async ({ page }) => {
+  test('A04 正确登录进入账单页并显示底部六槽导航', async ({ page }) => {
     await signInUi(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible()
     await expect(nav.getByRole('link', { name: '账单' })).toBeVisible()
     await expect(nav.getByRole('link', { name: '图表' })).toBeVisible()
+    await expect(nav.getByRole('link', { name: '消费结构' })).toBeVisible()
     await expect(nav.getByRole('link', { name: '资产' })).toBeVisible()
     await expect(nav.getByRole('link', { name: '我的' })).toBeVisible()
     await expect(nav.getByRole('button', { name: '记一笔' })).toBeVisible()
@@ -2553,13 +2554,13 @@ test.describe('H 角色与视口', () => {
     await expect(page.getByRole('button', { name: /用户管理/ })).toHaveCount(0)
   })
 
-  test('H02 390x844：底部五槽导航、无横向溢出、记账面板贴底', async ({ page }) => {
+  test('H02 390x844：底部六槽导航、无横向溢出、记账面板贴底', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await gotoBills(page)
     const nav = page.getByRole('navigation', { name: '主导航' })
     const navBox = await nav.boundingBox()
     expect(navBox?.y ?? 0).toBeGreaterThan(700)
-    expect(await nav.getByRole('link').count()).toBe(4)
+    await expect(nav.getByRole('link')).toHaveCount(5)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
     expect(overflow).toBeLessThanOrEqual(1)
     await expect(nav.locator('a svg').first()).toHaveCSS('width', '26px')
