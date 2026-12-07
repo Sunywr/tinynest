@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, ref } from 'vue'
 import SmartSelect from './SmartSelect.vue'
 import { useRouter } from 'vue-router'
@@ -72,11 +73,13 @@ function requestPlaceholder(card: CreditDebtCard, bank: CardStatement | null) {
       <h2>信用卡还款计划</h2>
       <button type="button" class="btn-quiet" :aria-expanded="reconcileOpen" @click="reconcileOpen = !reconcileOpen">账单对账</button>
     </header>
-    <form v-if="reconcileOpen" class="reconcile-pick" @submit.prevent="reconcile">
-      <SmartSelect v-model="reconcileCard" placeholder="搜索卡名或尾号"
-        :options="plan.cards.map(card => ({ id: card.account_id, name: card.name }))" />
-      <button class="btn-primary" type="submit" :disabled="!reconcileCard">开始对账</button>
-    </form>
+    <SurfaceTransition name="flow">
+      <form v-if="reconcileOpen" class="reconcile-pick" @submit.prevent="reconcile">
+        <SmartSelect v-model="reconcileCard" placeholder="搜索卡名或尾号"
+          :options="plan.cards.map(card => ({ id: card.account_id, name: card.name }))" />
+        <button class="btn-primary" type="submit" :disabled="!reconcileCard">开始对账</button>
+      </form>
+    </SurfaceTransition>
     <div class="credit-debt-main">
       <p class="credit-debt-label">{{ mainLabel }}</p>
       <p class="credit-debt-amount" data-testid="credit-cash-needed">{{ formatMinor(plan.cash_needed_minor) }}</p>

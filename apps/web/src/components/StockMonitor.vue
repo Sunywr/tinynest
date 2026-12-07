@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, ref, watch } from 'vue'
 import StockPriceTrend from './StockPriceTrend.vue'
 import { ChevronDown } from 'lucide-vue-next'
@@ -526,26 +527,28 @@ function exportPositions(csv = false) {
       </details>
     </div>
 
-    <form v-if="editor" class="stock-form" @submit.prevent="saveEdit">
-      <div class="stock-head"><strong>{{ editingCode ? '编辑股票记录' : '添加股票或观察仓' }}</strong><button class="btn-quiet" type="button" @click="editor = null">取消</button></div>
-      <div class="stock-fields">
-        <label>代码<input v-model="editor.code" required inputmode="numeric" maxlength="6" :readonly="!!editingCode"></label>
-        <label>名称<input v-model="editor.name" maxlength="80" placeholder="可由行情补全" :readonly="snapshotCodes.has(editingCode)"></label>
-        <label>份额（0 为观察）<input v-model.number="editor.qty" type="number" min="0" max="1000000000" step="any" required :readonly="snapshotCodes.has(editingCode)"></label>
-        <label>分类<select v-model="editor.category"><option v-for="category in positionCategories" :key="category">{{ category }}</option></select></label>
-        <label>底仓份额<input v-model.number="editor.base" type="number" min="0" :max="editor.qty" step="any" :readonly="editor.category !== '长线'"></label>
-        <label>成本口径<select v-model="editor.costKind" :disabled="snapshotCodes.has(editingCode)"><option value="cost">每股成本</option><option value="break">已含费保本价</option></select></label>
-        <label>成本 / 保本价<input v-model.number="editor.cost" type="number" min="0" step="any" :readonly="snapshotCodes.has(editingCode)"></label>
-        <label>手动年度 DPS<input v-model.number="editor.dps" type="number" min="0" step="any"></label>
-        <label>区间下限<input v-model.number="editor.manualLow" type="number" min="0" step="any"></label>
-        <label>区间上限<input v-model.number="editor.manualHigh" type="number" min="0" step="any"></label>
-      </div>
-      <p v-if="snapshotCodes.has(editingCode)" class="stock-note">持仓份额与成本来自只读快照。分类及区间保存在本浏览器。</p>
-      <div class="stock-actions">
-        <button class="btn-quiet" v-if="positions.some(p => p.code === editingCode)" type="button" @click="removeEdit">删除本地记录</button>
-        <button class="btn-primary" type="submit">保存</button>
-      </div>
-    </form>
+    <SurfaceTransition name="flow">
+      <form v-if="editor" class="stock-form" @submit.prevent="saveEdit">
+        <div class="stock-head"><strong>{{ editingCode ? '编辑股票记录' : '添加股票或观察仓' }}</strong><button class="btn-quiet" type="button" @click="editor = null">取消</button></div>
+        <div class="stock-fields">
+          <label>代码<input v-model="editor.code" required inputmode="numeric" maxlength="6" :readonly="!!editingCode"></label>
+          <label>名称<input v-model="editor.name" maxlength="80" placeholder="可由行情补全" :readonly="snapshotCodes.has(editingCode)"></label>
+          <label>份额（0 为观察）<input v-model.number="editor.qty" type="number" min="0" max="1000000000" step="any" required :readonly="snapshotCodes.has(editingCode)"></label>
+          <label>分类<select v-model="editor.category"><option v-for="category in positionCategories" :key="category">{{ category }}</option></select></label>
+          <label>底仓份额<input v-model.number="editor.base" type="number" min="0" :max="editor.qty" step="any" :readonly="editor.category !== '长线'"></label>
+          <label>成本口径<select v-model="editor.costKind" :disabled="snapshotCodes.has(editingCode)"><option value="cost">每股成本</option><option value="break">已含费保本价</option></select></label>
+          <label>成本 / 保本价<input v-model.number="editor.cost" type="number" min="0" step="any" :readonly="snapshotCodes.has(editingCode)"></label>
+          <label>手动年度 DPS<input v-model.number="editor.dps" type="number" min="0" step="any"></label>
+          <label>区间下限<input v-model.number="editor.manualLow" type="number" min="0" step="any"></label>
+          <label>区间上限<input v-model.number="editor.manualHigh" type="number" min="0" step="any"></label>
+        </div>
+        <p v-if="snapshotCodes.has(editingCode)" class="stock-note">持仓份额与成本来自只读快照。分类及区间保存在本浏览器。</p>
+        <div class="stock-actions">
+          <button class="btn-quiet" v-if="positions.some(p => p.code === editingCode)" type="button" @click="removeEdit">删除本地记录</button>
+          <button class="btn-primary" type="submit">保存</button>
+        </div>
+      </form>
+    </SurfaceTransition>
 
     <details class="stock-fold" @toggle="event => { if ((event.target as HTMLDetailsElement).open && unread) markRead() }">
       <summary><span>研究机会 <small v-if="unread">· {{ unread }} 条未读</small></span><ChevronDown class="stock-chevron" :size="16" aria-hidden="true" /></summary>

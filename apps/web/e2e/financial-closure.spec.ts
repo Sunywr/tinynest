@@ -65,6 +65,40 @@ async function gotoBills(page: Page): Promise<string> {
   return csrf
 }
 
+test('navigation highlights slide and inline menus close with a transition', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await gotoBills(page)
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  const highlight = nav.locator('.sliding-highlight')
+  const bills = nav.getByRole('link', { name: '账单' })
+  const charts = nav.getByRole('link', { name: '图表' })
+  const position = (tab: Locator) => tab.evaluate(el => {
+    const item = el as HTMLElement
+    return `translate(${item.offsetLeft}px, ${item.offsetTop}px)`
+  })
+  await expect(highlight).toHaveJSProperty('ariaHidden', 'true')
+  await expect.poll(() => highlight.evaluate(el => (el as HTMLElement).style.transform)).toBe(await position(bills))
+  await charts.hover()
+  await expect.poll(() => highlight.evaluate(el => (el as HTMLElement).style.transform)).toBe(await position(charts))
+  await expect(bills).toHaveAttribute('aria-current', 'page')
+
+  const search = page.getByRole('button', { name: '搜索', exact: true })
+  await search.click()
+  const panel = page.locator('.bills-search')
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button', { name: '关闭搜索' }).click()
+  await expect(panel).toHaveAttribute('inert', '')
+  await expect(panel).toHaveCount(0)
+  await expect.poll(() => highlight.evaluate(el => (el as HTMLElement).style.transform)).toBe(await position(bills))
+
+  await charts.click()
+  const periods = page.getByRole('group', { name: '统计周期' })
+  const years = periods.getByRole('button', { name: '年', exact: true })
+  await years.hover()
+  await expect.poll(() => periods.locator('.sliding-highlight').evaluate(el => (el as HTMLElement).style.transform)).toBe(await position(years))
+  await expect(periods.getByRole('button', { name: '月', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})
+
 test('message center retains read state and cleared reminders', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)

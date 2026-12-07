@@ -557,7 +557,7 @@ onMounted(() => void load())
       <dialog ref="investmentDialog" class="asset-detail-dialog" aria-label="投资详情" @close="investmentOpen = investmentDialog?.open ?? false">
         <header class="investment-dialog-head">
           <h2 class="section-title">投资详情</h2>
-          <div class="segmented investment-tabs" role="group" aria-label="投资视图" data-repeat-click>
+          <div v-sliding-highlight="'.segmented-btn'" class="segmented investment-tabs" role="group" aria-label="投资视图" data-repeat-click>
             <button type="button" class="segmented-btn" :class="{ active: investmentTab === 'overview' }"
               :aria-pressed="investmentTab === 'overview'" @click="investmentTab = 'overview'">总览</button>
             <button type="button" class="segmented-btn" :class="{ active: investmentTab === 'stocks' }"

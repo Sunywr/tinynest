@@ -3,9 +3,10 @@ import App from './App.vue'
 import { router } from './router'
 import { installPressFeedback } from './services/interactionFeedback'
 import { installEditingViewport } from './services/editingViewport'
+import { slidingHighlight } from './services/slidingHighlight'
 import './styles.css'
 
-createApp(App).use(router).mount('#app')
+createApp(App).directive('sliding-highlight', slidingHighlight).use(router).mount('#app')
 installPressFeedback(document.body)
 installEditingViewport()
 

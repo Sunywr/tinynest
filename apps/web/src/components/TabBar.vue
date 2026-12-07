@@ -14,7 +14,7 @@ const canWrite = computed(() => session.canWrite.value)
 </script>
 
 <template>
-  <nav class="tabbar" aria-label="主导航">
+  <nav v-sliding-highlight="'.tab'" class="tabbar" aria-label="主导航">
     <div class="rail-brand">
       <img src="/icons/icon-192.png" alt="TinyNest 团子图标" />
       <div><strong>TinyNest</strong><span>小家 · 家庭账本</span></div>

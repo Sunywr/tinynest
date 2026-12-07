@@ -133,7 +133,7 @@ async function profileSaved() {
       <button type="button" class="link-btn" @click="openSettings">去验证</button>
     </p>
 
-    <nav class="me-menu" aria-label="设置菜单">
+    <nav v-sliding-highlight="'.me-menu-item'" class="me-menu" aria-label="设置菜单">
       <button type="button" class="me-menu-item" @click="membersOpen = true">
         <span>家庭成员</span><span class="me-menu-meta">{{ session.members.value.length }} 人 <ChevronRight :size="16" /></span>
       </button>
@@ -168,7 +168,7 @@ async function profileSaved() {
       </div>
     </nav>
 
-    <nav v-if="isAdmin" class="me-menu admin-menu" aria-label="管理员菜单">
+    <nav v-if="isAdmin" v-sliding-highlight="'.me-menu-item'" class="me-menu admin-menu" aria-label="管理员菜单">
       <h2 class="section-title">管理员</h2>
       <button type="button" class="me-menu-item" @click="usersOpen = true">
         <span>用户管理</span><span class="me-menu-meta"><ChevronRight :size="16" /></span>

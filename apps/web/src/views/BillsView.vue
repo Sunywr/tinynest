@@ -337,11 +337,13 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <div v-if="searchOpen" class="bills-search flow-in">
-      <label class="sr-only" for="bills-search-input">搜索备注或分类及标签</label>
-      <input id="bills-search-input" ref="searchInput" v-model="query" type="search" placeholder="搜索全部日期的备注、分类或标签" />
-      <button type="button" class="icon-btn" aria-label="关闭搜索" @click="closeSearch"><X :size="18" /></button>
-    </div>
+    <SurfaceTransition name="flow">
+      <div v-if="searchOpen" class="bills-search">
+        <label class="sr-only" for="bills-search-input">搜索备注或分类及标签</label>
+        <input id="bills-search-input" ref="searchInput" v-model="query" type="search" placeholder="搜索全部日期的备注、分类或标签" />
+        <button type="button" class="icon-btn" aria-label="关闭搜索" @click="closeSearch"><X :size="18" /></button>
+      </div>
+    </SurfaceTransition>
 
     <section class="bills-summary card" aria-label="本月汇总">
       <p class="summary-label">本月支出</p>

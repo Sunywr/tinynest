@@ -164,7 +164,7 @@ onMounted(() => void load())
         <h1 class="page-title">图表</h1>
       </div>
       <div v-if="!investmentView" class="chart-period">
-        <div class="segmented small" role="group" aria-label="统计周期">
+        <div v-sliding-highlight="'.segmented-btn'" class="segmented small" role="group" aria-label="统计周期">
           <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: period === 'month' }" :aria-pressed="period === 'month'" @click="setPeriod('month')">月</button>
           <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: period === 'year' }" :aria-pressed="period === 'year'" @click="setPeriod('year')">年</button>
           <button type="button" class="segmented-btn" :disabled="switching || !validRange" :class="{ active: period === 'range' }" :aria-pressed="period === 'range'" @click="setPeriod('range')">自定义</button>
@@ -173,7 +173,7 @@ onMounted(() => void load())
     </header>
 
     <div class="chart-controls">
-      <div class="segmented" role="group" aria-label="统计类型">
+      <div v-sliding-highlight="'.segmented-btn'" class="segmented" role="group" aria-label="统计类型">
         <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: !investmentView && kind === 'expense' }" :aria-pressed="!investmentView && kind === 'expense'" @click="showKind('expense')">支出</button>
         <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: !investmentView && kind === 'income' }" :aria-pressed="!investmentView && kind === 'income'" @click="showKind('income')">收入</button>
         <button type="button" class="segmented-btn" data-repeat-click :disabled="switching" :class="{ active: investmentView }" :aria-pressed="investmentView" @click="showInvestment">投资</button>

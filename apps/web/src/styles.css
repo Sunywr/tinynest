@@ -257,15 +257,15 @@ a { color: var(--primary-deep); }
 .view-leave-active { transition: opacity calc(var(--motion-fast) * .6) var(--ease-soft); }
 .view-enter-from, .view-leave-to { opacity: 0; }
 
-.overlay-enter-active { animation: backdrop-in var(--motion-fast) var(--ease-soft) both; }
+.overlay-enter-active { animation: backdrop-in var(--motion-base) var(--ease-soft) both; }
 .overlay-enter-active > .login-dialog { animation: sheet-rise var(--motion-base) var(--ease-soft) both; }
-.overlay-leave-active { animation: backdrop-out var(--motion-fast) var(--ease-soft) both; }
+.overlay-leave-active { animation: backdrop-out var(--motion-base) var(--ease-soft) both; }
 .overlay-leave-active > :is(.sheet, .login-dialog) {
-  animation: sheet-dismiss var(--motion-fast) var(--ease-soft) both;
+  animation: sheet-dismiss var(--motion-base) var(--ease-soft) both;
 }
 
 @keyframes backdrop-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes sheet-dismiss { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px) scale(.99); } }
+@keyframes sheet-dismiss { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(18px) scale(.985); } }
 
 .period-value { position: relative; }
 .bills-head button:disabled, .chart-nav button:disabled, .segmented-btn:disabled,
@@ -292,7 +292,7 @@ a { color: var(--primary-deep); }
 .investment-holdings[open] > :not(summary) {
   animation: flow-in var(--motion-fast) var(--ease-soft) both;
 }
-dialog.dialog-dismissing[open] { animation: sheet-dismiss var(--motion-fast) var(--ease-soft) both; }
+dialog.dialog-dismissing[open] { animation: sheet-dismiss var(--motion-base) var(--ease-soft) both; }
 dialog.dialog-dismissing[open]::backdrop { animation: backdrop-out var(--motion-fast) var(--ease-soft) both; }
 
 @media (min-width: 1024px) {
@@ -969,4 +969,56 @@ dialog[open] { position: fixed; inset: 0; }
   .icon-btn > svg { width: 24px; height: 24px; flex-shrink: 0; }
   .login-dialog h2 { font-size: 26px; }
   .login-dialog label { font-size: 16px; }
+}
+
+:is(.segmented, .me-menu).has-sliding-highlight { position: relative; isolation: isolate; }
+.has-sliding-highlight > .sliding-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: 12px;
+  background: var(--primary-pale);
+  transition: transform var(--motion-base) var(--ease-soft),
+    width var(--motion-base) var(--ease-soft), height var(--motion-base) var(--ease-soft),
+    opacity var(--motion-fast) var(--ease-soft);
+}
+.segmented > .sliding-highlight {
+  background: var(--card);
+  box-shadow: 0 1px 6px rgba(118, 91, 65, .1);
+}
+.segmented.has-sliding-highlight > .segmented-btn.active,
+.tabbar.has-sliding-highlight > .tab.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+@supports (interpolate-size: allow-keywords) {
+  .flow-enter-active, .flow-leave-active {
+    interpolate-size: allow-keywords;
+    height: auto;
+    overflow: clip;
+    animation: none;
+    transition: height var(--motion-base) var(--ease-soft),
+      opacity var(--motion-base) var(--ease-soft);
+  }
+  .flow-enter-from, .flow-leave-to { height: 0; opacity: 0; }
+}
+
+@supports selector(details::details-content) and (interpolate-size: allow-keywords) {
+  details::details-content {
+    interpolate-size: allow-keywords;
+    block-size: 0;
+    overflow: clip;
+    transition: block-size var(--motion-base) var(--ease-soft),
+      content-visibility var(--motion-base) allow-discrete;
+  }
+  details[open]::details-content { block-size: auto; }
+  .investment-holdings[open] > :not(summary) { animation: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  details::details-content { transition: none; }
 }

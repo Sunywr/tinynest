@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { Plus, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
@@ -268,49 +269,51 @@ function setOtherAmount(item: Other, event: Event) {
         </button>
       </article>
     </div>
-    <section v-for="card in cards" v-show="activeGroup === card.key" :id="'allocation-' + card.key" :key="card.key"
-      class="allocation-detail" :aria-label="card.name + '分类明细'">
-      <div v-if="status === 'ready'" class="card allocation-card">
-        <div class="line"><h3>{{ card.name }}</h3><strong>{{ formatMinor(card.value) }}</strong></div>
-        <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
-          <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
-        </p>
-        <div class="allocation-table-scroll" role="region" :aria-label="card.name + '表格滚动区'" tabindex="0">
-          <table class="allocation-table" :aria-label="card.name + '资产明细'">
-            <thead>
-              <tr><th scope="col">分类 / 持仓</th><th scope="col">金额</th><th scope="col">实际</th><th scope="col">目标</th></tr>
-            </thead>
-            <tbody v-for="item in card.details" :key="item.key" :aria-label="item.key">
-              <tr class="allocation-subtotal" :class="{ 'stock-strategy': item.strategy }">
-                <th scope="row">{{ item.name }}</th>
-                <td>{{ formatMinor(item.value) }}</td>
-                <td>
-                  {{ item.base ? display(percent(item.value, item.base)) : '—' }}
-                  <small v-if="deviation(percent(item.value, item.base), item.target, item.base)" class="allocation-deviation">
-                    {{ deviation(percent(item.value, item.base), item.target, item.base) }}
-                  </small>
-                </td>
-                <td>{{ display(item.target) }}</td>
-              </tr>
-              <tr v-for="row in bucket(item.key).filter(row => showSold || !row.sold)" :key="row.id" class="allocation-holding">
-                <th scope="row">
-                  <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
-                    @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
-                  <span v-else>{{ row.name }}</span>
-                  <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
-                    <option value="" selected disabled>选择股票细分</option>
-                    <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
-                  </select>
-                </th>
-                <td>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</td>
-                <td colspan="2"></td>
-              </tr>
-            </tbody>
-          </table>
+    <SurfaceTransition v-for="card in cards" :key="card.key" name="flow">
+      <section v-show="activeGroup === card.key" :id="'allocation-' + card.key"
+        class="allocation-detail" :aria-label="card.name + '分类明细'">
+        <div v-if="status === 'ready'" class="card allocation-card">
+          <div class="line"><h3>{{ card.name }}</h3><strong>{{ formatMinor(card.value) }}</strong></div>
+          <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
+            <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
+          </p>
+          <div class="allocation-table-scroll" role="region" :aria-label="card.name + '表格滚动区'" tabindex="0">
+            <table class="allocation-table" :aria-label="card.name + '资产明细'">
+              <thead>
+                <tr><th scope="col">分类 / 持仓</th><th scope="col">金额</th><th scope="col">实际</th><th scope="col">目标</th></tr>
+              </thead>
+              <tbody v-for="item in card.details" :key="item.key" :aria-label="item.key">
+                <tr class="allocation-subtotal" :class="{ 'stock-strategy': item.strategy }">
+                  <th scope="row">{{ item.name }}</th>
+                  <td>{{ formatMinor(item.value) }}</td>
+                  <td>
+                    {{ item.base ? display(percent(item.value, item.base)) : '—' }}
+                    <small v-if="deviation(percent(item.value, item.base), item.target, item.base)" class="allocation-deviation">
+                      {{ deviation(percent(item.value, item.base), item.target, item.base) }}
+                    </small>
+                  </td>
+                  <td>{{ display(item.target) }}</td>
+                </tr>
+                <tr v-for="row in bucket(item.key).filter(row => showSold || !row.sold)" :key="row.id" class="allocation-holding">
+                  <th scope="row">
+                    <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
+                      @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
+                    <span v-else>{{ row.name }}</span>
+                    <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
+                      <option value="" selected disabled>选择股票细分</option>
+                      <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
+                    </select>
+                  </th>
+                  <td>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</td>
+                  <td colspan="2"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-      <slot :name="card.key" />
-    </section>
+        <slot :name="card.key" />
+      </section>
+    </SurfaceTransition>
     <details v-if="status === 'ready' && unclassified.length" class="card allocation-card">
       <summary>待分类 · {{ formatMinor(valueOf('待分类')) }}</summary>
       <div v-for="row in unclassified" :key="row.id" class="pending-row">

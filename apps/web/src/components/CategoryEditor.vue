@@ -153,7 +153,7 @@ onMounted(load)
       </header>
 
       <div class="form-body">
-        <div class="segmented" role="tablist" aria-label="分类类型">
+        <div v-sliding-highlight="'.segmented-btn'" class="segmented" role="tablist" aria-label="分类类型">
           <button type="button" role="tab" class="segmented-btn" :class="{ active: kind === 'expense' }"
             :aria-selected="kind === 'expense'" @click="switchKind('expense')">支出分类</button>
           <button type="button" role="tab" class="segmented-btn" :class="{ active: kind === 'income' }"

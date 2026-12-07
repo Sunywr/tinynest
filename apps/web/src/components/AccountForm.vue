@@ -83,7 +83,7 @@ async function submit() {
         <button type="button" class="icon-btn" aria-label="关闭账户表单" @click="emit('close')"><X :size="20" /></button>
       </header>
       <div class="form-body">
-        <div v-if="!editing" class="segmented" role="tablist" aria-label="账户类型">
+        <div v-if="!editing" v-sliding-highlight="'.segmented-btn'" class="segmented" role="tablist" aria-label="账户类型">
           <button type="button" role="tab" class="segmented-btn" :class="{ active: form.kind === 'cash' }"
             :aria-selected="form.kind === 'cash'" @click="form.kind = 'cash'">现金账户</button>
           <button type="button" role="tab" class="segmented-btn" :class="{ active: form.kind === 'credit' }"
