@@ -260,7 +260,7 @@ function setOtherAmount(item: Other, event: Event) {
           :aria-expanded="activeGroup === card.key" :aria-controls="'allocation-' + card.key"
           @click="activeGroup = activeGroup === card.key ? '' : card.key">
           <span class="allocation-name">{{ card.name }}</span>
-          <strong>{{ status === 'ready' && total ? display(card.actual) : '—' }}</strong>
+          <strong class="allocation-ratio">{{ status === 'ready' && total ? display(card.actual) : '—' }}<span> / {{ display(card.target) }}</span></strong>
           <span class="allocation-amount">{{ status === 'ready' ? formatMinor(card.value) : '—' }}</span>
           <span class="allocation-difference" :class="{ 'is-outside-target': deviation(card.actual, card.target, total) }">
             <span>偏离计划</span><strong>{{ status === 'ready' ? formatDifference(card.difference) : '—' }}</strong>
@@ -425,6 +425,11 @@ function setOtherAmount(item: Other, event: Event) {
 .allocation-difference { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 5px; color: var(--muted); font-size: 0.75rem; min-width: 0; max-width: 100%; }
 .allocation-difference strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
 .allocation-difference.is-outside-target strong { color: var(--primary-deep); }
+.allocation-ratio { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.allocation-ratio span { color: var(--muted); font-weight: 500; }
+@media (max-width: 420px) {
+  .allocation-ratio { font-size: clamp(0.625rem, 2.8vw, 0.75rem); }
+}
 .allocation-amount { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .sold-switch { display: inline-flex; width: fit-content; min-height: 44px; align-items: center; gap: 9px; color: var(--text); font-weight: 600; cursor: pointer; }
 .sold-switch-control { position: relative; display: grid; width: 38px; height: 22px; flex-shrink: 0; }
