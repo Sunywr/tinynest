@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, Plus, Settings2 } from 'lucide-vue-next'
+import { Plus, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
 import { formatMinor } from '../services/format'
@@ -8,10 +8,10 @@ const props = defineProps<{ scope: string; accounts: Account[]; revision: number
 const activeGroup = defineModel<string>('activeGroup', { required: true })
 const emit = defineEmits<{ holding: [id: string] }>()
 const groups = [
-  { key: 'fixed', name: '存款、国债、低风险固收及现金', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
-  { key: 'equity', name: '股票、权益类基金', target: 40, children: ['股票', '权益类基金'] },
-  { key: 'gold', name: '黄金', target: 5, children: ['黄金'] },
-  { key: 'cash', name: '现金', target: 5, children: ['日常现金'] },
+  { key: 'fixed', label: '稳健', name: '存款、国债、低风险固收及现金', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
+  { key: 'equity', label: '权益', name: '股票、权益类基金', target: 40, children: ['股票', '权益类基金'] },
+  { key: 'gold', label: '黄金', name: '黄金', target: 5, children: ['黄金'] },
+  { key: 'cash', label: '现金', name: '现金', target: 5, children: ['日常现金'] },
 ]
 const categories = groups.flatMap(group => group.children)
 type Other = { name: string; category: string; minor: number }
@@ -207,18 +207,18 @@ function setOtherAmount(item: Other, event: Event) {
         <button type="button" class="allocation-trigger" :class="{ 'is-active': activeGroup === card.key }"
           :aria-expanded="activeGroup === card.key" :aria-controls="'allocation-' + card.key"
           @click="activeGroup = activeGroup === card.key ? '' : card.key">
-          <span class="allocation-name">{{ card.name }}</span>
-          <strong>{{ status === 'ready' ? formatMinor(card.value) : '—' }}</strong>
-          <span class="mix-caption">实际 {{ status === 'ready' && total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
-            <b v-if="status === 'ready' && deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
-          </span>
-          <span class="allocation-link">分类明细 <ChevronDown :size="16" aria-hidden="true" /></span>
+          <span class="allocation-name">{{ card.label }}</span>
+          <strong>{{ status === 'ready' && total ? display(card.actual) : '—' }}</strong>
         </button>
       </article>
     </div>
     <section v-for="card in cards" v-show="activeGroup === card.key" :id="'allocation-' + card.key" :key="card.key"
       class="allocation-detail" :aria-label="card.name + '分类明细'">
       <div v-if="status === 'ready'" class="card allocation-card">
+        <div class="line"><h3>{{ card.name }}</h3><strong>{{ formatMinor(card.value) }}</strong></div>
+        <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
+          <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
+        </p>
           <div v-for="(child, index) in card.children" :key="child" class="detail">
             <div class="line"><strong>{{ child }}</strong><span>{{ formatMinor(valueOf(child)) }}</span></div>
             <small>实际 {{ card.value ? display(percent(valueOf(child), card.value)) : '—' }} · 目标
@@ -317,14 +317,12 @@ function setOtherAmount(item: Other, event: Event) {
 <style scoped>
 .allocation, .allocation-card { display: grid; gap: 12px; min-width: 0; }
 .allocation-head, .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.allocation-grid { display: grid; grid-template-columns: repeat(4, minmax(176px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
+.allocation-grid { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
 .allocation-grid article { min-width: 0; scroll-snap-align: start; }
-.allocation-trigger { display: grid; grid-template-rows: auto auto 1fr auto; gap: 10px; width: 100%; height: 100%; text-align: start; padding: 16px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.allocation-trigger { display: grid; justify-items: center; gap: 6px; width: 100%; height: 100%; text-align: center; padding: 12px 4px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .allocation-trigger.is-active { border-color: var(--primary); background: var(--soft); }
 .allocation-trigger:focus-visible { outline-offset: -3px; }
 .allocation-name { font-weight: 700; }
-.allocation-link { display: flex; align-items: center; gap: 4px; color: var(--primary-deep); font-weight: 650; }
-.is-active .allocation-link svg { transform: rotate(180deg); }
 .allocation-detail { display: grid; gap: 12px; min-width: 0; }
 .holding-link { text-align: start; justify-content: start; padding-inline: 0; }
 

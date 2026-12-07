@@ -593,51 +593,49 @@ onMounted(() => void load())
       </dialog>
     </template>
 
-    <section v-if="!empty && !error"
-      class="card assets-group credit-overview" aria-label="信用卡账户">
-      <header class="group-head"><h2>信用卡</h2><span>{{ visibleCreditAccounts.length }} 张</span></header>
-      <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
-        <AccountRow v-for="account in visibleCreditAccounts" :key="account.id" :account="account"
-          data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
-      </div>
-      <p v-if="!visibleCreditAccounts.length" class="group-empty">还没有信用卡账户</p>
-      <button v-if="plan?.cards.length" type="button" class="investment-summary-trigger" aria-haspopup="dialog"
-        aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">
-        <span class="asset-detail-heading">信用卡债务 <ChevronRight :size="18" aria-hidden="true" /></span>
-        <span class="asset-detail-metrics">
-          <span><span>各卡下次应还合计</span><strong>{{ formatMinor(nextDueTotal) }}</strong></span>
-          <span><span>{{ plan.complete || plan.cash_needed_minor === null ? '发薪日前需准备' : '发薪日前已知需准备' }}</span>
-            <strong>{{ formatMinor(plan.cash_needed_minor) }}</strong></span>
-          <span><span>可用现金</span><strong>{{ formatMinor(plan.cash_available_minor) }}</strong></span>
-        </span>
-        <span class="asset-detail-items">
-          <span v-for="card in repaymentCards" :key="card.account_id" class="asset-detail-item repayment-item"
-            >
-            <span><strong>{{ card.name }}</strong></span>
-            <span v-if="card.overdue_minor > 0 || card.next_due_on || card.unverified_debt_minor" class="repayment-values">
-              <span v-if="card.overdue_minor > 0" class="repayment-overdue"><small>已逾期</small><strong>{{ formatMinor(card.overdue_minor) }}</strong></span>
-              <span v-if="card.next_due_on"><small>{{ card.next_due_on === plan.today ? '今日到期' : dateLabel(card.next_due_on) + ' 到期' }}</small>
-                <strong>{{ formatMinor(card.next_due_minor) }}</strong></span>
-              <span v-if="card.unverified_debt_minor"><small>历史账目待核对</small>
-                <strong>{{ formatMinor(card.unverified_debt_minor) }}</strong></span>
-            </span>
-            <small v-else>{{ card.configured ? '暂无未到期应还' : '未设置账单日或还款日' }}</small>
-          </span>
-        </span>
-      </button>
-    </section>
-
-    <template v-if="plan && plan.cards.length && !error">
+    <section v-if="!empty && !error" aria-label="信用卡账户">
+      <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
+        aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">信用卡</button>
       <dialog ref="debtDialog" class="asset-detail-dialog" aria-label="信用卡债务详情" @close="focusedStatement = undefined">
         <form method="dialog" class="asset-detail-controls">
           <button type="submit" aria-label="关闭信用卡债务详情"><X :size="20" aria-hidden="true" /></button>
         </form>
-        <CreditDebtPanel :plan="{ ...plan, cards: repaymentCards }" :can-write="canWrite"
+        <section class="card credit-overview" aria-label="信用卡与债务概览">
+          <h2 class="section-title">信用卡</h2>
+          <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
+            <AccountRow v-for="account in visibleCreditAccounts" :key="account.id" :account="account"
+              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
+          </div>
+          <p v-if="!visibleCreditAccounts.length" class="group-empty">还没有信用卡账户</p>
+          <template v-if="plan?.cards.length">
+            <div class="asset-detail-metrics">
+              <span><span>各卡下次应还合计</span><strong>{{ formatMinor(nextDueTotal) }}</strong></span>
+              <span><span>{{ plan.complete || plan.cash_needed_minor === null ? '发薪日前需准备' : '发薪日前已知需准备' }}</span>
+                <strong>{{ formatMinor(plan.cash_needed_minor) }}</strong></span>
+              <span><span>可用现金</span><strong>{{ formatMinor(plan.cash_available_minor) }}</strong></span>
+            </div>
+            <div class="asset-detail-items">
+              <span v-for="card in repaymentCards" :key="card.account_id" class="asset-detail-item repayment-item"
+                >
+                <span><strong>{{ card.name }}</strong></span>
+                <span v-if="card.overdue_minor > 0 || card.next_due_on || card.unverified_debt_minor" class="repayment-values">
+                  <span v-if="card.overdue_minor > 0" class="repayment-overdue"><small>已逾期</small><strong>{{ formatMinor(card.overdue_minor) }}</strong></span>
+                  <span v-if="card.next_due_on"><small>{{ card.next_due_on === plan.today ? '今日到期' : dateLabel(card.next_due_on) + ' 到期' }}</small>
+                    <strong>{{ formatMinor(card.next_due_minor) }}</strong></span>
+                  <span v-if="card.unverified_debt_minor"><small>历史账目待核对</small>
+                    <strong>{{ formatMinor(card.unverified_debt_minor) }}</strong></span>
+                </span>
+                <small v-else>{{ card.configured ? '暂无未到期应还' : '未设置账单日或还款日' }}</small>
+              </span>
+            </div>
+          </template>
+        </section>
+        <CreditDebtPanel v-if="plan?.cards.length" :plan="{ ...plan, cards: repaymentCards }" :can-write="canWrite"
           :statements="statements" :statements-failed="statementsFailed" :placeholder-busy="placeholderBusy" :focused-statement="focusedStatement"
           :can-repay="cashAccounts.length > 0" @repay="openRepayment"
           @configure="openConfigure" @placeholder="askPlaceholder" @details="openDetails" @reconcile="openReconciliation" />
       </dialog>
-    </template>
+    </section>
 
     <p v-if="error" class="inline-error" role="alert">
       {{ error }}
@@ -763,7 +761,7 @@ onMounted(() => void load())
   text-align: left;
   cursor: pointer;
 }
-.credit-overview { display: grid; gap: 14px; }
+.credit-overview { display: grid; gap: 14px; padding: 16px; }
 .asset-detail-heading {
   display: flex;
   align-items: center;
