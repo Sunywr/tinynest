@@ -119,6 +119,10 @@ const display = (value: number) => value.toLocaleString('zh-CN', { maximumFracti
 const cards = computed(() => groups.map((group, index) => {
   const value = group.children.reduce((sum, child) => sum + (child === '股票' ? stockValue.value : valueOf(child)), 0)
   const actual = percent(value, total.value)
+  const target = settings.value.targets[index]
+  const targetBp = BigInt(Math.round(target * 100))
+  const plannedMinor = Number((BigInt(total.value) * targetBp + 5_000n) / 10_000n)
+  const difference = value - plannedMinor
   const details = group.children.flatMap((child, childIndex) => {
     const item = {
       key: child, name: child, value: child === '股票' ? stockValue.value : valueOf(child), base: value,
@@ -132,8 +136,13 @@ const cards = computed(() => groups.map((group, index) => {
       strategy: true,
     }))]
   })
-  return { ...group, value, actual, target: settings.value.targets[index], details }
+  return { ...group, value, actual, target, difference, details }
 }))
+
+function formatDifference(minor: number) {
+  const sign = minor > 0 ? '+' : minor < 0 ? '−' : ''
+  return sign + formatMinor(Math.abs(minor))
+}
 
 function deviation(actual: number, target: number, base: number) {
   if (base <= 0 || Math.abs(actual - target) <= settings.value.threshold + 1e-8) return ''
@@ -253,6 +262,9 @@ function setOtherAmount(item: Other, event: Event) {
           <span class="allocation-name">{{ card.name }}</span>
           <strong>{{ status === 'ready' && total ? display(card.actual) : '—' }}</strong>
           <span class="allocation-amount">{{ status === 'ready' ? formatMinor(card.value) : '—' }}</span>
+          <span class="allocation-difference" :class="{ 'is-outside-target': deviation(card.actual, card.target, total) }">
+            <span>偏离计划</span><strong>{{ status === 'ready' ? formatDifference(card.difference) : '—' }}</strong>
+          </span>
         </button>
       </article>
     </div>
@@ -347,11 +359,11 @@ function setOtherAmount(item: Other, event: Event) {
           <div class="line">
             <select v-model="category" aria-label="批量分类目标">
               <option value="">选择分类</option>
+              <optgroup label="股票细分">
+                <option v-for="item in stockStrategies" :key="item.key" :value="item.key">{{ item.key }}</option>
+              </optgroup>
               <optgroup v-for="group in groups" :key="group.key" :label="group.name">
                 <option v-for="child in group.children" :key="child">{{ child }}</option>
-              </optgroup>
-              <optgroup label="进取 · 股票细分">
-                <option v-for="item in stockStrategies" :key="item.key" :value="item.key">{{ item.name }}</option>
               </optgroup>
               <option>待分类</option>
             </select>
@@ -410,6 +422,9 @@ function setOtherAmount(item: Other, event: Event) {
 .allocation-trigger.is-active { border-color: var(--primary); background: var(--soft); }
 .allocation-trigger:focus-visible { outline-offset: -3px; }
 .allocation-name { font-weight: 700; }
+.allocation-difference { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 5px; color: var(--muted); font-size: 0.75rem; min-width: 0; max-width: 100%; }
+.allocation-difference strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
+.allocation-difference.is-outside-target strong { color: var(--primary-deep); }
 .allocation-amount { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .sold-switch { display: inline-flex; width: fit-content; min-height: 44px; align-items: center; gap: 9px; color: var(--text); font-weight: 600; cursor: pointer; }
 .sold-switch-control { position: relative; display: grid; width: 38px; height: 22px; flex-shrink: 0; }
