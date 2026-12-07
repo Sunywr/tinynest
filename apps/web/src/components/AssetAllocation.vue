@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, Settings2 } from 'lucide-vue-next'
+import { ChevronDown, Plus, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
 import { formatMinor } from '../services/format'
@@ -32,6 +32,9 @@ const defaults = (): Settings => ({
 const settings = ref(defaults())
 const draft = ref(defaults())
 const dialog = ref<HTMLDialogElement>()
+const otherDialog = ref<HTMLDialogElement>()
+const newAsset = ref<Other>({ name: '', category: '', minor: 0 })
+const createError = ref('')
 const showSold = ref(false)
 const selected = ref<string[]>([])
 const category = ref('')
@@ -43,6 +46,7 @@ const storageKey = computed(() => 'tinynest.asset-allocation.v1.' + props.scope)
 
 watch(storageKey, key => {
   dialog.value?.close()
+  otherDialog.value?.close()
   showSold.value = false
   try {
     const saved = localStorage.getItem(key)
@@ -120,6 +124,35 @@ function configure() {
   dialog.value?.showModal()
 }
 
+function openOther() {
+  newAsset.value = { name: '', category: '', minor: 0 }
+  createError.value = ''
+  otherDialog.value?.querySelector('form')?.reset()
+  otherDialog.value?.showModal()
+}
+
+function validOther(item: Other) {
+  return item.name.trim() && item.category.trim() && Number.isSafeInteger(item.minor) && item.minor >= 0
+}
+
+function persist(next: Settings) {
+  localStorage.setItem(storageKey.value, JSON.stringify(next))
+  settings.value = next
+}
+
+function createOther() {
+  if (!validOther(newAsset.value)) {
+    createError.value = '请检查资产的名称、分类及金额。'
+    return
+  }
+  try {
+    persist({ ...settings.value, other: [...settings.value.other, { ...newAsset.value }] })
+    otherDialog.value?.close()
+  } catch {
+    createError.value = '浏览器存储不可用，未保存。'
+  }
+}
+
 function assign() {
   if (!category.value) return
   for (const id of selected.value) draft.value.assigned[id] = category.value
@@ -143,13 +176,12 @@ function save() {
   }
   draft.value.weights = draft.value.weights.map(weights => weights.map(value => typeof value === 'number' ? value : null))
   if (typeof draft.value.threshold !== 'number' || draft.value.threshold < 0 || draft.value.threshold > 100 ||
-      draft.value.other.some(item => !item.name.trim() || !item.category.trim() || !Number.isSafeInteger(item.minor) || item.minor < 0)) {
+      draft.value.other.some(item => !validOther(item))) {
     saveError.value = '请检查偏离阈值和其他资产的名称、分类及金额。'
     return
   }
   try {
-    localStorage.setItem(storageKey.value, JSON.stringify(draft.value))
-    settings.value = draft.value
+    persist(draft.value)
     dialog.value?.close()
   } catch {
     saveError.value = '浏览器存储不可用，未保存。'
@@ -166,7 +198,7 @@ function setOtherAmount(item: Other, event: Event) {
   <section class="allocation" aria-label="家庭资产配置">
     <header class="allocation-head">
       <h2 class="section-title">家庭资产配置</h2>
-      <button type="button" class="btn-quiet" @click="configure"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
+      <button type="button" class="btn-quiet" @click="configure()"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
     </header>
     <p v-if="status !== 'ready'" role="status">{{ status === 'loading' ? '正在读取资产…' : '资产读取失败，请刷新重试。' }}</p>
     <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
@@ -209,16 +241,19 @@ function setOtherAmount(item: Other, event: Event) {
       </div>
     </details>
     <section class="card allocation-card">
-      <h3>其他资产</h3>
+      <header class="allocation-head">
+        <h3>其他资产</h3>
+        <button type="button" class="btn-quiet" aria-haspopup="dialog" data-repeat-click @click="openOther"><Plus :size="16" aria-hidden="true" /> 创建资产</button>
+      </header>
       <p v-if="!settings.other.length" class="mix-caption">暂无其他资产</p>
       <div v-for="(item, index) in settings.other" :key="index" class="line">
         <span>{{ item.category }} · {{ item.name }}</span><strong>{{ formatMinor(item.minor) }}</strong>
       </div>
     </section>
 
-    <dialog ref="dialog" class="card allocation-dialog">
+    <dialog ref="dialog" class="card allocation-dialog" aria-labelledby="asset-allocation-dialog-title">
       <form class="allocation" @submit.prevent="save">
-        <header class="allocation-head"><h2 class="section-title">配置家庭资产</h2></header>
+        <header class="allocation-head"><h2 id="asset-allocation-dialog-title" class="section-title">配置家庭资产</h2></header>
         <small>配置保存在当前浏览器。其他资产单独列示，四类仓位按可配置资产计算。</small>
         <label class="line">偏离提醒（百分点）<input v-model.number="draft.threshold" type="number" min="0" max="100" step="0.01" required /></label>
         <fieldset v-for="(group, index) in groups" :key="group.name">
@@ -262,6 +297,20 @@ function setOtherAmount(item: Other, event: Event) {
         </footer>
       </form>
     </dialog>
+
+    <dialog ref="otherDialog" class="card allocation-dialog" aria-labelledby="create-other-title">
+      <form class="allocation" @submit.prevent="createOther">
+        <h2 id="create-other-title" class="section-title">创建其他资产</h2>
+        <label class="line">自定义分类<input v-model.trim="newAsset.category" maxlength="40" required /></label>
+        <label class="line">资产名称<input v-model.trim="newAsset.name" maxlength="80" required /></label>
+        <label class="line">估值（元）<input type="number" min="0" step="0.01" required @input="setOtherAmount(newAsset, $event)" /></label>
+        <p v-if="createError" role="alert">{{ createError }}</p>
+        <footer class="allocation-head">
+          <button type="button" class="btn-quiet" @click="otherDialog?.close()">取消</button>
+          <button type="submit" class="btn-primary">保存资产</button>
+        </footer>
+      </form>
+    </dialog>
   </section>
 </template>
 
@@ -294,5 +343,6 @@ summary { cursor: pointer; }
 fieldset { min-width: 0; display: grid; gap: 8px; border: 1px solid var(--border, #eadcd1); border-radius: 12px; padding: 12px; }
 input:not([type="checkbox"]), select { min-width: 0; padding: 6px 8px; font: inherit; border: 1px solid var(--border, #dbcbbf); border-radius: 8px; }
 .line input { width: 88px; }
+#create-other-title ~ .line input { width: min(58%, 240px); }
 .batch-list { max-height: 220px; overflow: auto; display: grid; gap: 8px; }
 </style>

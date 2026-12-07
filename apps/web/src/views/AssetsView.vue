@@ -593,8 +593,15 @@ onMounted(() => void load())
       </dialog>
     </template>
 
-    <template v-if="plan && plan.cards.length && !error">
-      <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
+    <section v-if="!empty && !error"
+      class="card assets-group credit-overview" aria-label="信用卡账户">
+      <header class="group-head"><h2>信用卡</h2><span>{{ visibleCreditAccounts.length }} 张</span></header>
+      <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
+        <AccountRow v-for="account in visibleCreditAccounts" :key="account.id" :account="account"
+          data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
+      </div>
+      <p v-if="!visibleCreditAccounts.length" class="group-empty">还没有信用卡账户</p>
+      <button v-if="plan?.cards.length" type="button" class="investment-summary-trigger" aria-haspopup="dialog"
         aria-label="查看信用卡债务详情" data-repeat-click @click="debtDialog?.showModal()">
         <span class="asset-detail-heading">信用卡债务 <ChevronRight :size="18" aria-hidden="true" /></span>
         <span class="asset-detail-metrics">
@@ -618,6 +625,9 @@ onMounted(() => void load())
           </span>
         </span>
       </button>
+    </section>
+
+    <template v-if="plan && plan.cards.length && !error">
       <dialog ref="debtDialog" class="asset-detail-dialog" aria-label="信用卡债务详情" @close="focusedStatement = undefined">
         <form method="dialog" class="asset-detail-controls">
           <button type="submit" aria-label="关闭信用卡债务详情"><X :size="20" aria-hidden="true" /></button>
@@ -636,17 +646,6 @@ onMounted(() => void load())
     <AppSkeleton v-if="loading" variant="cards" :rows="3" />
 
     <template v-if="!empty && !error">
-      <div class="assets-group-grid">
-        <section class="card assets-group" aria-label="信用卡账户">
-          <header class="group-head"><h2>信用卡（负债）</h2><span>{{ visibleCreditAccounts.length }} 个</span></header>
-          <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
-            <AccountRow v-for="account in visibleCreditAccounts" :key="account.id" :account="account"
-              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
-          </div>
-          <p v-if="!visibleCreditAccounts.length" class="group-empty">还没有信用卡账户</p>
-        </section>
-      </div>
-
       <button v-if="canWrite && active.length >= 2" type="button" class="transfer-entry" @click="openTransfer">
         <ArrowLeftRight :size="18" aria-hidden="true" /> 行内转账
       </button>
@@ -764,6 +763,7 @@ onMounted(() => void load())
   text-align: left;
   cursor: pointer;
 }
+.credit-overview { display: grid; gap: 14px; }
 .asset-detail-heading {
   display: flex;
   align-items: center;
