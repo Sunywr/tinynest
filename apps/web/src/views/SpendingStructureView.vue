@@ -46,7 +46,9 @@ const summarize = (items: Item[]): Amounts => items.reduce((sum, item) => ({
 const hasAmounts = (item: Amounts) => item.current_minor !== 0 || item.prior_minor !== 0
 const total = computed(() => summarize(report.value?.items ?? []))
 const breakdown = computed(() => groups.map(([key, label]) => {
-  const items = (report.value?.items ?? []).filter(item => item.group === key && hasAmounts(item))
+  const items = (report.value?.items ?? [])
+    .filter(item => item.group === key && hasAmounts(item))
+    .sort((a, b) => b.current_minor - a.current_minor || b.prior_minor - a.prior_minor || a.name.localeCompare(b.name))
   return { key, label, items, ...summarize(items) }
 }))
 const series = [
@@ -189,12 +191,26 @@ async function move(item: Item, event: Event) {
                 </span>
               </span>
             </summary>
-            <ul class="category-list">
-              <li v-for="item in group.items" :key="item.id">
-                <strong>{{ item.name }}</strong>
-                <span>本期 {{ formatMinor(item.current_minor) }} · 去年同期 {{ formatMinor(item.prior_minor) }} · {{ signedMinor(delta(item)) }} · {{ yoy(item) }}</span>
-              </li>
-            </ul>
+            <div class="category-table-scroll">
+              <table class="category-table" :aria-label="`${group.label}分类明细`">
+                <thead>
+                  <tr>
+                    <th scope="col">分类</th>
+                    <th scope="col" aria-sort="descending">本期 ↓</th>
+                    <th scope="col">去年同期</th>
+                    <th scope="col">同比变化</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="item in group.items" :key="item.id">
+                    <th scope="row">{{ item.name }}</th>
+                    <td>{{ formatMinor(item.current_minor) }}</td>
+                    <td>{{ formatMinor(item.prior_minor) }}</td>
+                    <td>{{ signedMinor(delta(item)) }}<span class="change-rate">{{ yoy(item) }}</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </details>
         </template>
       </section>
@@ -233,9 +249,18 @@ dd { margin: .25rem 0 0; font-weight: 700; }
 details:not(.panel), .mapping { border-top: 1px solid var(--line, #ebe2d6); padding: .65rem 0; }
 summary { cursor: pointer; }
 summary strong { margin-inline-start: .5rem; }
-.category-list { padding-inline-start: 1.2rem; }
-.category-list li { margin-block: .5rem; }
-.category-list span { display: block; }
+.category-table-scroll { margin-block: .75rem .25rem; overflow-x: auto; }
+.category-table { width: 100%; border-collapse: collapse; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.category-table th, .category-table td { padding: .5rem .4rem; border-bottom: 1px solid var(--border); }
+.category-table thead { background: var(--bg); }
+.category-table th { text-align: left; }
+.category-table td, .category-table th:not(:first-child) { text-align: right; white-space: nowrap; }
+.category-table tbody tr:last-child > * { border-bottom: 0; }
+.change-rate { display: block; font-size: .8em; }
+@media (max-width: 450px) {
+  .category-table { font-size: .75rem; }
+  .category-table th, .category-table td { padding-inline: .25rem; }
+}
 .mapping { justify-content: space-between; }
 .comparison { --spending-current: var(--primary-deep); --spending-prior: #e5c29a; }
 .chart-caption { margin: 0 0 .5rem; color: var(--muted); font-size: .85rem; }

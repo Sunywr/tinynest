@@ -3181,6 +3181,10 @@ test('spending structure has a primary tab, compares both periods, and persists 
   const account = await ensureAccount(page.request, csrf)
   const year = 2022
   const periodStart = `${year}-01-01`
+  const transit = expenseCategories.find(item => item.name === '交通')!
+  await addTransaction(page, csrf, {
+    type: 'expense', account_id: account.id, category_id: transit.id, occurred_on: periodStart, amount_minor: 400,
+  })
   for (const [date, amount] of [[periodStart, 30000], [`${year - 1}-01-01`, 20000]] as const) {
     await addTransaction(page, csrf, {
       type: 'expense', account_id: account.id, category_id: food.id, occurred_on: date, amount_minor: amount,
@@ -3214,7 +3218,10 @@ test('spending structure has a primary tab, compares both periods, and persists 
   expect(await lifestyle.locator('.chart-fill.prior').evaluate((bar: HTMLElement) => bar.style.width)).toBe('100%')
   expect(await lifestyle.locator('.chart-fill.current').evaluate((bar: HTMLElement) => bar.style.width)).toBe('50%')
   await essentials.locator('summary').click()
-  await expect(essentials.getByText('饮食', { exact: true })).toBeVisible()
+  const categoryTable = essentials.getByRole('table', { name: '必要消费分类明细' })
+  await expect(categoryTable.getByRole('columnheader', { name: '本期 ↓' })).toHaveAttribute('aria-sort', 'descending')
+  await expect(categoryTable.getByRole('rowheader')).toHaveText(['饮食', '交通'])
+  await expect(categoryTable.getByRole('row').filter({ hasText: '饮食' })).toContainText('¥300.00')
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 })
     await expect(spending).toBeInViewport()
