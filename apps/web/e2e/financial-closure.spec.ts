@@ -3095,6 +3095,19 @@ test('household allocation saves a batch including closed holdings and lists cus
   } }))
   await page.goto('/assets')
   const allocation = page.getByRole('region', { name: '家庭资产配置' })
+  const heading = allocation.getByRole('heading', { name: '家庭资产配置' })
+  const soldSwitch = allocation.getByRole('switch', { name: '显示已清仓' })
+  await expect(soldSwitch).toBeVisible()
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    const title = (await heading.boundingBox())!
+    const control = (await soldSwitch.boundingBox())!
+    const configure = (await allocation.getByRole('button', { name: '配置', exact: true }).boundingBox())!
+    expect(control.x).toBeGreaterThan(title.x + title.width)
+    expect(control.y + control.height / 2).toBeCloseTo(title.y + title.height / 2, 0)
+    expect(configure.x).toBeGreaterThan(control.x + control.width)
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
   await allocation.getByText(/^待分类 ·/).click()
   await allocation.getByRole('combobox', { name: /^归类 待分类样例/ }).selectOption('股票')
   await expect(allocation.getByText(/^待分类 ·/)).toHaveCount(0)

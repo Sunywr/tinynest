@@ -211,18 +211,18 @@ function setOtherAmount(item: Other, event: Event) {
 
 <template>
   <section class="allocation" aria-label="家庭资产配置">
-    <header class="allocation-head">
+    <header class="allocation-head allocation-toolbar">
       <h2 class="section-title">家庭资产配置</h2>
+      <label class="sold-switch">
+        <span class="sold-switch-control">
+          <input v-model="showSold" type="checkbox" role="switch" />
+          <span class="sold-switch-track" aria-hidden="true"></span>
+        </span>
+        <span>显示已清仓</span>
+      </label>
       <button type="button" class="btn-quiet" @click="configure()"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
     </header>
     <p v-if="status !== 'ready'" role="status">{{ status === 'loading' ? '正在读取资产…' : '资产读取失败，请刷新重试。' }}</p>
-    <label class="sold-switch">
-      <span class="sold-switch-control">
-        <input v-model="showSold" type="checkbox" role="switch" />
-        <span class="sold-switch-track" aria-hidden="true"></span>
-      </span>
-      <span>显示已清仓</span>
-    </label>
     <div class="allocation-grid" tabindex="0" role="region" aria-label="四类资产卡片">
       <article v-for="card in cards" :key="card.name" class="card allocation-card">
         <button type="button" class="allocation-trigger" data-repeat-click :class="{ 'is-active': activeGroup === card.key }"
@@ -354,6 +354,15 @@ function setOtherAmount(item: Other, event: Event) {
 <style scoped>
 .allocation, .allocation-card { display: grid; gap: 12px; min-width: 0; }
 .allocation-head, .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.allocation-toolbar { justify-content: flex-start; align-items: center; flex-wrap: wrap; }
+.allocation-toolbar > .btn-quiet { margin-inline-start: auto; }
+.allocation-toolbar .sold-switch { white-space: nowrap; }
+@media (max-width: 420px) {
+  .allocation-toolbar { gap: 8px; }
+  .allocation-toolbar > .section-title { font-size: 0.875rem; }
+  .allocation-toolbar > .sold-switch { font-size: 0.75rem; gap: 6px; }
+  .allocation-toolbar > .btn-quiet { font-size: 0.875rem; padding-inline: 8px; }
+}
 .allocation-grid { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
 .allocation-grid article { min-width: 0; scroll-snap-align: start; }
 .allocation-trigger { display: grid; justify-items: center; gap: 6px; width: 100%; height: 100%; text-align: center; padding: 12px 4px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
