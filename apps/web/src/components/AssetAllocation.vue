@@ -1,14 +1,17 @@
 <script setup lang="ts">
+import { ChevronDown, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
 import { formatMinor } from '../services/format'
 
 const props = defineProps<{ scope: string; accounts: Account[]; revision: number }>()
+const activeGroup = defineModel<string>('activeGroup', { required: true })
+const emit = defineEmits<{ holding: [id: string] }>()
 const groups = [
-  { name: '存款、国债、低风险固收及现金', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
-  { name: '股票、权益类基金', target: 40, children: ['股票', '权益类基金'] },
-  { name: '黄金', target: 5, children: ['黄金'] },
-  { name: '现金', target: 5, children: ['日常现金'] },
+  { key: 'fixed', name: '存款、国债、低风险固收及现金', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
+  { key: 'equity', name: '股票、权益类基金', target: 40, children: ['股票', '权益类基金'] },
+  { key: 'gold', name: '黄金', target: 5, children: ['黄金'] },
+  { key: 'cash', name: '现金', target: 5, children: ['日常现金'] },
 ]
 const categories = groups.flatMap(group => group.children)
 type Other = { name: string; category: string; minor: number }
@@ -163,40 +166,48 @@ function setOtherAmount(item: Other, event: Event) {
   <section class="allocation" aria-label="家庭资产配置">
     <header class="allocation-head">
       <h2 class="section-title">家庭资产配置</h2>
-      <button type="button" class="btn-secondary" @click="configure">配置</button>
+      <button type="button" class="btn-quiet" @click="configure"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
     </header>
     <p v-if="status !== 'ready'" role="status">{{ status === 'loading' ? '正在读取资产…' : '资产读取失败，请刷新重试。' }}</p>
-    <template v-else>
-      <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
-      <div class="allocation-grid">
-        <article v-for="card in cards" :key="card.name" class="card allocation-card">
-          <h3>{{ card.name }}</h3>
-          <strong>{{ formatMinor(card.value) }}</strong>
-          <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
-            <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
-          </p>
-          <details>
-            <summary>分类明细</summary>
-            <div v-for="(child, index) in card.children" :key="child" class="detail">
-              <div class="line"><strong>{{ child }}</strong><span>{{ formatMinor(valueOf(child)) }}</span></div>
-              <small>实际 {{ card.value ? display(percent(valueOf(child), card.value)) : '—' }} · 目标
-                {{ display(card.weights[index] ?? 100 / card.children.length) }}
-                {{ deviation(percent(valueOf(child), card.value), card.weights[index] ?? 100 / card.children.length, card.value) }}
-              </small>
-              <div v-for="row in bucket(child).filter(row => showSold || !row.sold)" :key="row.id" class="line">
-                <span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
-              </div>
+    <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
+    <div class="allocation-grid" tabindex="0" role="region" aria-label="四类资产卡片">
+      <article v-for="card in cards" :key="card.name" class="card allocation-card">
+        <button type="button" class="allocation-trigger" :class="{ 'is-active': activeGroup === card.key }"
+          :aria-expanded="activeGroup === card.key" :aria-controls="'allocation-' + card.key"
+          @click="activeGroup = activeGroup === card.key ? '' : card.key">
+          <span class="allocation-name">{{ card.name }}</span>
+          <strong>{{ status === 'ready' ? formatMinor(card.value) : '—' }}</strong>
+          <span class="mix-caption">实际 {{ status === 'ready' && total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
+            <b v-if="status === 'ready' && deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
+          </span>
+          <span class="allocation-link">分类明细 <ChevronDown :size="16" aria-hidden="true" /></span>
+        </button>
+      </article>
+    </div>
+    <section v-for="card in cards" v-show="activeGroup === card.key" :id="'allocation-' + card.key" :key="card.key"
+      class="allocation-detail" :aria-label="card.name + '分类明细'">
+      <div v-if="status === 'ready'" class="card allocation-card">
+          <div v-for="(child, index) in card.children" :key="child" class="detail">
+            <div class="line"><strong>{{ child }}</strong><span>{{ formatMinor(valueOf(child)) }}</span></div>
+            <small>实际 {{ card.value ? display(percent(valueOf(child), card.value)) : '—' }} · 目标
+              {{ display(card.weights[index] ?? 100 / card.children.length) }}
+              {{ deviation(percent(valueOf(child), card.value), card.weights[index] ?? 100 / card.children.length, card.value) }}
+            </small>
+            <div v-for="row in bucket(child).filter(row => showSold || !row.sold)" :key="row.id" class="line">
+              <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
+                @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
+              <span v-else>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
             </div>
-          </details>
-        </article>
+          </div>
       </div>
-      <details v-if="bucket('待分类').length" class="card allocation-card">
-        <summary>待分类 · {{ formatMinor(valueOf('待分类')) }}</summary>
-        <div v-for="row in bucket('待分类').filter(row => showSold || !row.sold)" :key="row.id" class="line">
-          <span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
-        </div>
-      </details>
-    </template>
+      <slot :name="card.key" />
+    </section>
+    <details v-if="bucket('待分类').length" class="card allocation-card">
+      <summary>待分类 · {{ formatMinor(valueOf('待分类')) }}</summary>
+      <div v-for="row in bucket('待分类').filter(row => showSold || !row.sold)" :key="row.id" class="line">
+        <span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
+      </div>
+    </details>
     <section class="card allocation-card">
       <h3>其他资产</h3>
       <p v-if="!settings.other.length" class="mix-caption">暂无其他资产</p>
@@ -231,7 +242,7 @@ function setOtherAmount(item: Other, event: Event) {
               <option value="">选择分类</option>
               <option v-for="item in [...categories, '待分类']" :key="item">{{ item }}</option>
             </select>
-            <button type="button" class="btn-secondary" :disabled="!selected.length || !category" @click="assign">应用分类</button>
+            <button type="button" class="btn-quiet" :disabled="!selected.length || !category" @click="assign">应用分类</button>
           </div>
         </fieldset>
         <fieldset>
@@ -240,13 +251,13 @@ function setOtherAmount(item: Other, event: Event) {
             <input v-model.trim="item.category" aria-label="自定义分类" placeholder="分类，如保险" maxlength="40" required />
             <input v-model.trim="item.name" aria-label="资产名称" placeholder="资产名称" maxlength="80" required />
             <input :value="Number.isFinite(item.minor) ? item.minor / 100 : undefined" type="number" step="0.01" min="0" aria-label="估值（元）" required @change="setOtherAmount(item, $event)" />
-            <button type="button" class="btn-secondary" @click="draft.other.splice(index, 1)">移除</button>
+            <button type="button" class="btn-quiet" @click="draft.other.splice(index, 1)">移除</button>
           </div>
-          <button type="button" class="btn-secondary" @click="draft.other.push({ name: '', category: '', minor: 0 })">添加其他资产</button>
+          <button type="button" class="btn-quiet" @click="draft.other.push({ name: '', category: '', minor: 0 })">添加其他资产</button>
         </fieldset>
         <p v-if="saveError" role="alert">{{ saveError }}</p>
         <footer class="allocation-head">
-          <button type="button" class="btn-secondary" @click="dialog?.close()">取消</button>
+          <button type="button" class="btn-quiet" @click="dialog?.close()">取消</button>
           <button class="btn-primary" type="submit">保存配置</button>
         </footer>
       </form>
@@ -257,7 +268,17 @@ function setOtherAmount(item: Other, event: Event) {
 <style scoped>
 .allocation, .allocation-card { display: grid; gap: 12px; min-width: 0; }
 .allocation-head, .line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.allocation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.allocation-grid { display: grid; grid-template-columns: repeat(4, minmax(176px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
+.allocation-grid article { min-width: 0; scroll-snap-align: start; }
+.allocation-trigger { display: grid; grid-template-rows: auto auto 1fr auto; gap: 10px; width: 100%; height: 100%; text-align: start; padding: 16px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.allocation-trigger.is-active { border-color: var(--primary); background: var(--soft); }
+.allocation-trigger:focus-visible { outline-offset: -3px; }
+.allocation-name { font-weight: 700; }
+.allocation-link { display: flex; align-items: center; gap: 4px; color: var(--primary-deep); font-weight: 650; }
+.is-active .allocation-link svg { transform: rotate(180deg); }
+.allocation-detail { display: grid; gap: 12px; min-width: 0; }
+.holding-link { text-align: start; justify-content: start; padding-inline: 0; }
+
 .allocation-card { padding: 16px; align-content: start; }
 h3, p { margin: 0; }
 h3 { font-size: 1rem; }

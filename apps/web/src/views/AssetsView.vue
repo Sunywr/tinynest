@@ -31,6 +31,7 @@ type JournalRow = { id: string; occurred_on: string; kind?: string; change_minor
 
 const route = useRoute()
 const router = useRouter()
+const allocationGroup = ref('')
 const dividendSection = ref<HTMLElement>()
 const session = useSession()
 const { toast, error: toastError } = useToast()
@@ -384,6 +385,7 @@ function openTransfer() {
 watch([() => route.query.reminder, () => route.query.statement, loading], async ([target, statementId, busy]) => {
   if (busy || error.value) return
   if (target === 'stocks' && investmentDialog.value) {
+    allocationGroup.value = 'equity'
     openInvestments()
     investmentTab.value = 'stocks'
   } else if (target === 'credit' && debtDialog.value) {
@@ -400,7 +402,10 @@ watch([() => route.query.reminder, () => route.query.statement, loading], async 
         .find(row => row.dataset.bankStatement === selected.id)
       row?.scrollIntoView({ block: 'center' })
     }
-  } else if (target === 'dividend' && dividendSection.value) {
+  } else if (target === 'dividend' && investments.value?.dividend_reminders?.length) {
+    allocationGroup.value = 'equity'
+    await nextTick()
+    if (!dividendSection.value) return
     dividendSection.value.scrollIntoView({ block: 'center' })
     dividendSection.value.focus({ preventScroll: true })
   } else return
@@ -438,13 +443,13 @@ onMounted(() => void load())
       <p class="networth-note">投资是导入的估值快照，不是复式账余额。</p>
     </section>
 
-    <AssetAllocation v-if="session.me.value?.household_id && investments && !error" :scope="String(session.me.value.household_id)"
-      :accounts="cashAccounts" :revision="allocationRevision" />
-
-    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
-      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
-
-    <template v-if="investments && !error">
+    <AssetAllocation v-if="session.me.value?.household_id && investments && !error"
+      v-model:active-group="allocationGroup" :scope="String(session.me.value.household_id)"
+      :accounts="cashAccounts" :revision="allocationRevision" @holding="holdingDialog?.open($event)">
+      <template #fixed>
+        <PropertyPanel :can-write="canWrite" @booked="load()" />
+      </template>
+      <template #equity>
       <section class="card asset-detail-trigger">
         <button type="button" class="investment-summary-trigger" aria-haspopup="dialog"
         aria-label="查看投资详情" data-repeat-click @click="openInvestments">
@@ -526,6 +531,24 @@ onMounted(() => void load())
           </table>
         </div>
       </section>
+      </template>
+      <template #cash>
+    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
+      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
+
+        <section class="card assets-group" aria-label="现金账户">
+          <header class="group-head"><h2>现金账户</h2><span>{{ cashAccounts.length }} 个</span></header>
+          <div v-if="cashAccounts.length" class="asset-account-icons">
+            <AccountRow v-for="account in cashAccounts" :key="account.id" :account="account"
+              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
+          </div>
+          <p v-if="!cashAccounts.length" class="group-empty">还没有现金账户</p>
+        </section>
+
+      </template>
+    </AssetAllocation>
+
+    <template v-if="investments && !error">
       <DividendYieldDialog ref="yieldDialog" :can-write="canWrite" @saved="load()" />
       <InvestmentTransfer ref="investmentTransfer" :accounts="investmentAccounts" :cash-accounts="cashAccounts"
         @saved="onInvestmentTransferSaved" />
@@ -569,8 +592,6 @@ onMounted(() => void load())
           :active="investmentOpen && investmentTab === 'stocks'" :details-active="investmentOpen" />
       </dialog>
     </template>
-
-    <PropertyPanel :can-write="canWrite" @booked="load()" />
 
     <template v-if="plan && plan.cards.length && !error">
       <button type="button" class="card asset-detail-trigger" aria-haspopup="dialog"
@@ -616,15 +637,6 @@ onMounted(() => void load())
 
     <template v-if="!empty && !error">
       <div class="assets-group-grid">
-        <section class="card assets-group" aria-label="现金账户">
-          <header class="group-head"><h2>现金账户</h2><span>{{ cashAccounts.length }} 个</span></header>
-          <div v-if="cashAccounts.length" class="asset-account-icons">
-            <AccountRow v-for="account in cashAccounts" :key="account.id" :account="account"
-              data-repeat-click aria-haspopup="dialog" @select="openJournal(account)" />
-          </div>
-          <p v-if="!cashAccounts.length" class="group-empty">还没有现金账户</p>
-        </section>
-
         <section class="card assets-group" aria-label="信用卡账户">
           <header class="group-head"><h2>信用卡（负债）</h2><span>{{ visibleCreditAccounts.length }} 个</span></header>
           <div v-if="visibleCreditAccounts.length" class="asset-account-icons">
