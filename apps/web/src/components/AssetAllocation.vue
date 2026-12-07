@@ -15,11 +15,17 @@ const groups = [
   { key: 'gold', name: '黄金', target: 5, children: ['黄金'] },
   { key: 'cash', name: '现金', target: 5, children: ['日常现金'] },
 ]
-const categories = groups.flatMap(group => group.children)
+const stockStrategies = [
+  { key: '防御股息型', name: '防御股息型' },
+  { key: '进攻波段型', name: '进攻波段型' },
+  { key: '股票现金', name: '现金' },
+]
+const categories = [...groups.flatMap(group => group.children), ...stockStrategies.map(item => item.key)]
 type Other = { name: string; category: string; minor: number }
 type Settings = {
   targets: number[]
   weights: (number | null)[][]
+  stockWeights: (number | null)[]
   threshold: number
   assigned: Record<string, string>
   other: Other[]
@@ -27,6 +33,7 @@ type Settings = {
 const defaults = (): Settings => ({
   targets: groups.map(group => group.target),
   weights: groups.map(group => group.children.map(() => null)),
+  stockWeights: stockStrategies.map(() => null),
   threshold: 5,
   assigned: {},
   other: [],
@@ -52,7 +59,7 @@ watch(storageKey, key => {
   showSold.value = false
   try {
     const saved = localStorage.getItem(key)
-    settings.value = saved ? JSON.parse(saved) : defaults()
+    settings.value = saved ? { ...defaults(), ...JSON.parse(saved) } : defaults()
   } catch {
     settings.value = defaults()
   }
@@ -93,7 +100,7 @@ const rows = computed(() => [
     id: 'bank:' + account.id, name: account.name, value: account.balance_minor, sold: false, fallback: '日常现金',
   })),
   ...(overview.value?.accounts ?? []).flatMap(account => [
-    { id: 'broker:' + account.id, name: account.name + ' · 现金', value: account.cash_minor, sold: false, fallback: '日常现金' },
+    { id: 'broker:' + account.id, name: account.name + ' · 现金', value: account.cash_minor, sold: false, fallback: account.kind === 'security' ? '股票现金' : '日常现金' },
     ...account.holdings.map(holding => ({
       id: 'holding:' + holding.id, name: holding.name + ' · ' + account.name, value: holding.market_value_minor,
       sold: holding.quantity_micros === 0 && holding.market_value_minor === 0,
@@ -106,12 +113,26 @@ const total = computed(() => rows.value.reduce((sum, row) => sum + Math.max(0, r
 const bucket = (name: string) => rows.value.filter(row => (settings.value.assigned[row.id] ?? row.fallback) === name)
 const unclassified = computed(() => bucket('待分类').filter(row => showSold.value || !row.sold))
 const valueOf = (name: string) => bucket(name).reduce((sum, row) => sum + Math.max(0, row.value), 0)
+const stockValue = computed(() => valueOf('股票') + stockStrategies.reduce((sum, item) => sum + valueOf(item.key), 0))
 const percent = (value: number, base: number) => base > 0 ? value / base * 100 : 0
 const display = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%'
 const cards = computed(() => groups.map((group, index) => {
-  const value = group.children.reduce((sum, child) => sum + valueOf(child), 0)
+  const value = group.children.reduce((sum, child) => sum + (child === '股票' ? stockValue.value : valueOf(child)), 0)
   const actual = percent(value, total.value)
-  return { ...group, value, actual, target: settings.value.targets[index], weights: settings.value.weights[index] }
+  const details = group.children.flatMap((child, childIndex) => {
+    const item = {
+      key: child, name: child, value: child === '股票' ? stockValue.value : valueOf(child), base: value,
+      target: settings.value.weights[index][childIndex] ?? 100 / group.children.length,
+      strategy: false,
+    }
+    if (child !== '股票') return [item]
+    return [item, ...stockStrategies.map((strategy, strategyIndex) => ({
+      ...strategy, value: valueOf(strategy.key), base: stockValue.value,
+      target: settings.value.stockWeights[strategyIndex] ?? 100 / stockStrategies.length,
+      strategy: true,
+    }))]
+  })
+  return { ...group, value, actual, target: settings.value.targets[index], details }
 }))
 
 function deviation(actual: number, target: number, base: number) {
@@ -184,12 +205,13 @@ function save() {
     saveError.value = '请先应用批量分类，或取消勾选。'
     return
   }
-  if (!validTargets(draft.value.targets) || draft.value.weights.some(weights =>
+  if (!validTargets(draft.value.targets) || [...draft.value.weights, draft.value.stockWeights].some(weights =>
     !weights.every(value => value === null || typeof value === 'string') && !validTargets(weights.map(value => value ?? NaN)))) {
     saveError.value = '大类目标合计须为 100%。每组细类请全部留空以均分，或填写合计 100%。'
     return
   }
   draft.value.weights = draft.value.weights.map(weights => weights.map(value => typeof value === 'number' ? value : null))
+  draft.value.stockWeights = draft.value.stockWeights.map(value => typeof value === 'number' ? value : null)
   if (typeof draft.value.threshold !== 'number' || draft.value.threshold < 0 || draft.value.threshold > 100 ||
       draft.value.other.some(item => !validOther(item))) {
     saveError.value = '请检查偏离阈值和其他资产的名称、分类及金额。'
@@ -241,18 +263,24 @@ function setOtherAmount(item: Other, event: Event) {
         <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
           <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
         </p>
-          <div v-for="(child, index) in card.children" :key="child" class="detail">
-            <div class="line"><strong>{{ child }}</strong><span>{{ formatMinor(valueOf(child)) }}</span></div>
-            <small>实际 {{ card.value ? display(percent(valueOf(child), card.value)) : '—' }} · 目标
-              {{ display(card.weights[index] ?? 100 / card.children.length) }}
-              {{ deviation(percent(valueOf(child), card.value), card.weights[index] ?? 100 / card.children.length, card.value) }}
-            </small>
-            <div v-for="row in bucket(child).filter(row => showSold || !row.sold)" :key="row.id" class="line">
+        <div v-for="item in card.details" :key="item.key" role="group" :aria-label="item.key"
+          class="detail" :class="{ 'stock-strategy': item.strategy }">
+          <div class="line"><strong>{{ item.name }}</strong><span>{{ formatMinor(item.value) }}</span></div>
+          <small>实际 {{ item.base ? display(percent(item.value, item.base)) : '—' }} · 目标 {{ display(item.target) }}
+            {{ deviation(percent(item.value, item.base), item.target, item.base) }}
+          </small>
+          <div v-for="row in bucket(item.key).filter(row => showSold || !row.sold)" :key="row.id" class="pending-row">
+            <div class="line">
               <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
                 @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
               <span v-else>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
             </div>
+            <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
+              <option value="" selected disabled>选择股票细分</option>
+              <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
+            </select>
           </div>
+        </div>
       </div>
       <slot :name="card.key" />
     </section>
@@ -264,6 +292,9 @@ function setOtherAmount(item: Other, event: Event) {
           <option value="" selected disabled>选择分类</option>
           <optgroup v-for="group in groups" :key="group.key" :label="group.name">
             <option v-for="child in group.children" :key="child">{{ child }}</option>
+          </optgroup>
+          <optgroup label="进取 · 股票细分">
+            <option v-for="item in stockStrategies" :key="item.key" :value="item.key">{{ item.name }}</option>
           </optgroup>
         </select>
       </div>
@@ -290,6 +321,13 @@ function setOtherAmount(item: Other, event: Event) {
           <label v-for="(child, childIndex) in group.children" :key="child" class="line">{{ child }}（%）
             <input v-model.number="draft.weights[index][childIndex]" type="number" min="0" max="100" step="0.01" :placeholder="display(100 / group.children.length)" />
           </label>
+          <fieldset v-if="group.key === 'equity'">
+            <legend>股票细分</legend>
+            <label v-for="(item, strategyIndex) in stockStrategies" :key="item.key" class="line">{{ item.name }}（%）
+              <input v-model.number="draft.stockWeights[strategyIndex]" type="number" min="0" max="100" step="0.01"
+                :placeholder="display(100 / stockStrategies.length)" />
+            </label>
+          </fieldset>
         </fieldset>
         <fieldset v-if="status === 'ready'">
           <legend>批量分类</legend>
@@ -311,6 +349,9 @@ function setOtherAmount(item: Other, event: Event) {
               <option value="">选择分类</option>
               <optgroup v-for="group in groups" :key="group.key" :label="group.name">
                 <option v-for="child in group.children" :key="child">{{ child }}</option>
+              </optgroup>
+              <optgroup label="进取 · 股票细分">
+                <option v-for="item in stockStrategies" :key="item.key" :value="item.key">{{ item.name }}</option>
               </optgroup>
               <option>待分类</option>
             </select>
@@ -390,6 +431,7 @@ h3 { font-size: 1rem; }
 .mix-caption, small { color: var(--text-muted, #6d5d55); }
 .mix-caption b, [role="alert"] { color: #9a4326; }
 summary { cursor: pointer; }
+.stock-strategy { padding-inline-start: 12px; border-inline-start: 2px solid var(--border); }
 .pending-row { display: grid; gap: 8px; padding-top: 10px; }
 .pending-category { justify-self: end; min-height: var(--touch-min); color: var(--primary-deep); background: var(--soft); }
 .detail, .other-edit { display: grid; gap: 8px; padding-block: 8px; }
