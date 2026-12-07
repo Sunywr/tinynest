@@ -3,15 +3,17 @@ import { Plus, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
 import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
 import { formatMinor } from '../services/format'
+import { useToast } from '../composables/useToast'
 
+const { toast, error: toastError } = useToast()
 const props = defineProps<{ scope: string; accounts: Account[]; revision: number }>()
 const activeGroup = defineModel<string>('activeGroup', { required: true })
 const emit = defineEmits<{ holding: [id: string] }>()
 const groups = [
-  { key: 'fixed', label: '稳健', name: '存款、国债、低风险固收及现金', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
-  { key: 'equity', label: '权益', name: '股票、权益类基金', target: 40, children: ['股票', '权益类基金'] },
-  { key: 'gold', label: '黄金', name: '黄金', target: 5, children: ['黄金'] },
-  { key: 'cash', label: '现金', name: '现金', target: 5, children: ['日常现金'] },
+  { key: 'fixed', name: '稳健', target: 50, children: ['存款', '国债', '低风险固收', '现金（备用）'] },
+  { key: 'equity', name: '进取', target: 40, children: ['股票', '权益类基金'] },
+  { key: 'gold', name: '黄金', target: 5, children: ['黄金'] },
+  { key: 'cash', name: '现金', target: 5, children: ['日常现金'] },
 ]
 const categories = groups.flatMap(group => group.children)
 type Other = { name: string; category: string; minor: number }
@@ -102,6 +104,7 @@ const rows = computed(() => [
 const visibleRows = computed(() => rows.value.filter(row => showSold.value || !row.sold))
 const total = computed(() => rows.value.reduce((sum, row) => sum + Math.max(0, row.value), 0))
 const bucket = (name: string) => rows.value.filter(row => (settings.value.assigned[row.id] ?? row.fallback) === name)
+const unclassified = computed(() => bucket('待分类').filter(row => showSold.value || !row.sold))
 const valueOf = (name: string) => bucket(name).reduce((sum, row) => sum + Math.max(0, row.value), 0)
 const percent = (value: number, base: number) => base > 0 ? value / base * 100 : 0
 const display = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) + '%'
@@ -138,6 +141,18 @@ function validOther(item: Other) {
 function persist(next: Settings) {
   localStorage.setItem(storageKey.value, JSON.stringify(next))
   settings.value = next
+}
+
+function classifyRow(id: string, event: Event) {
+  const select = event.currentTarget as HTMLSelectElement
+  if (!categories.includes(select.value)) return
+  try {
+    persist({ ...settings.value, assigned: { ...settings.value.assigned, [id]: select.value } })
+    toast('分类已保存')
+  } catch {
+    select.value = ''
+    toastError('浏览器存储不可用，未保存分类。')
+  }
 }
 
 function createOther() {
@@ -204,10 +219,10 @@ function setOtherAmount(item: Other, event: Event) {
     <label class="toggle"><input v-model="showSold" type="checkbox" /> 显示已清仓</label>
     <div class="allocation-grid" tabindex="0" role="region" aria-label="四类资产卡片">
       <article v-for="card in cards" :key="card.name" class="card allocation-card">
-        <button type="button" class="allocation-trigger" :class="{ 'is-active': activeGroup === card.key }"
+        <button type="button" class="allocation-trigger" data-repeat-click :class="{ 'is-active': activeGroup === card.key }"
           :aria-expanded="activeGroup === card.key" :aria-controls="'allocation-' + card.key"
           @click="activeGroup = activeGroup === card.key ? '' : card.key">
-          <span class="allocation-name">{{ card.label }}</span>
+          <span class="allocation-name">{{ card.name }}</span>
           <strong>{{ status === 'ready' && total ? display(card.actual) : '—' }}</strong>
         </button>
       </article>
@@ -234,10 +249,16 @@ function setOtherAmount(item: Other, event: Event) {
       </div>
       <slot :name="card.key" />
     </section>
-    <details v-if="bucket('待分类').length" class="card allocation-card">
+    <details v-if="status === 'ready' && unclassified.length" class="card allocation-card">
       <summary>待分类 · {{ formatMinor(valueOf('待分类')) }}</summary>
-      <div v-for="row in bucket('待分类').filter(row => showSold || !row.sold)" :key="row.id" class="line">
-        <span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span>
+      <div v-for="row in unclassified" :key="row.id" class="pending-row">
+        <div class="line"><span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span></div>
+        <select class="pending-category" :aria-label="'归类 ' + row.name" @change="classifyRow(row.id, $event)">
+          <option value="" selected disabled>选择分类</option>
+          <optgroup v-for="group in groups" :key="group.key" :label="group.name">
+            <option v-for="child in group.children" :key="child">{{ child }}</option>
+          </optgroup>
+        </select>
       </div>
     </details>
     <section class="card allocation-card">
@@ -275,7 +296,10 @@ function setOtherAmount(item: Other, event: Event) {
           <div class="line">
             <select v-model="category" aria-label="批量分类目标">
               <option value="">选择分类</option>
-              <option v-for="item in [...categories, '待分类']" :key="item">{{ item }}</option>
+              <optgroup v-for="group in groups" :key="group.key" :label="group.name">
+                <option v-for="child in group.children" :key="child">{{ child }}</option>
+              </optgroup>
+              <option>待分类</option>
             </select>
             <button type="button" class="btn-quiet" :disabled="!selected.length || !category" @click="assign">应用分类</button>
           </div>
@@ -332,6 +356,8 @@ h3 { font-size: 1rem; }
 .mix-caption, small { color: var(--text-muted, #6d5d55); }
 .mix-caption b, [role="alert"] { color: #9a4326; }
 summary { cursor: pointer; }
+.pending-row { display: grid; gap: 8px; padding-top: 10px; }
+.pending-category { justify-self: end; min-height: var(--touch-min); color: var(--primary-deep); background: var(--soft); }
 .detail, .other-edit { display: grid; gap: 8px; padding-block: 8px; }
 .line > :first-child, .toggle span { overflow-wrap: anywhere; }
 .line > :last-child { flex-shrink: 0; }
