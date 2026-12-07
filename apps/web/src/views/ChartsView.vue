@@ -161,7 +161,7 @@ onMounted(() => void load())
   <section class="page charts-page">
     <header class="page-head">
       <div>
-        <h1 class="page-title">图表</h1>
+        <h1 class="page-title">图表</h1><RouterLink to="/charts/spending">消费结构</RouterLink>
       </div>
       <div v-if="!investmentView" class="chart-period">
         <div class="segmented small" role="group" aria-label="统计周期">

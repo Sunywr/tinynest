@@ -229,7 +229,7 @@
 
 说明：`type=transfer` 时若 `to_account_id` 是 `credit` 账户，按**信用卡还款**入账（见 [账务规则](accounting-rules-v2.md) §3 规则 5），因此转账列表里会同时出现普通账户互转与还款流水。
 
-## 9. 统计（4 条）
+## 9. 统计（6 条）
 
 统计一律由 `journal_lines` 派生，家庭范围在 SQL 内限定；转账与信用卡还款不计入收支。
 
@@ -239,6 +239,10 @@
 | GET | `/stats/categories` | 查询 `from?`、`to?`、`kind?`（默认 `expense`） | 200 `{from,to,kind,items:[{category_id,name,emoji,color,amount_minor,share_bp}]}`；按金额降序，净额为零的分类不返回 | 400 |
 | GET | `/stats/daily` | 查询 `month?`（`YYYY-MM`，默认当前业务月） | 200 `{month,days:[{day,expense_minor,income_minor}]}`，按日升序，仅返回有净额的日子 | 400 |
 | GET | `/stats/monthly` | 查询 `to?`（`YYYY-MM`，默认当前业务月）、`months?`（1–120，默认 6） | 200 `{months:[{month,income_minor,expense_minor}]}`，含无数据月份（补 0） | 400 |
+| GET | `/stats/spending-structure` | 查询 `month=YYYY-MM` 或 `year=YYYY`，缺省为本月 | 200 `{current:{from,to},prior:{from,to},items:[{id,name,group,current_minor,prior_minor}],current_placeholder_minor,prior_placeholder_minor}` | 400 |
+| PUT | `/stats/spending-structure/categories/{id}` | `{group}`，可选 `essential`、`lifestyle`、`growth`、`family`、`unassigned` | 200 `{id,group}` | 400/404 |
+
+消费结构从家庭分录汇总整数分。本期未结束时按上海业务日期与去年同月同日对齐，遇到去年无对应日时取月末。两期共用当前分类分组映射。信用卡待补明细占位及其冲正只进入占位汇总，补录的已入账消费按交易日期进入同比。
 
 口径定义见 [V2 账务规则](accounting-rules-v2.md) §6：收入科目 `4010:%`（贷−借），支出科目 `5010:%`（借−贷），分类 ID 为 `SUBSTR(account_code, 6)`；`share_bp` 为金额占同口径合计的万分比整数（向下取整）。
 

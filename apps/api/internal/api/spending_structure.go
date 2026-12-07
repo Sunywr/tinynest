@@ -1,0 +1,175 @@
+package api
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const spendingDate = "2006-01-02"
+
+type spendingPeriod struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func spendingPeriods(month, year string, today time.Time) (spendingPeriod, spendingPeriod, bool) {
+	layout, value, months := "2006-01", month, 1
+	if year != "" {
+		if month != "" {
+			return spendingPeriod{}, spendingPeriod{}, false
+		}
+		layout, value, months = "2006", year, 12
+	}
+	if value == "" {
+		value = today.Format(layout)
+	}
+	start, err := time.Parse(layout, value)
+	if err != nil || start.Year() < 2 || start.Format(spendingDate) > today.Format(spendingDate) {
+		return spendingPeriod{}, spendingPeriod{}, false
+	}
+	prior := start.AddDate(-1, 0, 0)
+	end := start.AddDate(0, months, -1).Format(spendingDate)
+	priorEnd := prior.AddDate(0, months, -1).Format(spendingDate)
+	if value == today.Format(layout) {
+		end = today.Format(spendingDate)
+		priorDate := time.Date(today.Year()-1, today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+		if priorDate.Month() != today.Month() {
+			priorDate = priorDate.AddDate(0, 0, -1)
+		}
+		priorEnd = priorDate.Format(spendingDate)
+	}
+	return spendingPeriod{start.Format(spendingDate), end}, spendingPeriod{prior.Format(spendingDate), priorEnd}, true
+}
+
+func defaultSpendingGroup(household, id string) string {
+	code, seeded := strings.CutPrefix(id, "cat_"+household+"_")
+	if !seeded {
+		return "unassigned"
+	}
+	switch code {
+	case "food", "transport", "living", "furniture", "work", "housing", "car":
+		return "essential"
+	case "snack", "clothing", "toys", "games", "fun", "travel":
+		return "lifestyle"
+	case "sport", "education":
+		return "growth"
+	case "parenting":
+		return "family"
+	default:
+		return "unassigned"
+	}
+}
+
+type spendingCategory struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Group   string `json:"group"`
+	Current int64  `json:"current_minor"`
+	Prior   int64  `json:"prior_minor"`
+}
+
+func (a *API) handleSpendingStructure(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	current, prior, ok := spendingPeriods(r.URL.Query().Get("month"), r.URL.Query().Get("year"), a.businessToday())
+	if !ok {
+		writeErr(w, 400, "invalid_request", "请选择有效且已开始的月份或年份")
+		return
+	}
+	// Resolve both the original posting and its reversal to the same placeholder.
+	rows, err := a.DB.QueryContext(r.Context(), `
+ WITH amounts AS (
+   SELECT SUBSTR(l.account_code, 6) AS category_id,
+     CASE WHEN sp.transaction_id IS NULL THEN 0 ELSE 1 END AS placeholder,
+     SUM(CASE WHEN e.occurred_on BETWEEN ? AND ? THEN l.debit_minor-l.credit_minor ELSE 0 END) AS current_minor,
+     SUM(CASE WHEN e.occurred_on BETWEEN ? AND ? THEN l.debit_minor-l.credit_minor ELSE 0 END) AS prior_minor
+   FROM journal_entries e JOIN journal_lines l ON l.entry_id=e.id
+   LEFT JOIN journal_entries original ON original.household_id=e.household_id AND original.id=e.reversal_of
+   LEFT JOIN statement_placeholders sp ON sp.household_id=e.household_id
+     AND sp.transaction_id=COALESCE(original.biz_id,e.biz_id)
+     AND COALESCE(original.biz_type,e.biz_type)='expense'
+   WHERE e.household_id=? AND l.account_code LIKE ?
+     AND (e.occurred_on BETWEEN ? AND ? OR e.occurred_on BETWEEN ? AND ?)
+   GROUP BY SUBSTR(l.account_code, 6), CASE WHEN sp.transaction_id IS NULL THEN 0 ELSE 1 END
+ )
+ SELECT c.id,c.name,c.spending_group,0,COALESCE(m.current_minor,0),COALESCE(m.prior_minor,0)
+ FROM categories c LEFT JOIN amounts m ON m.category_id=c.id AND m.placeholder=0
+ WHERE c.household_id=? AND c.kind='expense'
+   AND (c.active>=0 OR COALESCE(m.current_minor,0)<>0 OR COALESCE(m.prior_minor,0)<>0)
+ UNION ALL
+ SELECT '', '', NULL, 1, COALESCE(SUM(current_minor),0), COALESCE(SUM(prior_minor),0)
+ FROM amounts WHERE placeholder=1
+ ORDER BY 2,1`, current.From, current.To, prior.From, prior.To, p.HouseholdID, expenseAccountPattern,
+		current.From, current.To, prior.From, prior.To, p.HouseholdID)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []spendingCategory{}
+	var currentPlaceholder, priorPlaceholder int64
+	for rows.Next() {
+		var item spendingCategory
+		var override sql.NullString
+		var placeholder int
+		if err := rows.Scan(&item.ID, &item.Name, &override, &placeholder, &item.Current, &item.Prior); err != nil {
+			internalErr(w, err)
+			return
+		}
+		if placeholder != 0 {
+			currentPlaceholder, priorPlaceholder = item.Current, item.Prior
+			continue
+		}
+		item.Group = defaultSpendingGroup(p.HouseholdID, item.ID)
+		if override.Valid {
+			item.Group = override.String
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		internalErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"current": current, "prior": prior, "items": items,
+		"current_placeholder_minor": currentPlaceholder, "prior_placeholder_minor": priorPlaceholder})
+}
+
+func (a *API) handleSpendingGroup(w http.ResponseWriter, r *http.Request) {
+	p, _ := principal(r)
+	var in struct {
+		Group string `json:"group"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, "invalid_request", "请提供消费分组")
+		return
+	}
+	switch in.Group {
+	case "essential", "lifestyle", "growth", "family", "unassigned":
+	default:
+		writeErr(w, 400, "invalid_request", "消费分组无效")
+		return
+	}
+	id := r.PathValue("id")
+	result, err := a.DB.ExecContext(r.Context(),
+		`UPDATE categories SET spending_group=? WHERE household_id=? AND id=? AND kind='expense'`, in.Group, p.HouseholdID, id)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	affected, err := result.RowsAffected()
+	if err == nil && affected == 0 {
+		var existing string
+		err = a.DB.QueryRowContext(r.Context(), `SELECT id FROM categories WHERE household_id=? AND id=? AND kind='expense'`, p.HouseholdID, id).Scan(&existing)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, 404, "not_found", "支出分类不存在")
+		return
+	}
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"id": id, "group": in.Group})
+}

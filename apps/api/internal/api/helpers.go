@@ -30,7 +30,8 @@ const principalKey contextKey = 1
 // statement preview, the read-only statement sync plus its list, the
 // 待补明细 placeholder and the 账单明细 preview plus import. The investment
 // holding history, corrections, transfers, fee and account settings are included.
-const maxRoutes = 94
+// The spending structure report and its category setting add two routes.
+const maxRoutes = 96
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {

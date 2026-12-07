@@ -117,6 +117,8 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 	// Stats (all derived from journal_lines, household-scoped in SQL)
 	a.route(mux, "GET /api/v1/stats/summary", a.handleStatsSummary)
 	a.route(mux, "GET /api/v1/stats/categories", a.handleStatsCategories)
+	a.route(mux, "GET /api/v1/stats/spending-structure", a.handleSpendingStructure)
+	a.route(mux, "PUT /api/v1/stats/spending-structure/categories/{id}", a.handleSpendingGroup)
 	a.route(mux, "GET /api/v1/stats/daily", a.handleStatsDaily)
 	a.route(mux, "GET /api/v1/stats/monthly", a.handleStatsMonthly)
 
