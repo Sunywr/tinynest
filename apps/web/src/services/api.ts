@@ -526,6 +526,7 @@ export type AccountsOverview = {
   credit_debt: CreditDebtPlan
   investments: InvestmentOverview
 }
+export type ClosedHolding = { id: string; name: string; account_name: string; asset_class: string; asset_label: string }
 export type AccountsWithInvestments = { items: Account[]; investments: InvestmentOverview }
 export type TransactionType = 'expense' | 'income' | 'transfer'
 export type Transaction = {
@@ -705,6 +706,8 @@ export const api = {
   investments: (historyPage?: number, investmentQuery = '', size = 20) => get<AccountsWithInvestments>('/accounts?include=investments' +
     (historyPage ? '&investment_history_page=' + historyPage + '&investment_history_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
+  allocationInvestments: () => get<AccountsWithInvestments & { closed_holdings: ClosedHolding[] }>(
+    '/accounts?include=investments&investment_closed=1').then(normalizeInvestmentNames),
   holdingOperations: readHoldingOperations,
   saveInvestmentAccountSettings: (id: string, name: string, dividendTargets: number[]) =>
     put<{ name: string; dividend_targets_minor: number[] }>(`/investment-accounts/${encodeURIComponent(id)}/settings`,

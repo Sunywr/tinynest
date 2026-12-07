@@ -3050,3 +3050,41 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await page.setViewportSize({ width: 1000, height: 1550 })
   await dialog.screenshot({ path: testInfo.outputPath('property-tables.png'), animations: 'disabled' })
 })
+
+test('household allocation saves a batch including closed holdings and lists custom assets', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page)
+  await page.route('**/api/v1/accounts?include=investments&investment_closed=1', route => route.fulfill({ json: {
+    items: [],
+    investments: { ...sampleInvestmentOverview(), accounts: [] },
+    closed_holdings: [
+      { id: 'closed-1', name: '清仓样例一', account_name: '样例券商', asset_class: 'stock', asset_label: '股票' },
+      { id: 'closed-2', name: '清仓样例二', account_name: '样例券商', asset_class: 'stock', asset_label: '股票' },
+    ],
+  } }))
+  await page.goto('/assets')
+  const allocation = page.getByRole('region', { name: '家庭资产配置' })
+  await expect(allocation.getByRole('heading', { name: '股票、权益类基金', exact: true })).toBeVisible()
+  await allocation.getByRole('button', { name: '配置', exact: true }).click()
+  const dialog = page.getByRole('dialog').filter({ hasText: '配置家庭资产' })
+  await expect(dialog.getByText(/清仓样例/)).toHaveCount(0)
+  await dialog.getByLabel('显示已清仓').check()
+  await dialog.getByLabel(/清仓样例一/).check()
+  await dialog.getByLabel(/清仓样例二/).check()
+  await dialog.getByLabel('批量分类目标').selectOption('黄金')
+  await dialog.getByRole('button', { name: '应用分类' }).click()
+  await dialog.getByRole('button', { name: '添加其他资产' }).click()
+  await dialog.getByLabel('自定义分类').fill('汽车')
+  await dialog.getByLabel('资产名称').fill('家用车')
+  await dialog.getByLabel('估值（元）').fill('12345.67')
+  await dialog.getByRole('button', { name: '保存配置' }).click()
+  await expect(dialog).toBeHidden()
+  await page.reload()
+  await expect(allocation.getByText('汽车 · 家用车')).toBeVisible()
+  const gold = allocation.getByRole('article').filter({ has: page.getByRole('heading', { name: '黄金', exact: true }) })
+  await gold.getByText('分类明细').click()
+  await expect(gold.getByText(/清仓样例/)).toHaveCount(0)
+  await allocation.getByRole('checkbox', { name: '显示已清仓' }).check()
+  await expect(gold.getByText(/清仓样例/)).toHaveCount(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})

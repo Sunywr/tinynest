@@ -127,6 +127,14 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if r.URL.Query().Get("investment_closed") == "1" {
+			closed, err := a.closedAllocationHoldings(r.Context(), p.HouseholdID)
+			if err != nil {
+				internalErr(w, err)
+				return
+			}
+			body["closed_holdings"] = closed
+		}
 		body["investments"] = overview
 	}
 	writeJSON(w, 200, body)

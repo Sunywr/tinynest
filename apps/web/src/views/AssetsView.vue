@@ -3,6 +3,7 @@ import PageControls from "../components/PageControls.vue"
 import SurfaceTransition from "../components/SurfaceTransition.vue"
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
+import AssetAllocation from '../components/AssetAllocation.vue'
 import AccountForm from '../components/AccountForm.vue'
 import AccountRow from '../components/AccountRow.vue'
 import AppSkeleton from '../components/AppSkeleton.vue'
@@ -66,6 +67,7 @@ const investmentQuery = ref('')
 const holdingDialog = ref<InstanceType<typeof HoldingDetailDialog>>()
 let investmentSearchTimer: number | undefined
 let loadSeq = 0
+const allocationRevision = ref(0)
 const stockScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
 const cashFlowScope = computed(() => session.me.value?.household_id && session.me.value.user_id ? stockScope.value : '')
 const debtDialog = ref<HTMLDialogElement | null>(null)
@@ -149,6 +151,7 @@ async function load(page = investmentPage.value, order = investmentOrder.value, 
     const body = await api.accountsOverview(page, order, query, size)
     if (seq !== loadSeq) return
     accounts.value = body.items
+    allocationRevision.value++
     plan.value = body.credit_debt
     investments.value = body.investments
     investmentSize.value = size
@@ -434,6 +437,9 @@ onMounted(() => void load())
       </div>
       <p class="networth-note">投资是导入的估值快照，不是复式账余额。</p>
     </section>
+
+    <AssetAllocation v-if="session.me.value?.household_id && investments && !error" :scope="String(session.me.value.household_id)"
+      :accounts="cashAccounts" :revision="allocationRevision" />
 
     <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
       :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
