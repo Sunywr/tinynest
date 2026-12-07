@@ -1,4 +1,5 @@
 ﻿<script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, onMounted, reactive, ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import CategoryEmojiPicker from './CategoryEmojiPicker.vue'
@@ -188,29 +189,31 @@ onMounted(load)
 
         <button v-if="!formOpen" type="button" class="btn-primary" @click="startCreate">＋ 新建分类</button>
 
-        <form v-else class="inline-form flow-in" @submit.prevent="save">
-          <h3 class="inline-form-title">{{ title }}</h3>
-          <label class="field-label">名称
-            <input v-model="form.name" maxlength="40" required placeholder="例如：餐饮" />
-          </label>
-          <div class="color-row" role="group" aria-label="分类颜色">
-            <CategoryTile :icon="form.emoji" :color="form.color" :size="44" />
-            <button v-for="key in CATEGORY_COLOR_KEYS" :key="key" type="button" class="color-swatch"
-              :class="{ active: form.color === key }"
-              :style="{ background: categoryBackground(key), color: categoryInk(key) }"
-              :aria-label="`颜色 ${CATEGORY_COLOR_LABELS[key]}`" :aria-pressed="form.color === key"
-              @click="form.color = key">
-              <span v-if="form.color === key" aria-hidden="true">✓</span>
-            </button>
-          </div>
-          <CategoryEmojiPicker v-model="form.emoji" />
-          <div class="form-actions">
-            <button type="button" class="btn-quiet" :disabled="busy" @click="cancelForm">取消</button>
-            <button type="submit" class="btn-primary" :disabled="busy || !form.name.trim()">
-              {{ busy ? '保存中…' : '保存分类' }}
-            </button>
-          </div>
-        </form>
+        <SurfaceTransition name="flow">
+          <form v-if="formOpen" class="inline-form" @submit.prevent="save">
+            <h3 class="inline-form-title">{{ title }}</h3>
+            <label class="field-label">名称
+              <input v-model="form.name" maxlength="40" required placeholder="例如：餐饮" />
+            </label>
+            <div class="color-row" role="group" aria-label="分类颜色">
+              <CategoryTile :icon="form.emoji" :color="form.color" :size="44" />
+              <button v-for="key in CATEGORY_COLOR_KEYS" :key="key" type="button" class="color-swatch"
+                :class="{ active: form.color === key }"
+                :style="{ background: categoryBackground(key), color: categoryInk(key) }"
+                :aria-label="`颜色 ${CATEGORY_COLOR_LABELS[key]}`" :aria-pressed="form.color === key"
+                @click="form.color = key">
+                <span v-if="form.color === key" aria-hidden="true">✓</span>
+              </button>
+            </div>
+            <CategoryEmojiPicker v-model="form.emoji" />
+            <div class="form-actions">
+              <button type="button" class="btn-quiet" :disabled="busy" @click="cancelForm">取消</button>
+              <button type="submit" class="btn-primary" :disabled="busy || !form.name.trim()">
+                {{ busy ? '保存中…' : '保存分类' }}
+              </button>
+            </div>
+          </form>
+        </SurfaceTransition>
       </div>
     </section>
   </div>

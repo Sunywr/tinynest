@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { onMounted, reactive, ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import UserProfileDialog from './UserProfileDialog.vue'
@@ -150,14 +151,16 @@ onMounted(load)
               </button>
             </div></td>
           </tr>
-          <tr v-if="resetFor === user.id"><td colspan="4">
-            <form class="reset-row flow-in" @submit.prevent="submitReset(user)">
-              <label class="field-label">新密码（至少 12 位）
-                <input v-model="resetPassword.value" type="password" minlength="12" maxlength="256" required autocomplete="new-password" />
-              </label>
-              <button type="submit" class="mini-btn" :disabled="busy || resetPassword.value.length < 12">确认</button>
-            </form>
-          </td></tr>
+          <SurfaceTransition name="flow">
+            <tr v-if="resetFor === user.id"><td colspan="4">
+              <form class="reset-row" @submit.prevent="submitReset(user)">
+                <label class="field-label">新密码（至少 12 位）
+                  <input v-model="resetPassword.value" type="password" minlength="12" maxlength="256" required autocomplete="new-password" />
+                </label>
+                <button type="submit" class="mini-btn" :disabled="busy || resetPassword.value.length < 12">确认</button>
+              </form>
+            </td></tr>
+          </SurfaceTransition>
           </template>
           </tbody>
         </table></div>

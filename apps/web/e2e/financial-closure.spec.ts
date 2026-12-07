@@ -99,6 +99,28 @@ test('navigation highlights slide and inline menus close with a transition', asy
   await expect(periods.getByRole('button', { name: '月', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
+test('mobile navigation aligns the entry button and household settings slide closed', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await gotoBills(page)
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  const entry = (await nav.getByRole('button', { name: '记一笔' }).boundingBox())!
+  for (const link of await nav.getByRole('link').all()) {
+    const box = (await link.boundingBox())!
+    expect(Math.abs(box.width - entry.width)).toBeLessThan(1)
+    expect(box.y).toBeCloseTo(entry.y, 0)
+    expect(box.height).toBeCloseTo(entry.height, 0)
+  }
+  await nav.getByRole('link', { name: '我的' }).click()
+  const trigger = page.getByRole('button', { name: '家庭设置' })
+  await trigger.click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const form = page.locator('#household-settings')
+  await form.getByRole('button', { name: '取消' }).click()
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await expect(form).toHaveAttribute('inert', '')
+  await expect(form).toHaveCount(0)
+})
+
 test('message center retains read state and cleared reminders', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)
@@ -3135,6 +3157,10 @@ test('household allocation saves a batch including closed holdings and lists cus
   await expect(soldSwitch).toBeVisible()
   for (const width of [320, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 })
+    const cards = allocation.getByRole('region', { name: '四类资产卡片' }).getByRole('article')
+    const boxes = await cards.evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
+    expect(new Set(boxes).size).toBe(width < 600 ? 2 : 1)
+    expect(await cards.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth))).toBe(true)
     const title = (await heading.boundingBox())!
     const control = (await soldSwitch.boundingBox())!
     const configure = (await allocation.getByRole('button', { name: '配置', exact: true }).boundingBox())!
@@ -3163,7 +3189,6 @@ test('household allocation saves a batch including closed holdings and lists cus
   await expect(cards.locator('.allocation-ratio')).toHaveText([/\/ 50%$/, /\/ 40%$/, /\/ 5%$/, /\/ 5%$/])
   for (const card of await cards.all()) await expect(card.getByText('偏离计划', { exact: true })).toBeVisible()
   await expect(cards.nth(2)).toContainText(/偏离计划−¥/)
-  expect(await cards.evaluateAll(items => new Set(items.map(item => item.getBoundingClientRect().top)).size)).toBe(1)
   await expect(page.getByRole('button', { name: '查看投资详情' })).toBeHidden()
   await allocation.getByRole('button', { name: /^进取 / }).click()
   await expect(page.getByRole('button', { name: '查看投资详情' })).toBeVisible()

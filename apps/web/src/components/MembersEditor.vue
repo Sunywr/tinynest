@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, onMounted, ref } from 'vue'
 import { Check, Copy, Link2, X } from 'lucide-vue-next'
 import { api, type Invitation, type JoinApplication, type ManagedUser, type Member, type Role } from '../services/api'
@@ -319,15 +320,17 @@ onMounted(load)
             </div>
           </form>
 
-          <section v-if="issued" class="invite-output flow-in" aria-label="新邀请" role="status">
-            <p class="invite-output-head"><Check :size="16" /> {{ issued.memberName }} 的邀请码</p>
-            <code class="invite-code">{{ issued.code }}</code>
-            <p class="invite-link"><Link2 :size="13" /> <span>{{ inviteLink(issued.code) }}</span></p>
-            <button type="button" class="mini-btn" @click="copyInvite(issued.code)">
-              <Copy :size="13" /> {{ copied === issued.code ? '已复制' : '复制邀请链接' }}
-            </button>
-            <p class="form-hint">把链接发给对方：新用户注册时自动带入邀请码；已注册但未加入的账号可从登录页选择“用邀请码加入”。</p>
-          </section>
+          <SurfaceTransition name="flow">
+            <section v-if="issued" class="invite-output" aria-label="新邀请" role="status">
+              <p class="invite-output-head"><Check :size="16" /> {{ issued.memberName }} 的邀请码</p>
+              <code class="invite-code">{{ issued.code }}</code>
+              <p class="invite-link"><Link2 :size="13" /> <span>{{ inviteLink(issued.code) }}</span></p>
+              <button type="button" class="mini-btn" @click="copyInvite(issued.code)">
+                <Copy :size="13" /> {{ copied === issued.code ? '已复制' : '复制邀请链接' }}
+              </button>
+              <p class="form-hint">把链接发给对方：新用户注册时自动带入邀请码；已注册但未加入的账号可从登录页选择“用邀请码加入”。</p>
+            </section>
+          </SurfaceTransition>
 
           <section v-if="isAdmin" aria-label="邀请记录">
             <h3 class="inline-form-title">待接受邀请</h3>

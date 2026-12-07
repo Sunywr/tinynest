@@ -436,14 +436,20 @@ function setOtherAmount(item: Other, event: Event) {
 }
 .allocation-grid { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
 .allocation-grid article { min-width: 0; scroll-snap-align: start; }
-.allocation-trigger { display: grid; justify-items: center; gap: 6px; width: 100%; height: 100%; text-align: center; padding: 12px 4px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+@media (max-width: 599px) {
+  .allocation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: visible; }
+  .allocation-grid article { padding: 0; }
+  .allocation-grid .allocation-trigger { padding: 12px 8px; }
+  .allocation-difference { flex-direction: column; }
+}
+.allocation-trigger { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 6px; width: 100%; height: 100%; text-align: center; padding: 12px 4px; border: 1px solid transparent; border-radius: inherit; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .allocation-trigger.is-active { border-color: var(--primary); background: var(--soft); }
 .allocation-trigger:focus-visible { outline-offset: -3px; }
 .allocation-name { font-weight: 700; }
 .allocation-difference { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 5px; color: var(--muted); font-size: 0.75rem; min-width: 0; max-width: 100%; }
 .allocation-difference strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
 .allocation-difference.is-outside-target strong { color: var(--primary-deep); }
-.allocation-ratio { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.allocation-ratio { font-variant-numeric: tabular-nums; }
 .allocation-ratio span { color: var(--muted); font-weight: 500; }
 @media (max-width: 420px) {
   .allocation-ratio { font-size: clamp(0.625rem, 2.8vw, 0.75rem); }
@@ -473,7 +479,7 @@ summary { cursor: pointer; }
 .allocation-table { width: 100%; min-width: 280px; border-collapse: collapse; font-size: 0.875rem; }
 .allocation-table th, .allocation-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .allocation-table th { text-align: start; overflow-wrap: anywhere; }
-.allocation-table td, .allocation-table thead th:not(:first-child) { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.allocation-table td, .allocation-table thead th:not(:first-child) { text-align: end; font-variant-numeric: tabular-nums; }
 .allocation-table thead { color: var(--muted); }
 .allocation-subtotal { background: var(--soft); }
 .allocation-subtotal th, .allocation-subtotal td { font-weight: 650; }

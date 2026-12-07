@@ -36,6 +36,7 @@ async function submit(action: () => Promise<unknown>, message: string, profileCh
   error.value = ''
   try {
     await action()
+    await dismissNativeDialog(dialog.value)
     emit('saved', message, profileChanged)
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)

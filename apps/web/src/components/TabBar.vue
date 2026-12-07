@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { ChartNoAxesCombined, ClipboardList, PieChart, UserRound, Wallet } from 'lucide-vue-next'
+import { ChartNoAxesCombined, ClipboardList, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
 import { useSession } from '../composables/useSession'
 
 const emit = defineEmits<{ entry: [] }>()
@@ -35,7 +35,7 @@ const canWrite = computed(() => session.canWrite.value)
     </router-link>
 
     <button v-if="canWrite" class="tab-entry" type="button" aria-label="记一笔" @click="emit('entry')">
-      <span class="entry-key" aria-hidden="true">＋</span>
+      <span class="entry-key" aria-hidden="true"><Plus :size="20" :stroke-width="2.5" /></span>
       <span class="tab-label entry-label">记账</span>
     </button>
 
@@ -171,6 +171,30 @@ const canWrite = computed(() => session.canWrite.value)
   .tab, .tab-label { font-size: 14px; }
   .spending-tab .tab-label { font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
   .tab > svg { width: 26px; height: 26px; }
-  .entry-key { font-size: 30px; }
+}
+@media (max-width: 1023px) {
+  .tabbar {
+    padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  }
+  .tab, .tab-entry {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: var(--touch-min);
+    grid-template-rows: 28px auto;
+    gap: 2px;
+    padding: 0;
+    border-radius: 12px;
+  }
+  .tab-label, .spending-tab .tab-label { font-size: clamp(11px, 3.1vw, 13px); }
+  .tab.active > svg { transform: none; }
+  .entry-key {
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    border: 0;
+    border-radius: 9px;
+    box-shadow: none;
+  }
+  .entry-label { margin: 0; font-weight: 750; }
 }
 </style>

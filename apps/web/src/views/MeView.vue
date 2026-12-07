@@ -150,17 +150,20 @@ async function profileSaved() {
         <span>邮箱与密码</span><span class="me-menu-meta"><ChevronRight :size="16" /></span>
       </button>
       <button v-if="isAdmin && session.household.value" type="button" class="me-menu-item"
-        @click="householdName = session.household.value.name; householdError = ''">
+        :aria-expanded="householdName !== null" aria-controls="household-settings" :disabled="householdBusy"
+        @click="householdName = householdName === null ? session.household.value.name : null; householdError = ''">
         <span>家庭设置</span><ChevronRight :size="16" />
       </button>
-      <form v-if="isAdmin && householdName !== null" class="card settings-card flow-in" @submit.prevent="saveHousehold">
-        <label>家庭名称<input v-model="householdName" maxlength="100" required :disabled="householdBusy" /></label>
-        <p v-if="householdError" class="err" role="alert">{{ householdError }}</p>
-        <button class="btn-primary" :disabled="householdBusy || !householdName.trim()">保存</button>
-        <button type="button" class="btn-quiet" :disabled="householdBusy" @click="householdName = null">取消</button>
-        <button type="button" class="btn-danger" :disabled="householdBusy"
-          @click="archiveID = session.household.value?.id || ''; archiveOpen = true">删除家庭</button>
-      </form>
+      <SurfaceTransition name="flow">
+        <form v-if="isAdmin && householdName !== null" id="household-settings" class="card settings-card" @submit.prevent="saveHousehold">
+          <label>家庭名称<input v-model="householdName" maxlength="100" required :disabled="householdBusy" /></label>
+          <p v-if="householdError" class="err" role="alert">{{ householdError }}</p>
+          <button class="btn-primary" :disabled="householdBusy || !householdName.trim()">保存</button>
+          <button type="button" class="btn-quiet" :disabled="householdBusy" @click="householdName = null">取消</button>
+          <button type="button" class="btn-danger" :disabled="householdBusy"
+            @click="archiveID = session.household.value?.id || ''; archiveOpen = true">删除家庭</button>
+        </form>
+      </SurfaceTransition>
       <div class="me-household">
         <span>家庭</span>
         <strong>{{ session.household.value?.name || '—' }}</strong>
