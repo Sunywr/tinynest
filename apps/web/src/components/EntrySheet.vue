@@ -258,7 +258,7 @@ onBeforeUnmount(() => {
                 @input="searchTags" @focus="searchTags(tagDraft)" />
               <div v-if="availableTags.length" class="tag-options" aria-label="历史标签">
                 <button v-for="item in availableTags" :key="item.tag" type="button" :disabled="saving"
-                  @mousedown.prevent @click="selectTag(item.tag)">#{{ item.tag }} · {{ item.count }} 次</button>
+                  @mousedown.prevent @click="selectTag(item.tag)">{{ item.tag }} · {{ item.count }} 次</button>
               </div>
               <p v-if="tagError" class="tag-feedback" role="alert">{{ tagError }}</p>
               <p v-else-if="tagSearchError" class="tag-feedback" role="status">历史标签暂时无法加载</p>

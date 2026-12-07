@@ -206,7 +206,7 @@ async function move(item: Item, event: Event) {
                     <th scope="row">
                       <span class="category-name">{{ item.name }}</span>
                       <ul v-if="item.tags?.length" class="category-tags" aria-label="标签">
-                        <li v-for="tag in item.tags" :key="tag.tag">#{{ tag.tag }} · {{ tag.count }} 次</li>
+                        <li v-for="tag in item.tags" :key="tag.tag">{{ tag.tag }} · {{ tag.count }} 次</li>
                       </ul>
                     </th>
                     <td>{{ formatMinor(item.current_minor) }}</td>
