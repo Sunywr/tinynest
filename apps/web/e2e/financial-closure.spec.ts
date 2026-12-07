@@ -106,6 +106,7 @@ test('mobile navigation aligns the entry button and household settings slide clo
   const entry = (await nav.getByRole('button', { name: '记一笔' }).boundingBox())!
   for (const link of await nav.getByRole('link').all()) {
     const box = (await link.boundingBox())!
+    expect(entry.x).toBeLessThan(box.x)
     expect(Math.abs(box.width - entry.width)).toBeLessThan(1)
     expect(box.y).toBeCloseTo(entry.y, 0)
     expect(box.height).toBeCloseTo(entry.height, 0)

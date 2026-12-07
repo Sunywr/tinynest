@@ -20,6 +20,11 @@ const canWrite = computed(() => session.canWrite.value)
       <div><strong>TinyNest</strong><span>小家 · 家庭账本</span></div>
     </div>
 
+    <button v-if="canWrite" class="tab-entry" type="button" aria-label="记一笔" @click="emit('entry')">
+      <span class="entry-key" aria-hidden="true"><Plus :size="20" :stroke-width="2.5" /></span>
+      <span class="tab-label entry-label">记账</span>
+    </button>
+
     <router-link to="/bills" class="tab" :class="{ active: name === 'bills' }">
       <ClipboardList :size="22" aria-hidden="true" />
       <span class="tab-label">账单</span>
@@ -33,11 +38,6 @@ const canWrite = computed(() => session.canWrite.value)
       <ChartNoAxesCombined :size="22" aria-hidden="true" />
       <span class="tab-label">消费结构</span>
     </router-link>
-
-    <button v-if="canWrite" class="tab-entry" type="button" aria-label="记一笔" @click="emit('entry')">
-      <span class="entry-key" aria-hidden="true"><Plus :size="20" :stroke-width="2.5" /></span>
-      <span class="tab-label entry-label">记账</span>
-    </button>
 
     <router-link to="/assets" class="tab" :class="{ active: name === 'assets' }">
       <Wallet :size="22" aria-hidden="true" />
