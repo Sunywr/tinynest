@@ -57,18 +57,22 @@ func (a *API) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		internalErr(w, err)
 		return
 	}
-	items := []map[string]any{}
+	codes := make([]string, 0, len(list))
 	for _, v := range list {
-		balance, err := db.Balance(r.Context(), a.DB, p.HouseholdID, v.code)
-		if err != nil {
-			internalErr(w, err)
-			return
-		}
+		codes = append(codes, v.code)
+	}
+	balances, err := db.Balances(r.Context(), a.DB, p.HouseholdID, codes)
+	if err != nil {
+		internalErr(w, err)
+		return
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, v := range list {
 		items = append(items, map[string]any{
 			"id": v.id, "kind": v.kind, "subtype": nullString(v.subtype), "name": v.name,
 			"owner_member_id": nullString(v.owner), "status": v.status, "note": nullString(v.note),
 			"statement_day": nullInt64(v.statementDay), "due_day": nullInt64(v.dueDay),
-			"balance_minor": balance,
+			"balance_minor": balances[v.code],
 		})
 	}
 	body := map[string]any{"items": items}

@@ -408,3 +408,40 @@ func TestSMTPHostValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestMailWorkerWakesImmediatelyOnEnqueue(t *testing.T) {
+	ts, c, d := newTestServer(t)
+	defer ts.Close()
+	defer d.Close()
+	a := c.mailAPI
+	cfg := defaultMailConfig()
+	cfg.Enabled = true
+	raw, _ := json.Marshal(cfg)
+	secret, _ := a.mailCrypt("fixture-secret", false)
+	if _, e := d.Exec(`INSERT INTO mail_configuration(id,version,config_json,password_cipher,updated_at) VALUES(1,1,?,?,?)`, string(raw), secret, a.nowUTC()); e != nil {
+		t.Fatal(e)
+	}
+	sentCh := make(chan string, 1)
+	a.opts.MailSender = func(_ context.Context, _ MailConfig, _ string, to, _, _ string) error {
+		sentCh <- to
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.StartMailWorker(ctx)
+
+	if e := a.enqueueMail(context.Background(), d, "hh-wake", "user-wake", "wake@example.com",
+		"security", "Notice", "Body", a.now().UTC().Add(time.Hour).Format(time.RFC3339)); e != nil {
+		t.Fatal(e)
+	}
+	a.wakeMailWorker()
+
+	select {
+	case got := <-sentCh:
+		if got != "wake@example.com" {
+			t.Fatalf("sent to %q, want wake@example.com", got)
+		}
+	case <-time.After(1200 * time.Millisecond):
+		t.Fatal("mail worker did not wake promptly after enqueue")
+	}
+}

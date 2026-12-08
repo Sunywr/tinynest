@@ -199,6 +199,7 @@ func (a *API) issueChallenge(w http.ResponseWriter, r *http.Request, owner, hh, 
 		internalErr(w, e)
 		return
 	}
+	a.wakeMailWorker()
 	writeJSON(w, 202, map[string]string{"status": "accepted", "challenge_id": id})
 }
 
@@ -294,6 +295,9 @@ func (a *API) handleBindEmail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "verification_failed", "验证失败或邮箱已被绑定，请重新验证")
 		return
 	}
+	if old != "" {
+		a.wakeMailWorker()
+	}
 	writeJSON(w, 200, map[string]string{"status": "verified"})
 }
 func (a *API) handleEmailReset(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +343,7 @@ func (a *API) handleEmailReset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "verification_failed", errMailValidation.Error())
 		return
 	}
+	a.wakeMailWorker()
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 func (a *API) passwordSecurity(ctx context.Context, q db.Queryer, p Principal, email string) error {

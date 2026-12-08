@@ -54,9 +54,16 @@ func (a *API) handleTransactionTagSearch(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "invalid_request", "标签搜索词过长")
 		return
 	}
-	rows, err := a.DB.QueryContext(r.Context(), `
+	sqlQuery := `
   SELECT note FROM transactions
-  WHERE household_id=? AND status='posted' AND (note LIKE '%#%' OR note LIKE '%＃%')`, p.HouseholdID)
+  WHERE household_id=? AND status='posted' AND (note LIKE '%#%' OR note LIKE '%＃%')`
+	args := []any{p.HouseholdID}
+	if query != "" {
+		escape := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+		sqlQuery += ` AND LOWER(note) LIKE ? ESCAPE '!'`
+		args = append(args, "%"+escape.Replace(query)+"%")
+	}
+	rows, err := a.DB.QueryContext(r.Context(), sqlQuery, args...)
 	if err != nil {
 		internalErr(w, err)
 		return

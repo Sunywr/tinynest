@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"tinynest/api/internal/ledger"
 	"tinynest/api/internal/money"
@@ -62,4 +63,38 @@ func Balance(ctx context.Context, q Queryer, householdID, accountCode string) (m
 		return 0, err
 	}
 	return money.Minor(v), nil
+}
+
+// Balances rebuilds multiple ledger account balances in a single household-scoped
+// query, avoiding N+1 round-trips on account overview requests.
+func Balances(ctx context.Context, q Queryer, householdID string, accountCodes []string) (map[string]money.Minor, error) {
+	result := make(map[string]money.Minor, len(accountCodes))
+	if len(accountCodes) == 0 {
+		return result, nil
+	}
+	args := make([]any, 0, len(accountCodes)+1)
+	args = append(args, householdID)
+	for _, code := range accountCodes {
+		args = append(args, code)
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(accountCodes)), ",")
+	rows, err := q.QueryContext(ctx,
+		`SELECT l.account_code, COALESCE(SUM(l.debit_minor - l.credit_minor), 0)
+		 FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+		 WHERE e.household_id = ? AND l.account_code IN (`+placeholders+`)
+		 GROUP BY l.account_code`,
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var code string
+		var total int64
+		if err := rows.Scan(&code, &total); err != nil {
+			return nil, err
+		}
+		result[code] = money.Minor(total)
+	}
+	return result, rows.Err()
 }

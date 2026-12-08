@@ -398,6 +398,11 @@ func (a *API) handleListTransactions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid_request", "type 必须为 expense/income/transfer")
 		return
 	}
+	txStatus := query.Get("status")
+	if txStatus != "" && txStatus != "posted" && txStatus != "reversed" {
+		writeErr(w, 400, "invalid_request", "status 必须为 posted/reversed")
+		return
+	}
 	limit := 50
 	if raw := query.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -421,6 +426,10 @@ func (a *API) handleListTransactions(w http.ResponseWriter, r *http.Request) {
 	if txType != "" {
 		sqlQuery += ` AND t.type=?`
 		args = append(args, txType)
+	}
+	if txStatus != "" {
+		sqlQuery += ` AND t.status=?`
+		args = append(args, txStatus)
 	}
 	if categoryID := strings.TrimSpace(query.Get("category_id")); categoryID != "" {
 		sqlQuery += ` AND t.category_id=?`

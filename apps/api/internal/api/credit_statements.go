@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"tinynest/api/internal/db"
@@ -22,26 +21,19 @@ import (
 const cardStatementColumns = `
 	SELECT s.id, s.account_id, a.name, s.period_start_on, s.period_end_on, s.due_on,
 	       s.currency, s.amount_due_minor, s.review_reason,
-	       (SELECT COUNT(*) FROM card_statement_sources src
-		  WHERE src.household_id=s.household_id AND src.statement_id=s.id) AS source_count,
-	       EXISTS(SELECT 1 FROM card_statement_sources src
-		  WHERE src.household_id=s.household_id AND src.statement_id=s.id AND src.kind='email') AS email_source,
-	       CASE WHEN s.period_start_on IS NULL THEN NULL ELSE (
-			SELECT COALESCE(SUM(l.credit_minor-l.debit_minor),0)
-			FROM journal_entries e
-			JOIN journal_lines l ON l.entry_id=e.id
-			JOIN transactions t ON t.id=e.biz_id AND t.household_id=e.household_id
-			WHERE e.household_id=s.household_id AND l.account_code=a.ledger_code
-			  AND e.occurred_on>=s.period_start_on AND e.occurred_on<=s.period_end_on
-			  AND e.status='posted' AND e.reversal_of IS NULL AND e.biz_type='expense'
-			  AND t.status='posted' AND t.type='expense' AND t.account_id=s.account_id
-			  AND NOT EXISTS (SELECT 1 FROM statement_placeholders p
-			    WHERE p.household_id=t.household_id AND p.transaction_id=t.id)
-	       ) END AS ledger_charge_minor,
+	       COALESCE(src.source_count, 0) AS source_count,
+	       COALESCE(src.email_source, 0) AS email_source,
 	       pt.id AS placeholder_transaction_id,
 	       pt.status AS placeholder_status
 	FROM card_statements s
 	JOIN accounts a ON a.household_id=s.household_id AND a.id=s.account_id
+	LEFT JOIN (
+		SELECT statement_id, COUNT(*) AS source_count,
+		       MAX(CASE WHEN kind='email' THEN 1 ELSE 0 END) AS email_source
+		FROM card_statement_sources
+		WHERE household_id=?
+		GROUP BY statement_id
+	) src ON src.statement_id=s.id
 	-- At most one placeholder row per statement is enforced by the primary key, so
 	-- this join cannot multiply the list.
 	LEFT JOIN statement_placeholders ph ON ph.household_id=s.household_id AND ph.statement_id=s.id
@@ -51,51 +43,117 @@ const cardStatementColumns = `
 
 func (a *API) handleListCardStatements(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
-	rows, err := a.DB.QueryContext(r.Context(), cardStatementColumns, p.HouseholdID)
+	rows, err := a.DB.QueryContext(r.Context(), cardStatementColumns, p.HouseholdID, p.HouseholdID)
 	if err != nil {
 		internalErr(w, err)
 		return
 	}
-	defer rows.Close()
-	items := []map[string]any{}
+	type statementRow struct {
+		id, accountID, accountName, periodEnd, currency, reviewReason string
+		emailSource                                                   bool
+		amount, sourceCount                                           int64
+		periodStart, dueOn, placeholderID, placeholderStatus          sql.NullString
+	}
+	list := []statementRow{}
+	minStart, maxEnd := "", ""
 	for rows.Next() {
-		var id, accountID, accountName, periodEnd, currency, reviewReason string
-		var emailSource bool
-		var amount, sourceCount int64
-		var periodStart, dueOn, ledgerCharge sql.NullString
-		var placeholderID, placeholderStatus sql.NullString
-		if err := rows.Scan(&id, &accountID, &accountName, &periodStart, &periodEnd, &dueOn,
-			&currency, &amount, &reviewReason, &sourceCount, &emailSource, &ledgerCharge,
-			&placeholderID, &placeholderStatus); err != nil {
+		var row statementRow
+		if err := rows.Scan(&row.id, &row.accountID, &row.accountName, &row.periodStart, &row.periodEnd, &row.dueOn,
+			&row.currency, &row.amount, &row.reviewReason, &row.sourceCount, &row.emailSource,
+			&row.placeholderID, &row.placeholderStatus); err != nil {
+			_ = rows.Close()
 			internalErr(w, err)
 			return
 		}
-		row := map[string]any{
-			"id": id, "account_id": accountID, "account_name": accountName,
-			"period_start_on": nullable(periodStart), "period_end_on": periodEnd,
-			"due_on": nullable(dueOn), "currency": currency, "amount_due_minor": amount,
-			"status": "pending_review", "review_reason": reviewReason, "source_count": sourceCount, "email_source": emailSource,
-			"ledger_charge_minor": nil, "difference_minor": nil,
-			"placeholder_transaction_id": nullable(placeholderID),
-			"placeholder_state":          placeholderState(placeholderStatus),
+		if row.periodStart.Valid {
+			if minStart == "" || row.periodStart.String < minStart {
+				minStart = row.periodStart.String
+			}
+			if maxEnd == "" || row.periodEnd > maxEnd {
+				maxEnd = row.periodEnd
+			}
 		}
-		if ledgerCharge.Valid {
-			charge, err := strconv.ParseInt(ledgerCharge.String, 10, 64)
-			if err != nil {
+		list = append(list, row)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		internalErr(w, err)
+		return
+	}
+	if err := rows.Close(); err != nil {
+		internalErr(w, err)
+		return
+	}
+
+	type dailyCharge struct {
+		on     string
+		amount int64
+	}
+	chargesByAccount := map[string][]dailyCharge{}
+	if minStart != "" {
+		crows, err := a.DB.QueryContext(r.Context(), `
+			SELECT t.account_id, e.occurred_on, COALESCE(SUM(l.credit_minor-l.debit_minor),0)
+			FROM journal_entries e
+			JOIN journal_lines l ON l.entry_id=e.id
+			JOIN accounts a ON a.household_id=e.household_id AND a.ledger_code=l.account_code
+			JOIN transactions t ON t.id=e.biz_id AND t.household_id=e.household_id
+			WHERE e.household_id=? AND e.occurred_on>=? AND e.occurred_on<=?
+			  AND e.status='posted' AND e.reversal_of IS NULL AND e.biz_type='expense'
+			  AND t.status='posted' AND t.type='expense' AND t.account_id=a.id
+			  AND NOT EXISTS (SELECT 1 FROM statement_placeholders ph
+			    WHERE ph.household_id=t.household_id AND ph.transaction_id=t.id)
+			GROUP BY t.account_id, e.occurred_on`,
+			p.HouseholdID, minStart, maxEnd)
+		if err != nil {
+			internalErr(w, err)
+			return
+		}
+		for crows.Next() {
+			var accountID, on string
+			var total int64
+			if err := crows.Scan(&accountID, &on, &total); err != nil {
+				_ = crows.Close()
 				internalErr(w, err)
 				return
 			}
+			chargesByAccount[accountID] = append(chargesByAccount[accountID], dailyCharge{on: on, amount: total})
+		}
+		if err := crows.Err(); err != nil {
+			_ = crows.Close()
+			internalErr(w, err)
+			return
+		}
+		if err := crows.Close(); err != nil {
+			internalErr(w, err)
+			return
+		}
+	}
+
+	items := make([]map[string]any, 0, len(list))
+	for _, s := range list {
+		row := map[string]any{
+			"id": s.id, "account_id": s.accountID, "account_name": s.accountName,
+			"period_start_on": nullable(s.periodStart), "period_end_on": s.periodEnd,
+			"due_on": nullable(s.dueOn), "currency": s.currency, "amount_due_minor": s.amount,
+			"status": "pending_review", "review_reason": s.reviewReason, "source_count": s.sourceCount, "email_source": s.emailSource,
+			"ledger_charge_minor": nil, "difference_minor": nil,
+			"placeholder_transaction_id": nullable(s.placeholderID),
+			"placeholder_state":          placeholderState(s.placeholderStatus),
+		}
+		if s.periodStart.Valid {
+			var charge int64
+			for _, dc := range chargesByAccount[s.accountID] {
+				if dc.on >= s.periodStart.String && dc.on <= s.periodEnd {
+					charge += dc.amount
+				}
+			}
 			row["ledger_charge_minor"] = charge
-			row["difference_minor"] = amount - charge
-			if charge == amount && reviewReason == "" && placeholderState(placeholderStatus) != "awaiting_detail" {
+			row["difference_minor"] = s.amount - charge
+			if charge == s.amount && s.reviewReason == "" && placeholderState(s.placeholderStatus) != "awaiting_detail" {
 				row["status"] = "reconciled"
 			}
 		}
 		items = append(items, row)
-	}
-	if err := rows.Err(); err != nil {
-		internalErr(w, err)
-		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
 }

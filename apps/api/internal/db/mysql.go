@@ -9,8 +9,9 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-// OpenMySQL connects through a local Unix socket. The connection limit
-// preserves the single-writer behavior relied upon by the ledger. Schema
+// OpenMySQL connects through a local Unix socket with a bounded connection pool
+// so concurrent read queries do not serialize behind a single connection while
+// ledger writes continue to rely on InnoDB transactions and row locks. Schema
 // migration is shared with SQLite through migrate.go — there is no separate
 // per-version MySQL path anymore.
 func OpenMySQL(socket, database, user, password string) (*DB, error) {
@@ -26,8 +27,9 @@ func OpenMySQL(socket, database, user, password string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn.SetMaxOpenConns(1)
-	conn.SetMaxIdleConns(1)
+	conn.SetMaxOpenConns(16)
+	conn.SetMaxIdleConns(8)
+	conn.SetConnMaxLifetime(5 * time.Minute)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := conn.PingContext(ctx); err != nil {

@@ -49,14 +49,81 @@ var (
 	marketSuggestInput  = regexp.MustCompile(`^[\p{Han}A-Za-z0-9.*_-]{1,20}$`)
 	marketSuggestCount  = regexp.MustCompile(`^(?:[1-9]|10)$`)
 	marketSuggestToken  = "D43BF722C8E33BDC906FB84D85E326E8"
-	marketSlots         = make(chan struct{}, 32)
-	marketClient        = &http.Client{
+	marketSlots = make(chan struct{}, 32)
+	marketClient = &http.Client{
 		Timeout: 12 * time.Second,
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          64,
+			MaxIdleConnsPerHost:   24,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 )
+
+type marketCacheEntry struct {
+	body      []byte
+	expiresAt time.Time
+}
+
+const maxMarketCacheEntries = 256
+
+func (a *API) getMarketCache(key string) ([]byte, bool) {
+	if a.marketCache == nil {
+		return nil, false
+	}
+	now := time.Now()
+	a.marketCacheMu.RLock()
+	entry, ok := a.marketCache[key]
+	a.marketCacheMu.RUnlock()
+	if !ok || !entry.expiresAt.After(now) {
+		return nil, false
+	}
+	return entry.body, true
+}
+
+func (a *API) setMarketCache(key string, body []byte, ttl time.Duration) {
+	if a.marketCache == nil || len(body) == 0 || len(body) > 512<<10 {
+		return
+	}
+	a.marketCacheMu.Lock()
+	defer a.marketCacheMu.Unlock()
+	if ttl <= 0 {
+		delete(a.marketCache, key)
+		return
+	}
+	if len(a.marketCache) >= maxMarketCacheEntries {
+		now := time.Now()
+		for k, v := range a.marketCache {
+			if !v.expiresAt.After(now) {
+				delete(a.marketCache, k)
+			}
+		}
+		if len(a.marketCache) >= maxMarketCacheEntries {
+			for k := range a.marketCache {
+				delete(a.marketCache, k)
+				break
+			}
+		}
+	}
+	copied := make([]byte, len(body))
+	copy(copied, body)
+	a.marketCache[key] = marketCacheEntry{body: copied, expiresAt: time.Now().Add(ttl)}
+}
+
+func marketCacheTTL(target *url.URL) time.Duration {
+	switch target.Host {
+	case "qt.gtimg.cn", "push2.eastmoney.com":
+		return 5 * time.Second
+	default:
+		return 3 * time.Minute
+	}
+}
 
 func allowedMarketURL(raw string) (*url.URL, marketSource, bool) {
 	if len(raw) > 1000 {
@@ -133,6 +200,11 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid_market_source", "行情来源无效")
 		return
 	}
+	cacheKey := target.String()
+	if cached, hit := a.getMarketCache(cacheKey); hit {
+		writeStockMarketResponse(w, cached)
+		return
+	}
 	select {
 	case marketSlots <- struct{}{}:
 		defer func() { <-marketSlots }()
@@ -194,6 +266,7 @@ func (a *API) handleStockMarket(w http.ResponseWriter, r *http.Request) {
 			body = mergeTencentWireQuotes(quotePath, pilotRows, body)
 		}
 	}
+	a.setMarketCache(cacheKey, body, marketCacheTTL(target))
 	writeStockMarketResponse(w, body)
 }
 

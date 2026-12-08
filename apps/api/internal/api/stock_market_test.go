@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func TestStockMarketSourceAllowlist(t *testing.T) {
@@ -100,5 +101,19 @@ func TestStockMarketRequiresSessionAndRejectsUnknownSource(t *testing.T) {
 	}
 	if code, _ := client.do(http.MethodGet, path, nil); code != http.StatusBadRequest {
 		t.Fatalf("unknown market URL returned %d", code)
+	}
+}
+
+func TestStockMarketCacheTTL(t *testing.T) {
+	a := New(nil)
+	key := "https://qt.gtimg.cn/q=sh600900"
+	a.setMarketCache(key, []byte("v_sh600900=\"1~600900~10.00\";"), 5*time.Second)
+	got, ok := a.getMarketCache(key)
+	if !ok || string(got) != "v_sh600900=\"1~600900~10.00\";" {
+		t.Fatalf("cache hit = %v %q", ok, got)
+	}
+	a.setMarketCache(key, []byte("stale"), -time.Second)
+	if _, ok := a.getMarketCache(key); ok {
+		t.Fatal("expired cache entry returned")
 	}
 }

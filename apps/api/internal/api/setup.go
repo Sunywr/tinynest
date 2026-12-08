@@ -355,19 +355,19 @@ func (a *API) issueSession(w http.ResponseWriter, r *http.Request, status int, u
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 	p, _ := principal(r)
 	var memberID, memberName string
-	err := a.DB.QueryRowContext(r.Context(), `
-		SELECT m.id,m.name FROM household_user_members b
-		JOIN household_members m ON m.id=b.member_id
-		WHERE b.user_id=? AND m.household_id=? AND m.status='active'`, p.UserID, p.HouseholdID).
-		Scan(&memberID, &memberName)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		internalErr(w, err)
-		return
-	}
 	var email, avatar, birthday sql.NullString
 	var payday sql.NullInt64
-	if err := a.DB.QueryRowContext(r.Context(), `SELECT email,avatar,birthday,payday FROM users WHERE id=? AND household_id=?`,
-		p.UserID, p.HouseholdID).Scan(&email, &avatar, &birthday, &payday); err != nil {
+	var verified int
+	if err := a.DB.QueryRowContext(r.Context(), `
+		SELECT COALESCE(m.id, ''), COALESCE(m.name, ''),
+		       u.email, u.avatar, u.birthday, u.payday,
+		       CASE WHEN e.owner IS NOT NULL THEN 1 ELSE 0 END
+		FROM users u
+		LEFT JOIN household_user_members b ON b.user_id = u.id
+		LEFT JOIN household_members m ON m.id = b.member_id AND m.household_id = u.household_id AND m.status = 'active'
+		LEFT JOIN email_identities e ON e.owner = u.id
+		WHERE u.id = ? AND u.household_id = ?`,
+		p.UserID, p.HouseholdID).Scan(&memberID, &memberName, &email, &avatar, &birthday, &payday, &verified); err != nil {
 		internalErr(w, err)
 		return
 	}
@@ -379,13 +379,8 @@ func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 		"member_id": memberID, "member_name": memberName,
 		"user_id": p.UserID, "household_id": householdID,
 		"username": p.Username, "csrf_token": p.CSRFToken, "role": p.Role,
+		"email_verified": verified == 1,
 	}
-	var verified int
-	if e := a.DB.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM email_identities WHERE owner=?`, p.UserID).Scan(&verified); e != nil {
-		internalErr(w, e)
-		return
-	}
-	out["email_verified"] = verified == 1
 	if householdID == "" && verified == 1 {
 		var pending bool
 		if err := a.DB.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM household_invites

@@ -95,6 +95,9 @@ type API struct {
 	registrationAttempts *loginLimiter
 	setupMu              sync.Mutex
 	mailMu               sync.Mutex
+	mailWake             chan struct{}
+	marketCacheMu        sync.RWMutex
+	marketCache          map[string]marketCacheEntry
 	routeCount           int
 }
 
@@ -112,6 +115,8 @@ func New(database *db.DB, opts ...Options) *API {
 		limiter:              newLoginLimiter(o.LoginLimiter, o.Clock),
 		registrationAttempts: newLoginLimiter(o.LoginLimiter, o.Clock),
 		investmentPush:       investmentPushClient(o.InvestmentPushSocket),
+		mailWake:             make(chan struct{}, 1),
+		marketCache:          make(map[string]marketCacheEntry),
 	}
 }
 

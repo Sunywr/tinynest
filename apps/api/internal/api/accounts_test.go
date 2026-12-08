@@ -170,3 +170,63 @@ func TestCreditAccountCycleSettings(t *testing.T) {
 		t.Fatalf("cash cycle patch returned %d, want 400", code)
 	}
 }
+
+func TestListAccountsBatchBalancesMatchSingleGets(t *testing.T) {
+	ts, c, database := newTestServer(t)
+	defer database.Close()
+	defer ts.Close()
+
+	cash1 := c.createAccount("cash", "现金一", 10000)
+	cash2 := c.createAccount("cash", "现金二", 2500)
+	credit1 := c.createAccount("credit", "信用卡一", 3000)
+	expenseCat := c.firstCategory("expense")
+	incomeCat := c.firstCategory("income")
+
+	c.createIncome(4000, "2026-11-10", incomeCat, cash1)
+	c.createExpense(1200, "2026-11-11", expenseCat, credit1)
+	c.transfer(cash1, cash2, 1500, "2026-11-12")
+	c.transfer(cash2, credit1, 1000, "2026-11-13")
+	reversed := c.createExpense(999, "2026-11-14", expenseCat, cash1)
+	c.mustOK("DELETE", "/api/v1/transactions/"+reversed, nil)
+
+	list := v012Rows(t, c.mustOK("GET", "/api/v1/accounts", nil))
+	if len(list) != 3 {
+		t.Fatalf("expected 3 accounts, got %d", len(list))
+	}
+	for _, row := range list {
+		id := row["id"].(string)
+		want := c.accountBalance(id)
+		got := number(row["balance_minor"])
+		if got != want {
+			t.Fatalf("account %s batch balance = %d, single get = %d", id, got, want)
+		}
+	}
+}
+
+func TestListTransactionsStatusFilter(t *testing.T) {
+	ts, c, database := newTestServer(t)
+	defer database.Close()
+	defer ts.Close()
+
+	cash := c.createAccount("cash", "现金", 5000)
+	cat := c.firstCategory("expense")
+	postedID := c.createExpense(100, "2026-11-10", cat, cash)
+	reversedID := c.createExpense(200, "2026-11-11", cat, cash)
+	c.mustOK("DELETE", "/api/v1/transactions/"+reversedID, nil)
+
+	all := v012Rows(t, c.mustOK("GET", "/api/v1/transactions", nil))
+	if len(all) != 2 {
+		t.Fatalf("default list len = %d, want 2", len(all))
+	}
+	posted := v012Rows(t, c.mustOK("GET", "/api/v1/transactions?status=posted", nil))
+	if len(posted) != 1 || posted[0]["id"] != postedID {
+		t.Fatalf("posted filter = %v, want [%s]", posted, postedID)
+	}
+	reversed := v012Rows(t, c.mustOK("GET", "/api/v1/transactions?status=reversed", nil))
+	if len(reversed) != 1 || reversed[0]["id"] != reversedID {
+		t.Fatalf("reversed filter = %v, want [%s]", reversed, reversedID)
+	}
+	if code, _ := c.do("GET", "/api/v1/transactions?status=unknown", nil); code != 400 {
+		t.Fatalf("invalid status returned %d, want 400", code)
+	}
+}
