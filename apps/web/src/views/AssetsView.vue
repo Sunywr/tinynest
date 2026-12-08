@@ -533,9 +533,6 @@ onMounted(() => void load())
       </section>
       </template>
       <template #cash>
-    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
-      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
-
         <section class="card assets-group" aria-label="现金账户">
           <header class="group-head"><h2>现金账户</h2><span>{{ cashAccounts.length }} 个</span></header>
           <div v-if="cashAccounts.length" class="asset-account-icons">
@@ -547,6 +544,9 @@ onMounted(() => void load())
 
       </template>
     </AssetAllocation>
+
+    <CashFlowTrend v-if="plan?.cash_flow && cashAccounts.length && !error" :trend="plan.cash_flow" :preference-scope="cashFlowScope"
+      :today="plan.today" :accounts="cashAccounts" :unconfigured="plan.unconfigured_cards" :member-id="session.me.value?.member_id" />
 
     <template v-if="investments && !error">
       <DividendYieldDialog ref="yieldDialog" :can-write="canWrite" @saved="load()" />
