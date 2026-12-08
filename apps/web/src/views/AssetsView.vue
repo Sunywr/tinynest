@@ -643,6 +643,8 @@ onMounted(() => void load())
       </dialog>
     </section>
 
+    <div v-if="session.me.value?.household_id && investments && !error" id="other-assets-placement"></div>
+
     <p v-if="error" class="inline-error" role="alert">
       {{ error }}
       <button type="button" class="error-retry" @click="load()">重试</button>

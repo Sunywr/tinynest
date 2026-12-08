@@ -329,16 +329,18 @@ function setOtherAmount(item: Other, event: Event) {
         </select>
       </div>
     </details>
-    <section class="card allocation-card">
-      <header class="allocation-head">
-        <h3>其他资产</h3>
-        <button type="button" class="btn-quiet" aria-haspopup="dialog" data-repeat-click @click="openOther"><Plus :size="16" aria-hidden="true" /> 创建资产</button>
-      </header>
-      <p v-if="!settings.other.length" class="mix-caption">暂无其他资产</p>
-      <div v-for="(item, index) in settings.other" :key="index" class="line">
-        <span>{{ item.category }} · {{ item.name }}</span><strong>{{ formatMinor(item.minor) }}</strong>
-      </div>
-    </section>
+    <Teleport defer to="#other-assets-placement">
+      <section class="card allocation-card" aria-labelledby="other-assets-title">
+        <header class="allocation-head">
+          <h3 id="other-assets-title">其他资产</h3>
+          <button type="button" class="btn-quiet" aria-haspopup="dialog" data-repeat-click @click="openOther"><Plus :size="16" aria-hidden="true" /> 创建资产</button>
+        </header>
+        <p v-if="!settings.other.length" class="mix-caption">暂无其他资产</p>
+        <div v-for="(item, index) in settings.other" :key="index" class="line">
+          <span>{{ item.category }} · {{ item.name }}</span><strong>{{ formatMinor(item.minor) }}</strong>
+        </div>
+      </section>
+    </Teleport>
 
     <dialog ref="dialog" class="card allocation-dialog" aria-labelledby="asset-allocation-dialog-title">
       <form class="allocation" @submit.prevent="save">
