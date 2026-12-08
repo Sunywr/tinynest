@@ -3341,11 +3341,14 @@ test('信用卡账户以记账风格显示银行和平台标识', async ({ page 
   for (const name of names) {
     const account = dialog.getByRole('button', { name, exact: true })
     await expect(account.locator('.flat-mark')).toBeVisible()
-    await expect(account.locator('img')).toHaveCount(0)
+    await expect(account.locator('img')).toHaveCount(name === '招商银行信用卡' ? 1 : 0)
   }
   const mark = (name: string) => dialog.getByRole('button', { name, exact: true }).locator('.flat-mark')
-  await expect(mark('招商银行信用卡').locator('svg')).toHaveCSS('width', '28px')
-  await expect(mark('招商银行信用卡').locator('svg')).toHaveCSS('height', '28px')
+  const cmbLogo = mark('招商银行信用卡').locator('img')
+  await expect(cmbLogo).toHaveAttribute('src', /\/cmb-emblem[^/]*\.png$/)
+  await expect(cmbLogo).toHaveCSS('width', '28px')
+  await expect(cmbLogo).toHaveCSS('height', '28px')
+  expect(await cmbLogo.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true)
   await expect(mark('京东白条').locator('.brand-label')).toHaveCSS('font-size', '14px')
   await expect(mark('京东白条')).toHaveText('京东')
   await expect(mark('京东白条')).toHaveCSS('color', 'rgb(183, 31, 48)')
