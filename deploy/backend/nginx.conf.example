@@ -1,5 +1,10 @@
 # Server B: bind only to private overlay IP. Never expose 8443 to public Internet.
 # Replace placeholders with real private IP, internal CA-signed certificate, and allowlist.
+upstream tinynest_local_api {
+    server 127.0.0.1:8787;
+    keepalive 32;
+}
+
 server {
     listen YOUR_BACKEND_PRIVATE_IP:8443 ssl;
     server_name api.internal.example;
@@ -9,7 +14,9 @@ server {
     allow YOUR_FRONTEND_PRIVATE_IP;
     deny all;
     location /api/ {
-        proxy_pass http://127.0.0.1:8787;
+        proxy_pass http://tinynest_local_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;
         # Only the allowlisted frontend can reach this server. It overwrites X-Forwarded-For.

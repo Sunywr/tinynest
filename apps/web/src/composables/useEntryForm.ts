@@ -3,7 +3,7 @@
  *  focus management and keyboard behaviour. Amounts are integer minor units. */
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { api, idempotencyKey, type Account, type Category, type ProjectBudget, type Transaction, type TransactionInput, type TransactionType } from '../services/api'
+import { api, idempotencyKey, peekReadCache, type Account, type Category, type ProjectBudget, type Transaction, type TransactionInput, type TransactionType } from '../services/api'
 import { groupDigits, parseMinor, today } from '../services/format'
 import { usePreferences } from './usePreferences'
 import { useSession } from './useSession'
@@ -127,20 +127,41 @@ export function useEntryForm(options: EntryFormOptions) {
     if (!projectBudgets.value.some(budget => budget.id === budgetId.value)) budgetId.value = ''
   }
 
+  function applyRefs(categoryItems: Category[], accountItems: Account[], budgetItems: ProjectBudget[]) {
+    projectBudgets.value = budgetItems
+    categories.value = categoryItems
+    accounts.value = accountItems
+    if (editing.value) initialiseFromTransaction(editing.value)
+    else {
+      const source = options.copySource()
+      if (source) initialiseCopy(source)
+      else initialiseNew()
+    }
+  }
+
   async function load() {
-    loading.value = true
+    const cachedCategories = peekReadCache<{ items: Category[] }>('/categories')
+    const cachedAccounts = peekReadCache<{ items: Account[] }>('/accounts')
+    const cachedBudgets = peekReadCache<{ items: ProjectBudget[] }>('/project-budgets')
+    const hasWarmCache = Boolean(cachedCategories && cachedAccounts && cachedBudgets)
     error.value = ''
+    if (hasWarmCache) {
+      applyRefs(cachedCategories!.items, cachedAccounts!.items, cachedBudgets!.items)
+      loading.value = false
+      // Refresh in background without blocking the keypad/categories UI.
+      void Promise.all([api.categories(), api.accounts(), api.projectBudgets()])
+        .then(([categoryResult, accountResult, budgetResult]) => {
+          projectBudgets.value = budgetResult.items
+          categories.value = categoryResult.items
+          accounts.value = accountResult.items
+        })
+        .catch(() => undefined)
+      return
+    }
+    loading.value = true
     try {
       const [categoryResult, accountResult, budgetResult] = await Promise.all([api.categories(), api.accounts(), api.projectBudgets()])
-      projectBudgets.value = budgetResult.items
-      categories.value = categoryResult.items
-      accounts.value = accountResult.items
-      if (editing.value) initialiseFromTransaction(editing.value)
-      else {
-        const source = options.copySource()
-        if (source) initialiseCopy(source)
-        else initialiseNew()
-      }
+      applyRefs(categoryResult.items, accountResult.items, budgetResult.items)
     } catch (e) {
       error.value = e instanceof Error ? e.message : '加载失败，请重试'
     } finally {

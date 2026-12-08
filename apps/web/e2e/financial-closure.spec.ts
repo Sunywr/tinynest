@@ -1898,7 +1898,7 @@ test.describe('E 资产', () => {
     await expect(page.getByTestId('net-worth')).toHaveText('¥700.00')
   })
 
-  test('E08c 资产页提前获取行情，打开及重开股票浮窗复用同一次请求', async ({ page }) => {
+  test('E08c 首次打开股票页才获取行情，重开浮窗复用行情', async ({ page }) => {
     await signIn(page)
     await page.clock.setFixedTime(new Date('2026-11-27T08:00:00+08:00'))
     await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
@@ -1924,9 +1924,10 @@ test.describe('E 资产', () => {
       await dialog.getByRole('button', { name: '股票', exact: true }).click()
     }
     try {
-      await expect.poll(() => requests).toBe(1)
       await expect(dialog).toBeHidden()
+      await expect.poll(() => requests, { timeout: 1500 }).toBe(0)
       await open()
+      await expect.poll(() => requests).toBe(1)
     } finally {
       releaseQuote()
     }

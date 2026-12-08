@@ -29,7 +29,8 @@
 - Linux + Nginx + 正式域名证书。
 - 只上传 `apps/web/dist/` 到 `/srv/tinynest/web/dist/`；**不上传 B 数据库、密钥或后端 env**。
 - 复制 `deploy/frontend/nginx.conf.example`，替换 PUBLIC_DOMAIN、B 私网地址与内部 CA 路径；`sudo nginx -t` 通过后 reload。
-- `/assets/` 下的 Vite 哈希文件启用 gzip 和长期缓存。切换前端版本时，把上一版仍有效的哈希资源追加到新版本的 `assets/` 目录，保留新产物同名文件，确保已打开的页面仍可按需加载旧版路由。入口 HTML 和 Service Worker 继续重新验证。
+- A 机模板为公开 HTML 和可压缩静态资源启用 gzip，并启用 HTTP/2（需要 Nginx 的 HTTP/2 模块）。两段反代都复用上游 HTTP/1.1 连接。API 响应继续使用 `no-store`，并关闭响应压缩。
+- `/assets/` 下的 Vite 哈希文件使用一年期 `immutable` 缓存。切换前端版本时，把上一版仍有效的哈希资源追加到新版本的 `assets/` 目录，保留新产物同名文件，确保已打开的页面仍可按需加载旧版路由。入口 HTML 和 Service Worker 继续重新验证。
 - A 不存数据库、不存 `mail-key`、不存 MySQL 口令。
 
 ## 3. 服务器 B（后端）

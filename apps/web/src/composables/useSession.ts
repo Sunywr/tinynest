@@ -17,7 +17,10 @@ const isAdmin = computed(() => me.value?.role === 'admin')
 const currentMember = computed(() => members.value.find(m => m.id === me.value?.member_id) ?? null)
 const hasMultipleMembers = computed(() => members.value.length > 1)
 
+let contextPromise: Promise<void> | null = null
+
 function clearSession() {
+  contextPromise = null
   authed.value = false
   me.value = null
   household.value = null
@@ -26,9 +29,16 @@ function clearSession() {
 }
 
 async function loadContext() {
-  const [h, m] = await Promise.all([api.household(), api.members()])
-  household.value = h
-  members.value = m.items
+  if (contextPromise) return contextPromise
+  const pending = Promise.all([api.household(), api.members()]).then(([h, m]) => {
+    if (contextPromise !== pending || h.id !== me.value?.household_id) return
+    household.value = h
+    members.value = m.items
+  }).finally(() => {
+    if (contextPromise === pending) contextPromise = null
+  })
+  contextPromise = pending
+  return pending
 }
 
 async function boot() {
@@ -40,7 +50,7 @@ async function boot() {
     me.value = profile
     authed.value = true
     sessionExpired.value = false
-    if (hasHousehold.value) await loadContext()
+    if (hasHousehold.value) void loadContext().catch(() => undefined)
   } catch {
     clearSession()
   } finally {
@@ -65,7 +75,7 @@ async function loadSignedInSession() {
   me.value = profile
   authed.value = true
   sessionExpired.value = false
-  if (hasHousehold.value) await loadContext()
+  if (hasHousehold.value) void loadContext().catch(() => undefined)
 }
 
 async function logout() {
@@ -86,7 +96,7 @@ async function refreshMe() {
   const profile = await api.me()
   setCSRFToken(profile.csrf_token || '')
   const joined = !hasHousehold.value && Boolean(profile.household_id)
-  if (joined) await loadContext()
+  if (joined) void loadContext().catch(() => undefined)
   if (!profile.household_id) {
     household.value = null
     members.value = []

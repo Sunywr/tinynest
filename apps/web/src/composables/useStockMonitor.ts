@@ -182,7 +182,7 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
   }
 
   function canRefresh() {
-    return mounted && !document.hidden && navigator.onLine && (active() || codes.value.length > 0)
+    return mounted && !document.hidden && navigator.onLine && (active() || detailsActive())
   }
 
   function storeMarketData() {

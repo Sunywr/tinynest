@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PageControls from "../components/PageControls.vue"
 import SurfaceTransition from "../components/SurfaceTransition.vue"
-import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronRight, Plus, Search, X } from 'lucide-vue-next'
 import AssetAllocation from '../components/AssetAllocation.vue'
 import AccountForm from '../components/AccountForm.vue'
@@ -56,6 +56,8 @@ const StockMonitor = defineAsyncComponent(() => import('../components/StockMonit
 const stockMonitor = ref<InstanceType<typeof StockMonitor>>()
 const investmentTab = ref<'overview' | 'stocks'>('overview')
 const investmentOpen = ref(false)
+const stockVisited = ref(false)
+const assetsActive = ref(true)
 const investmentDetails = ref<InvestmentOverview | null>(null)
 const investmentHistoryBusy = ref(false)
 const investmentHistoryError = ref('')
@@ -144,11 +146,14 @@ async function loadStatements(hasCards: boolean) {
   }
 }
 
-async function load(page = investmentPage.value, order = investmentOrder.value, query = investmentQuery.value, size = investmentSize.value) {
+async function load(page = investmentPage.value, order = investmentOrder.value, query = investmentQuery.value, size = investmentSize.value, silent = false) {
   const seq = ++loadSeq
-  loading.value = true
+  if (!silent) loading.value = true
   error.value = ''
   try {
+    const statementsPromise = api.cardStatements()
+      .then(res => ({ ok: true as const, items: res.items }))
+      .catch(() => ({ ok: false as const, items: [] as CardStatement[] }))
     const body = await api.accountsOverview(page, order, query, size)
     if (seq !== loadSeq) return
     accounts.value = body.items
@@ -158,10 +163,18 @@ async function load(page = investmentPage.value, order = investmentOrder.value, 
     investmentSize.value = size
     investmentPage.value = body.investments.page ?? 1
     investmentOrder.value = order
-    if (investmentOpen.value && body.investments.page_items) await loadInvestmentDetails()
-    await loadStatements(body.credit_debt.cards.length > 0)
+    if (investmentOpen.value && body.investments.page_items) void loadInvestmentDetails()
+    if (body.credit_debt.cards.length > 0) {
+      const stmt = await statementsPromise
+      if (seq !== loadSeq) return
+      statements.value = stmt.items
+      statementsFailed.value = !stmt.ok
+    } else {
+      statements.value = []
+      statementsFailed.value = false
+    }
   } catch (e) {
-    if (seq === loadSeq) error.value = e instanceof Error ? e.message : '账户加载失败'
+    if (seq === loadSeq && !silent) error.value = e instanceof Error ? e.message : '账户加载失败'
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -414,7 +427,24 @@ watch([() => route.query.reminder, () => route.query.statement, loading], async 
   if (target === 'credit') delete query.statement
   void router.replace({ query })
 }, { flush: 'post' })
-onMounted(() => void load())
+let deactivated = false
+onMounted(() => {
+  void load()
+})
+watch([investmentOpen, investmentTab], ([open, tab]) => {
+  if (open && tab === 'stocks') stockVisited.value = true
+})
+onDeactivated(() => {
+  assetsActive.value = false
+  investmentDialog.value?.close()
+  deactivated = true
+})
+onActivated(() => {
+  assetsActive.value = true
+  if (!deactivated) return
+  deactivated = false
+  void load(investmentPage.value, investmentOrder.value, investmentQuery.value, investmentSize.value, true)
+})
 </script>
 
 <template>
@@ -588,8 +618,8 @@ onMounted(() => void load())
           </table></div>
           <PageControls v-if="investmentDetails" :page="investmentDetails.history_page ?? 1" :size="investmentHistorySize" :pages="investmentDetails.history_pages" :busy="investmentHistoryBusy" @change="loadInvestmentDetails" />
         </section>
-        <StockMonitor ref="stockMonitor" v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
-          :active="investmentOpen && investmentTab === 'stocks'" :details-active="investmentOpen" />
+        <StockMonitor v-if="stockVisited" ref="stockMonitor" v-show="investmentTab === 'stocks'" :key="stockScope" :overview="investmentDetails ?? investments" :scope="stockScope"
+          :active="assetsActive && investmentOpen && investmentTab === 'stocks'" :details-active="assetsActive && investmentOpen" />
       </dialog>
     </template>
 

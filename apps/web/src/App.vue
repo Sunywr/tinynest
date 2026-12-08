@@ -52,7 +52,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="!booted || !route.name || shouldOpenBills" class="boot-splash" role="status" aria-live="polite">
+  <div v-if="(!booted && !onPublicRoute) || !route.name || shouldOpenBills" class="boot-splash" role="status" aria-live="polite">
     <img src="/icons/icon-192.png" alt="" />
     <p>正在打开小家…</p>
   </div>
@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
     <component :is="Component" :class="{ 'app-enter': authed }" />
   </router-view>
 
-  <div v-else-if="hasHousehold" class="app-shell app-enter">
+  <div v-else-if="hasHousehold" :key="notificationScope" class="app-shell app-enter">
     <div v-if="authed" class="app-notifications">
       <NotificationCenter :key="notificationScope" :scope="notificationScope" />
     </div>
@@ -70,7 +70,9 @@ onBeforeUnmount(() => {
     <main class="app-main">
       <router-view v-slot="{ Component, route: current }">
         <SurfaceTransition name="view" mode="out-in">
-          <component :is="Component" :key="current.path" />
+          <KeepAlive :include="['BillsView', 'ChartsView', 'SpendingStructureView', 'AssetsView', 'MeView']">
+            <component :is="Component" :key="current.path" />
+          </KeepAlive>
         </SurfaceTransition>
       </router-view>
     </main>
@@ -120,6 +122,11 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .app-notifications > :deep(*) { pointer-events: auto; }
+@media (max-width: 1023px) {
+  :global(html) {
+    scroll-padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);
+  }
+}
 .app-main {
   padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px);
   min-height: 100dvh;

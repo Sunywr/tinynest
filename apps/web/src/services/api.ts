@@ -6,17 +6,59 @@ import { beginRequest } from './interactionFeedback'
 
 const BASE = '/api/v1'
 let csrfToken = ''
+let readGeneration = 0
 const pendingWrites = new Map<string, Promise<unknown>>()
+const pendingReads = new Map<string, Promise<unknown>>()
+const readCache = new Map<string, { value: unknown; expiresAt: number }>()
 const warmedHoldingPages = new Map<string, { pending: Promise<HoldingOperations>; expiresAt: number }>()
 const holdingWarmLifetime = 15_000
 const holdingWarmLimit = 12
 
 export function setCSRFToken(token: string) {
-  if (token !== csrfToken) warmedHoldingPages.clear()
+  if (token !== csrfToken) {
+    warmedHoldingPages.clear()
+    clearReadCache()
+  }
   csrfToken = token
 }
 export function getCSRFToken() {
   return csrfToken
+}
+
+export function peekReadCache<T>(path: string): T | undefined {
+  const entry = readCache.get(path)
+  if (!entry) return undefined
+  if (entry.expiresAt <= Date.now()) {
+    readCache.delete(path)
+    return undefined
+  }
+  return entry.value as T
+}
+
+export function clearReadCache(...prefixes: string[]) {
+  readGeneration++
+  pendingReads.clear()
+  if (!prefixes.length) {
+    readCache.clear()
+    return
+  }
+  for (const key of readCache.keys()) {
+    if (prefixes.some(prefix => key.startsWith(prefix))) readCache.delete(key)
+  }
+}
+
+function invalidateAfterMutation(path: string) {
+  if (path.startsWith('/categories')) clearReadCache('/categories')
+  else if (path.startsWith('/project-budgets')) clearReadCache('/project-budgets')
+  else if (path.startsWith('/accounts') || path.startsWith('/transactions') ||
+      path.startsWith('/investment-') || path.startsWith('/properties') ||
+      path.startsWith('/credit-statement')) {
+    clearReadCache('/accounts', '/credit-statements', '/project-budgets')
+  }
+  pendingReads.clear()
+  if (typeof window !== 'undefined' && !path.startsWith('/auth/')) {
+    window.dispatchEvent(new CustomEvent('tinynest:data-mutated', { detail: { path } }))
+  }
 }
 
 export type CaptchaProof = { id: string; answer: string }
@@ -30,6 +72,20 @@ export class ApiError extends Error {
 
 export async function request<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const method = (init.method || 'GET').toUpperCase()
+  if (method === 'GET' && Object.keys(init).length === 0 && path !== '/auth/captcha') {
+    const readKey = `${csrfToken}:${path}`
+    const inFlight = pendingReads.get(readKey)
+    if (inFlight) return inFlight as Promise<T>
+    const complete = beginRequest()
+    const pending = performRequest<T>(path, init)
+    pendingReads.set(readKey, pending)
+    try {
+      return await pending
+    } finally {
+      if (pendingReads.get(readKey) === pending) pendingReads.delete(readKey)
+      complete()
+    }
+  }
   const key = method !== 'GET' && (init.body == null || typeof init.body === 'string')
     ? JSON.stringify([csrfToken, method, path, init.body ?? ''])
     : null
@@ -47,6 +103,8 @@ export async function request<T = any>(path: string, init: RequestInit = {}): Pr
 }
 
 async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
+  const generation = readGeneration
+  const requestToken = csrfToken
   const method = (init.method || 'GET').toUpperCase()
   const headers: Record<string, string> = { ...((init.headers as Record<string, string>) || {}) }
   if (init.body) headers['Content-Type'] = 'application/json'
@@ -72,7 +130,7 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
   if (!res.ok) {
     // A 401 on a protected endpoint means the session expired mid-flight.
     // Authentication endpoints are excluded so a failed login never triggers it.
-    if (res.status === 401 && (!path.startsWith('/auth/') || path === '/auth/me' || path.startsWith('/auth/me/'))) {
+    if (res.status === 401 && requestToken === csrfToken && (!path.startsWith('/auth/') || path === '/auth/me' || path.startsWith('/auth/me/'))) {
       window.dispatchEvent(new CustomEvent('tinynest:session-expired'))
     }
     const message = res.status === 504 && method === 'GET'
@@ -80,9 +138,14 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
       : `请求失败 (${res.status})`
     throw new ApiError(data?.error?.code || 'http_error', hideLegacyName(data?.error?.message || message), res.status)
   }
-  if (method !== 'GET' && (path.startsWith('/investment-operations') ||
-      path.startsWith('/investment-holdings/') || path.startsWith('/investment-accounts/'))) {
-    warmedHoldingPages.clear()
+  if (method !== 'GET') {
+    if (path.startsWith('/investment-operations') ||
+        path.startsWith('/investment-holdings/') || path.startsWith('/investment-accounts/')) {
+      warmedHoldingPages.clear()
+    }
+    invalidateAfterMutation(path)
+  } else if (generation === readGeneration && (path === '/categories' || path === '/accounts' || path === '/project-budgets')) {
+    readCache.set(path, { value: data, expiresAt: Date.now() + 60_000 })
   }
   return data as T
 }
@@ -577,6 +640,7 @@ export type TransactionQuery = {
   from?: string
   to?: string
   type?: string
+  status?: string
   category_id?: string
   account_id?: string
   q?: string

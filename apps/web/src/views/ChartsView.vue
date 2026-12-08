@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import CategoryTile from '../components/CategoryTile.vue'
 import DonutChart from '../components/DonutChart.vue'
@@ -88,11 +88,11 @@ function kindShare(value: number): number {
   return investmentTotalMinor.value > 0 ? Math.round((value / investmentTotalMinor.value) * 10000) : 0
 }
 
-async function load(target = requested) {
+async function load(target = requested, silent = false) {
   if (investmentView.value) return
   requested = target
   const token = ++requestId
-  loading.value = true
+  if (!silent) loading.value = true
   error.value = ''
   try {
     const [from, to] = target.period === 'month' ? monthRange(target.month) : target.period === 'year' ? yearRange(target.year) : [target.from, target.to]
@@ -108,22 +108,22 @@ async function load(target = requested) {
     summary.value = summaryResult
     ranking.value = rankingResult.items
   } catch (e) {
-    if (token === requestId) error.value = e instanceof Error ? e.message : '图表数据加载失败'
+    if (token === requestId && !silent) error.value = e instanceof Error ? e.message : '图表数据加载失败'
   } finally {
     if (token === requestId) loading.value = false
   }
 }
 
-async function loadInvestments() {
+async function loadInvestments(silent = false) {
   const token = ++investmentRequestId
-  investmentLoading.value = true
+  if (!silent) investmentLoading.value = true
   investmentError.value = ''
   try {
     const body = await api.investments(1)
     if (token !== investmentRequestId) return
     investments.value = body.investments
   } catch (e) {
-    if (token === investmentRequestId) investmentError.value = e instanceof Error ? e.message : '投资收益加载失败'
+    if (token === investmentRequestId && !silent) investmentError.value = e instanceof Error ? e.message : '投资收益加载失败'
   } finally {
     if (token === investmentRequestId) investmentLoading.value = false
   }
@@ -154,7 +154,19 @@ function setPeriod(next: 'month' | 'year' | 'range') {
   void load({ ...requested, period: next, from: rangeFrom.value, to: rangeTo.value })
 }
 
-onMounted(() => void load())
+let deactivated = false
+onMounted(() => {
+  void load()
+})
+onDeactivated(() => {
+  deactivated = true
+})
+onActivated(() => {
+  if (!deactivated) return
+  deactivated = false
+  if (investmentView.value) void loadInvestments(true)
+  else void load(requested, true)
+})
 </script>
 
 <template>
@@ -203,7 +215,7 @@ onMounted(() => void load())
     </p>
     <p v-if="investmentView && investmentError" class="inline-error" role="alert">
       {{ investmentError }}
-      <button type="button" class="error-retry" @click="loadInvestments">重试</button>
+      <button type="button" class="error-retry" @click="loadInvestments()">重试</button>
     </p>
     <AppSkeleton v-if="!investmentView && loading && !summary" variant="chart" />
     <AppSkeleton v-if="investmentView && investmentLoading" variant="chart" />

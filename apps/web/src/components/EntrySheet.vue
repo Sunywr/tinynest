@@ -2,8 +2,6 @@
 import SurfaceTransition from "./SurfaceTransition.vue"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
-import { ElInputTag } from 'element-plus'
-import 'element-plus/es/components/input-tag/style/css'
 import { request } from '../services/api'
 import AmountKeypad from './AmountKeypad.vue'
 import CategoryEditor from './CategoryEditor.vue'
@@ -45,8 +43,7 @@ const {
 } = form
 const hasMultipleMembers = form.session.hasMultipleMembers
 const tagPattern = /(?:^|\s)[#＃]([\p{L}\p{M}\p{N}_-]+)/gu
-const tagField = ref<InstanceType<typeof ElInputTag> | null>(null)
-const tagFieldKey = ref(0)
+const tagField = ref<HTMLInputElement | null>(null)
 const tagDraft = ref('')
 const tagError = ref('')
 const tagSearchError = ref(false)
@@ -118,14 +115,13 @@ function selectTag(tag: string) {
   if (!setTags([...noteTags.value, tag])) return
   tagDraft.value = ''
   cancelTagSearch()
-  tagFieldKey.value++
   void nextTick(() => tagField.value?.focus())
 }
 
-function onTagUpdate(tags: string[] = []) {
-  const adding = tags.length > noteTags.value.length
-  if (setTags(tags) && adding) tagDraft.value = ''
-  cancelTagSearch()
+function onTagEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  if (tagDraft.value.trim()) selectTag(tagDraft.value)
 }
 
 function saveEntry() {
@@ -252,10 +248,16 @@ onBeforeUnmount(() => {
           <div class="meta-row">
             <label class="meta-label" for="entry-tags">标签</label>
             <div class="meta-control tag-control" @keydown.enter.stop>
-              <ElInputTag :key="tagFieldKey" id="entry-tags" ref="tagField" :model-value="noteTags"
-                :disabled="saving" :save-on-blur="false" :maxlength="200"
-                placeholder="输入标签，按回车添加" @update:model-value="onTagUpdate"
-                @input="searchTags" @focus="searchTags(tagDraft)" />
+              <div class="tag-input">
+                <button v-for="tag in noteTags" :key="tag" type="button" :disabled="saving"
+                  :aria-label="`删除标签 ${tag}`" @click="setTags(noteTags.filter(value => value !== tag))">
+                  {{ tag }} <X :size="12" aria-hidden="true" />
+                </button>
+                <input id="entry-tags" ref="tagField" :value="tagDraft" :disabled="saving" maxlength="200"
+                  placeholder="输入标签，按回车添加"
+                  @input="searchTags(($event.target as HTMLInputElement).value)"
+                  @focus="searchTags(tagDraft)" @keydown.enter="onTagEnter" />
+              </div>
               <div v-if="availableTags.length" class="tag-options" aria-label="历史标签">
                 <button v-for="item in availableTags" :key="item.tag" type="button" :disabled="saving"
                   @mousedown.prevent @click="selectTag(item.tag)">{{ item.tag }} · {{ item.count }} 次</button>
@@ -309,12 +311,13 @@ onBeforeUnmount(() => {
 <style scoped>
 .tag-control {
   min-width: 0;
-  --el-color-primary: var(--primary-deep);
-  --el-border-color: var(--border);
-  --el-fill-color-blank: var(--card);
+
 }
+.tag-input { display: flex; flex-wrap: wrap; gap: .25rem; }
+.tag-input input { flex: 1; min-width: 9rem; }
+.tag-input button { display: inline-flex; align-items: center; gap: .25rem; }
 .tag-options { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
-.tag-options button {
+.tag-input button, .tag-options button {
   border: 1px solid var(--border);
   background: var(--bg);
   color: inherit;

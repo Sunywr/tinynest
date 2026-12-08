@@ -1,8 +1,7 @@
 ﻿<script setup lang="ts">
 import SurfaceTransition from "../components/SurfaceTransition.vue"
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { CalendarDays, ChevronLeft, ChevronRight, Search, X } from 'lucide-vue-next'
-import InvestmentEditor from '../components/InvestmentEditor.vue'
 import BudgetBar from '../components/BudgetBar.vue'
 import BudgetEditor from '../components/BudgetEditor.vue'
 import ConfirmSheet from '../components/ConfirmSheet.vue'
@@ -20,7 +19,9 @@ const session = useSession()
 const entry = useEntrySheet()
 const { toast, error: toastError } = useToast()
 
-const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
+type InvestmentEditorComponent = typeof import('../components/InvestmentEditor.vue')['default']
+const InvestmentEditor = shallowRef<InvestmentEditorComponent>()
+const investmentEditor = ref<InstanceType<InvestmentEditorComponent>>()
 const investmentData = ref<AccountsOverview>()
 const openingInvestment = ref(false)
 
@@ -28,11 +29,14 @@ async function openInvestment() {
   if (openingInvestment.value) return
   openingInvestment.value = true
   try {
-    investmentData.value = await api.accountsOverview()
+    const [data, editor] = await Promise.all([api.accountsOverview(), import('../components/InvestmentEditor.vue')])
+    investmentData.value = data
     if (!investmentData.value.investments.accounts.length) {
       toastError('请先在资产中准备投资账户')
       return
     }
+    InvestmentEditor.value = editor.default
+    await nextTick()
     investmentEditor.value?.edit()
   } catch (error) {
     toastError(error instanceof Error ? error.message : '投资账户加载失败')
@@ -112,10 +116,10 @@ async function loadDaily(target = requestedCalendarMonth) {
   }
 }
 
-async function load(target = requested) {
+async function load(target = requested, silent = false) {
   requested = target
   const token = ++requestId
-  loading.value = true
+  if (!silent) loading.value = true
   error.value = ''
   try {
     const keyword = query.value.trim()
@@ -124,7 +128,7 @@ async function load(target = requested) {
     const [monthly, budgetValue, list] = await Promise.allSettled([
       api.summary(...monthRange(target.month)),
       api.budget(target.month),
-      api.transactions({ from, to, q: keyword || undefined, category_id: category || undefined, limit: 100 }),
+      api.transactions({ from, to, status: 'posted', q: keyword || undefined, category_id: category || undefined, limit: 100 }),
     ])
     if (token !== requestId) return
     if (monthly.status === 'rejected') throw monthly.reason
@@ -139,7 +143,7 @@ async function load(target = requested) {
     items.value = list.value.items
     nextCursor.value = list.value.next_cursor
   } catch (e) {
-    if (token === requestId) error.value = e instanceof Error ? e.message : '流水加载失败'
+    if (token === requestId && !silent) error.value = e instanceof Error ? e.message : '流水加载失败'
   } finally {
     if (token === requestId) loading.value = false
   }
@@ -153,6 +157,7 @@ async function loadMore() {
     const list = await api.transactions({
       from: appliedQuery.value ? undefined : range.value[0],
       to: appliedQuery.value ? undefined : range.value[1],
+      status: 'posted',
       q: appliedQuery.value || undefined,
       category_id: appliedCategoryId.value || undefined,
       limit: 100, cursor: nextCursor.value,
@@ -304,13 +309,30 @@ watch(categoryId, () => {
   window.clearTimeout(searchTimer)
   void load()
 })
+let deactivated = false
+let lastSavedTick = entry.savedTick.value
+
 watch(entry.savedTick, () => {
-  if (entry.savedTick.value) void load()
+  if (entry.savedTick.value && entry.savedTick.value !== lastSavedTick) {
+    lastSavedTick = entry.savedTick.value
+    void load(requested, true)
+  }
 })
 
 onMounted(() => {
   void load()
   void loadCategories()
+})
+onDeactivated(() => {
+  deactivated = true
+})
+onActivated(() => {
+  if (!deactivated) return
+  deactivated = false
+  if (entry.savedTick.value !== lastSavedTick) {
+    lastSavedTick = entry.savedTick.value
+  }
+  void load(requested, true)
 })
 onBeforeUnmount(() => {
   window.clearTimeout(searchTimer)
@@ -376,7 +398,7 @@ onBeforeUnmount(() => {
       </select>
       <button v-if="categoryError" type="button" class="btn-quiet" @click="loadCategories">分类加载失败，重试</button>
       <button v-if="canWrite" type="button" class="btn-quiet" :disabled="openingInvestment" @click="openInvestment">建仓</button>
-      <InvestmentEditor ref="investmentEditor" :accounts="investmentData?.investments.accounts"
+      <component :is="InvestmentEditor" v-if="InvestmentEditor" ref="investmentEditor" :accounts="investmentData?.investments.accounts"
         :cash-accounts="investmentData?.items.filter(account => account.kind === 'cash' && account.status === 'active') ?? []"
         @saved="toast('建仓已保存')" />
       <button v-if="canWrite" type="button" class="quick-add" @click="openCreate">＋ 记一笔</button>

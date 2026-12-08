@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { Bell, Trash2, X } from 'lucide-vue-next'
-import { useRoute } from 'vue-router'
 import { api, type AccountsOverview, type CardStatement } from '../services/api'
 import { formatMinor } from '../services/format'
 
 const props = defineProps<{ scope: string }>()
-const route = useRoute()
 const dialog = ref<HTMLDialogElement>()
 const pushSettingsOpen = ref(false)
 const InvestmentPushSettings = defineAsyncComponent(() => import('./InvestmentPushSettings.vue'))
@@ -91,37 +89,50 @@ function dismiss(items: Notice[]) {
   try { localStorage.setItem(dismissedKey, JSON.stringify([...next])) }
   catch { /* Keep the current session's cleared state. */ }
 }
-async function refresh() {
+const refreshCooldownMs = 60_000
+let lastFetchedAt = 0
+
+async function refresh(force = false) {
   syncStock()
   if (loading.value || document.hidden) return
+  if (!force && lastFetchedAt && Date.now() - lastFetchedAt < refreshCooldownMs) return
   loading.value = true
   try {
     const [overview, bills] = await Promise.allSettled([api.accountsOverview(), api.cardStatements()])
     if (overview.status === 'fulfilled') data.value = overview.value
     if (bills.status === 'fulfilled') statements.value = bills.value.items
     failed.value = overview.status === 'rejected' || bills.status === 'rejected'
+    if (!failed.value) lastFetchedAt = Date.now()
   } finally { loading.value = false }
 }
 function open() {
   pushSettingsOpen.value = true
   dialog.value?.showModal()
-  void refresh()
+  void refresh(true)
+}
+function onVisibility() {
+  if (!document.hidden) void refresh(false)
+}
+function onDataMutated() {
+  lastFetchedAt = 0
+  if (dialog.value?.open) void refresh(true)
 }
 let timer: number
 onMounted(() => {
-  void refresh()
-  timer = window.setInterval(refresh, 5 * 60 * 1000)
-  document.addEventListener('visibilitychange', refresh)
+  void refresh(true)
+  timer = window.setInterval(() => void refresh(false), 5 * 60 * 1000)
+  document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('storage', syncStorage)
   window.addEventListener('tinynest:stock-study', syncStock)
+  window.addEventListener('tinynest:data-mutated', onDataMutated)
 })
 onUnmounted(() => {
   window.clearInterval(timer)
-  document.removeEventListener('visibilitychange', refresh)
+  document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('storage', syncStorage)
   window.removeEventListener('tinynest:stock-study', syncStock)
+  window.removeEventListener('tinynest:data-mutated', onDataMutated)
 })
-watch(() => route.path, refresh)
 </script>
 
 <template>
@@ -140,7 +151,7 @@ watch(() => route.path, refresh)
       </header>
       <InvestmentPushSettings v-if="pushSettingsOpen" />
       <button v-if="readNotices.length" type="button" class="btn-quiet clear-read" @click="dismiss(readNotices)">清理已读</button>
-      <p v-if="failed" role="status">部分提醒更新失败。<button class="btn-quiet" @click="refresh">重试</button></p>
+      <p v-if="failed" role="status">部分提醒更新失败。<button class="btn-quiet" @click="refresh(true)">重试</button></p>
       <p v-else-if="loading && !data" role="status">正在更新提醒…</p>
       <p v-else-if="!notices.length">暂无提醒</p>
       <ul v-if="notices.length">
