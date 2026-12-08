@@ -3323,3 +3323,25 @@ test('spending structure has a primary tab, compares both periods, and persists 
   expect(saved.ok()).toBeTruthy()
   expect(saved.request().postDataJSON().note).toBe('#周末出行 #测试新标签')
 })
+
+test('信用卡账户以记账风格显示银行和平台标识', async ({ page }) => {
+  const csrf = await signIn(page)
+  const names = ['京东白条', '招商银行信用卡', '美团月付', '抖音月付', '支付宝花呗', '自定义信用卡']
+  for (const name of names) {
+    const created = await page.request.post('/api/v1/accounts', {
+      data: { kind: 'credit', name },
+      headers: writeHeaders(csrf),
+    })
+    expect(created.ok()).toBeTruthy()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/assets')
+  await page.getByRole('button', { name: '查看信用卡债务详情' }).click()
+  const dialog = page.getByRole('dialog', { name: '信用卡债务详情' })
+  for (const name of names) {
+    const account = dialog.getByRole('button', { name, exact: true })
+    await expect(account.locator('.flat-mark')).toBeVisible()
+    await expect(account.locator('img')).toHaveCount(0)
+  }
+  await expect(dialog.getByRole('button', { name: '京东白条', exact: true }).locator('.flat-mark')).toHaveText('京东')
+})

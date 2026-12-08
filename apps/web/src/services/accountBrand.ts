@@ -36,6 +36,7 @@ const brands: Record<string, string> = {
   hkbea: '东亚银行',
   alipay: '支付宝 花呗 余额宝 借呗',
   wechat: '微信 零钱通 微粒贷',
+  jd: '京东 京东白条 白条',
   douyin: '抖音',
   meituan: '美团',
   eastmoney: '东方财富 eastmoney',
@@ -48,11 +49,11 @@ const aliases = Object.entries(brands).flatMap(([brand, names]) =>
 const standaloneMarks = new Set(['spdb', 'ceb', 'cmb', 'citic', 'ccb', 'abc', 'icbc', 'comm', 'gdb', 'boc'])
 
 export const creditBrandOptions = [
-  ...standaloneMarks, 'shrcb', 'alipay', 'wechat', 'meituan', 'douyin',
+  ...standaloneMarks, 'shrcb', 'alipay', 'wechat', 'meituan', 'douyin', 'jd',
 ].map(id => ({ id, name: brands[id].split(' ')[0] }))
 
 export function accountBrandArtwork(brand: string | undefined): string | undefined {
-  if (!brand || !Object.hasOwn(brands, brand)) return
+  if (!brand || brand === 'jd' || !Object.hasOwn(brands, brand)) return
   return standaloneMarks.has(brand) ? brand + '-mark' : brand
 }
 
@@ -64,4 +65,10 @@ export function accountBrand(...fields: (string | null | undefined)[]): string |
     const match = aliases.find(alias => name.includes(alias.name))
     if (match) return match.brand
   }
+}
+
+export function accountBrandLabel(brand: string | undefined): string {
+  if (!brand || !Object.hasOwn(brands, brand)) return ''
+  if (brand === 'alipay') return '支'
+  return brands[brand].split(' ')[0].slice(0, 2)
 }
