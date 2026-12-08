@@ -3344,6 +3344,9 @@ test('信用卡账户以记账风格显示银行和平台标识', async ({ page 
     await expect(account.locator('img')).toHaveCount(0)
   }
   const mark = (name: string) => dialog.getByRole('button', { name, exact: true }).locator('.flat-mark')
+  await expect(mark('招商银行信用卡').locator('svg')).toHaveCSS('width', '28px')
+  await expect(mark('招商银行信用卡').locator('svg')).toHaveCSS('height', '28px')
+  await expect(mark('京东白条').locator('.brand-label')).toHaveCSS('font-size', '14px')
   await expect(mark('京东白条')).toHaveText('京东')
   await expect(mark('京东白条')).toHaveCSS('color', 'rgb(183, 31, 48)')
   await expect(mark('支付宝花呗')).toHaveCSS('color', 'rgb(0, 92, 176)')
