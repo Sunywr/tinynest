@@ -61,6 +61,10 @@ func parseInvestmentReceipt(raw string) (investmentReceipt, bool) {
 		out.Action = "dividend"
 		out.Name = capture(`交易产品\s*([^\n]+(?:\s+联接[A-Z])?)`)
 		out.Name = strings.ReplaceAll(out.Name, "\n", "")
+		// The bank prints the full fund name, while holdings may use a custom name.
+		if strings.EqualFold(out.Name, "华泰柏瑞中证红利低波ETF联接A") {
+			out.Code = "007466"
+		}
 		out.Amount = capture(`(?:^|\n)` + receiptMoney + `元(?:\n|$)`)
 		out.On = capture(`确认日期\s*` + receiptDate)
 		out.Fee = capture(`确认费用\s*` + receiptMoney)

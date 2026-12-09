@@ -9,7 +9,7 @@ func TestParseInvestmentReceipt(t *testing.T) {
 	}{
 		{"理财(654321\n\nA)\n赎回成功，赎回金额29,997.06元于12月08日到账\n赎回日期 2026-12-04\n确认份额 29,339.85份\n手 绩 费 0.00元\n到账日期 2026-12-08", investmentReceipt{Action: "sell", Code: "654321A", Amount: "29997.06", Quantity: "29339.85", Fee: "0.00", On: "2026-12-08"}},
 		{"理财(654322A)\n赎回成功，赎回金额20,015.81元于12月09日到账\n确认份额\n\n19,760.89份\n手续费\n0.00元\n赎回资金到账\n\n2026-12-09", investmentReceipt{Action: "sell", Code: "654322A", Amount: "20015.81", Quantity: "19760.89", Fee: "0.00", On: "2026-12-09"}},
-		{"基金交易详情\n26.32 元\n状态 成功\n币种 人民币\n确认份额 0.00\n确认费用 0.00\n确认日期 2026-12-09\n交易产品 示例ETF\n联接A\n委托类型 红利", investmentReceipt{Action: "dividend", Name: "示例ETF联接A", Amount: "26.32", Fee: "0.00", On: "2026-12-09"}},
+		{"基金交易详情\n26.32 元\n状态 成功\n币种 人民币\n确认份额 0.00\n确认费用 0.00\n确认日期 2026-12-09\n交易产品 华泰柏瑞中证红利低波ETF\n联接A\n委托类型 红利", investmentReceipt{Action: "dividend", Code: "007466", Name: "华泰柏瑞中证红利低波ETF联接A", Amount: "26.32", Fee: "0.00", On: "2026-12-09"}},
 		{"理财(654321A)\n赎回申请\n赎回金额29,997.06元\n确认份额 29,339.85份\n手续费 0.00元\n到账日期 2026-12-08", investmentReceipt{}},
 	}
 	for _, test := range tests {
