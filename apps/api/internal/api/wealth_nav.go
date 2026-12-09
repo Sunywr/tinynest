@@ -31,6 +31,10 @@ var (
 )
 
 func (a *API) handleWealthNAV(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("view") == "catalog" {
+		a.handleCmbWealthCatalog(w, r)
+		return
+	}
 	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
 	institution := r.URL.Query().Get("institution")
 	if !wealthCode.MatchString(code) ||

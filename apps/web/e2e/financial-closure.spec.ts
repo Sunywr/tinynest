@@ -3368,10 +3368,24 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
   await page.getByRole('button', { name: '查看投资详情' }).click()
   await page.getByRole('button', { name: '稳健理财', exact: true }).click()
   const screen = page.getByRole('region', { name: '稳健理财' })
+  await page.route('**/api/v1/investment-wealth-nav?view=catalog*', route => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('q') === '连接失败') return route.fulfill({ status: 502, json: {} })
+    return route.fulfill({ json: { items: [], partial: false } })
+  })
+  const lookup = screen.getByLabel('招行产品名称或代码')
+  await lookup.fill('连接失败')
+  await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
+  await expect(screen.getByRole('alert')).toContainText('查询失败')
+  await lookup.fill('无匹配产品')
+  await expect(async () => {
+    await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
+    await expect(screen.getByText('本次查询没有符合风险和基准区间的开放产品。')).toBeVisible({ timeout: 500 })
+  }).toPass()
   await screen.getByLabel('本人测评允许的最高风险').selectOption('2')
   await screen.getByText('录入已核验的产品').click()
   async function add(name: string, days: number, lower: string, risk: string) {
-    await screen.getByLabel('产品名称').fill(name)
+    await screen.getByLabel('产品名称', { exact: true }).fill(name)
     await screen.getByLabel('产品代码').fill(name)
     await screen.getByLabel('发行机构').fill('测试机构')
     await screen.getByLabel('招行风险等级').selectOption(risk)
@@ -3397,5 +3411,5 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
   await expect(results.first()).toContainText('三十天候选')
   await screen.getByLabel('用钱日期').fill('2030-01-08')
   await expect(results).toHaveCount(0)
-  await expect(screen.getByRole('status')).toContainText('没有符合当前条件')
+  await expect(screen.getByText('没有符合当前条件的产品。', { exact: true })).toBeVisible()
 })

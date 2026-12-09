@@ -373,6 +373,7 @@
 ## 理财建仓净值
 
 - `GET /api/v1/investment-wealth-nav?institution=fund&code=000001` 需要登录及家庭身份。机构参数支持 `fund`（公募基金）、`cmb`（招商银行／招银理财）、`bocomm`（交通银行／交银理财）和 `other`（招商银行理财平台代销）。返回 `price_micros`、净值日期 `date` 和来源 `source`。无匹配净值返回 404，数据源故障返回 502。
+- `GET /api/v1/investment-wealth-nav?view=catalog&q=产品名称或代码&risk=R2` 查询招行公开目录。支持 `R1` 与 `R2`，仅返回人民币、公募、开放中且数值型业绩比较基准完全落入 2.50%–4.00% 的产品。返回 `items` 与 `partial`，`partial=true` 表示仅筛查前 50 条。候选持有期和到账规则待核验。数据源故障返回 502。
 - `POST /api/v1/investment-operations` 的理财建仓可传 `trade_fee_rate_ppm`（百万分率，整数，0 表示免手续费）和 `valuation_price_micros`（初始估值净值）。自定义费率同时应用于建仓和后续交易。成交金额与份额仍由表单提交，净值用于市场估值。
 
 ## 投资流水和月度盈亏

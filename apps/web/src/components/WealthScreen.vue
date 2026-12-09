@@ -1,7 +1,39 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { request } from '../services/api'
 
 const source = 'https://finprod.paas.cmbchina.com/'
+interface CatalogProduct {
+  code: string
+  name: string
+  orgName: string
+  risk: string
+  zbasPrf: string
+  buynfq: string
+}
+
+const query = ref('')
+const queryRisk = ref('R2')
+const catalog = ref<{ items: CatalogProduct[]; partial: boolean }>()
+const queryBusy = ref(false)
+const queryFailed = ref(false)
+
+async function searchCatalog() {
+  const keyword = query.value.trim()
+  if (!keyword || queryBusy.value) return
+  queryBusy.value = true
+  queryFailed.value = false
+  catalog.value = undefined
+  try {
+    const params = new URLSearchParams({ view: 'catalog', q: keyword, risk: queryRisk.value })
+    catalog.value = await request<{ items: CatalogProduct[]; partial: boolean }>('/investment-wealth-nav?' + params)
+  } catch {
+    queryFailed.value = true
+  } finally {
+    queryBusy.value = false
+  }
+}
+
 const riskLimit = ref(0)
 const needBy = ref('')
 const amount = ref<number | ''>('')
@@ -98,6 +130,27 @@ function addProduct() {
       </li>
     </ul>
     <a :href="source" target="_blank" rel="noopener noreferrer">查询招行官方产品</a>
+    <form @submit.prevent="searchCatalog">
+      <div class="fields">
+        <label>招行产品名称或代码 <input v-model="query" required maxlength="80" :disabled="queryBusy" /></label>
+        <label>查询风险等级
+          <select v-model="queryRisk" :disabled="queryBusy"><option value="R1">PR1</option><option value="R2">PR2</option></select>
+        </label>
+      </div>
+      <button type="submit" class="btn-quiet" :disabled="queryBusy">{{ queryBusy ? '查询中…' : '查询招行产品' }}</button>
+      <p v-if="queryFailed" role="alert">招行产品查询失败，请稍后重试。</p>
+      <template v-if="catalog">
+        <p v-if="catalog.partial" role="status">仅已检查前 50 条，请缩小查询范围。</p>
+        <p v-else-if="!catalog.items.length" role="status">本次查询没有符合风险和基准区间的开放产品。</p>
+        <ul v-if="catalog.items.length" class="results" aria-label="待核验产品">
+          <li v-for="item in catalog.items" :key="item.code">
+            <strong>{{ item.name }}</strong>
+            <div>{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ item.buynfq }} 元起购</div>
+            <div>业绩比较基准 {{ item.zbasPrf }} · 持有期和到账规则待核验</div>
+          </li>
+        </ul>
+      </template>
+    </form>
     <details>
       <summary>录入已核验的产品</summary>
       <form @submit.prevent="addProduct">
