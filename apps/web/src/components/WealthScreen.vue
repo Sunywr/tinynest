@@ -47,6 +47,34 @@ const upper = ref<number | ''>('')
 const days = ref<number | ''>('')
 const arrival = ref('')
 const verified = ref(false)
+const entry = ref<HTMLDetailsElement>()
+const officialPage = ref('')
+
+function catalogDetails(item: CatalogProduct) {
+  const params = new URLSearchParams({ code: item.code })
+  return 'https://cfweb.paas.cmbchina.com/personal/productdetail?' + params
+}
+
+function prepareVerification(item: CatalogProduct) {
+  const basis = item.zbasPrf.trim().match(/^(\d+(?:\.\d{1,2})?)\s*%(?:\s*[-–~～]\s*(\d+(?:\.\d{1,2})?)\s*%)?$/)
+  name.value = item.name
+  code.value = item.code
+  issuer.value = item.orgName
+  risk.value = item.risk === 'R1' ? 1 : 2
+  lower.value = basis ? Number(basis[1]) : ''
+  upper.value = basis ? Number(basis[2] ?? basis[1]) : ''
+  const rawMinimum = item.buynfq.trim()
+  minimum.value = /^\d+(?:\.\d{1,2})?$/.test(rawMinimum) ? Number(rawMinimum) : ''
+  days.value = ''
+  arrival.value = ''
+  verified.value = false
+  error.value = ''
+  officialPage.value = catalogDetails(item)
+  if (entry.value) {
+    entry.value.open = true
+    entry.value.querySelector('summary')?.focus()
+  }
+}
 
 interface Product {
   name: string
@@ -58,6 +86,7 @@ interface Product {
   days: number
   arrival: string
   minimumMinor: number
+  officialPage: string
 }
 
 const products = ref<Product[]>([])
@@ -101,6 +130,7 @@ function addProduct() {
     name: name.value.trim(), code: code.value.trim(), issuer: issuer.value.trim(), risk: risk.value,
     lower: Math.round(lower.value * 100), upper: Math.round(upper.value * 100),
     days: days.value, arrival: arrival.value, minimumMinor: Math.round(minimum.value * 100),
+    officialPage: officialPage.value,
   }
   products.value = [...products.value.filter(item => item.code !== product.code), product]
   verified.value = false
@@ -127,6 +157,7 @@ function addProduct() {
         <div>{{ item.issuer }} · {{ item.code }} · PR{{ item.risk }} · {{ (item.minimumMinor / 100).toFixed(2) }} 元起购</div>
         <div>{{ item.days }} 天持有 · 期限 {{ score(item.days) }} 分 · 普通赎回预计 {{ item.arrival }} 到账</div>
         <div>年化业绩比较基准 {{ (item.lower / 100).toFixed(2) }}%–{{ (item.upper / 100).toFixed(2) }}%</div>
+        <a v-if="item.officialPage" :href="item.officialPage" target="_blank" rel="noopener noreferrer">查看产品公告</a>
       </li>
     </ul>
     <a :href="source" target="_blank" rel="noopener noreferrer">查询招行官方产品</a>
@@ -147,17 +178,19 @@ function addProduct() {
             <strong>{{ item.name }}</strong>
             <div>{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ item.buynfq }} 元起购</div>
             <div>业绩比较基准 {{ item.zbasPrf }} · 持有期和到账规则待核验</div>
+            <button type="button" class="btn-quiet" @click="prepareVerification(item)">核验条款</button>
           </li>
         </ul>
       </template>
     </form>
-    <details>
+    <details ref="entry">
       <summary>录入已核验的产品</summary>
       <form @submit.prevent="addProduct">
         <p>仅在本次页面保留。根据普通赎回规则填写预计到账日，计入开放窗口、确认时滞及节假日。</p>
+        <a v-if="officialPage" :href="officialPage" target="_blank" rel="noopener noreferrer">打开招行产品公告及说明书</a>
         <div class="fields">
           <label>产品名称 <input v-model="name" required maxlength="120" /></label>
-          <label>产品代码 <input v-model="code" required maxlength="40" /></label>
+          <label>产品代码 <input v-model="code" required maxlength="64" @input="officialPage = ''" /></label>
           <label>发行机构 <input v-model="issuer" required maxlength="80" /></label>
           <label>招行风险等级 <select v-model.number="risk"><option :value="1">PR1</option><option :value="2">PR2</option></select></label>
           <label>年化基准下限（%） <input v-model.number="lower" required type="number" step="0.01" /></label>

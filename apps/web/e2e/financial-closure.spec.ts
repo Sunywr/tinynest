@@ -3371,6 +3371,10 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
   await page.route('**/api/v1/investment-wealth-nav?view=catalog*', route => {
     const query = new URL(route.request().url()).searchParams
     if (query.get('q') === '连接失败') return route.fulfill({ status: 502, json: {} })
+    if (query.get('q') === 'CAT001') return route.fulfill({ json: {
+      items: [{ code: 'CAT001', name: '目录待核验品', orgName: '测试机构', risk: 'R2', zbasPrf: '2.50%–4.00%', buynfq: '100' }],
+      partial: false,
+    } })
     return route.fulfill({ json: { items: [], partial: false } })
   })
   const lookup = screen.getByLabel('招行产品名称或代码')
@@ -3383,7 +3387,17 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
     await expect(screen.getByText('本次查询没有符合风险和基准区间的开放产品。')).toBeVisible({ timeout: 500 })
   }).toPass()
   await screen.getByLabel('本人测评允许的最高风险').selectOption('2')
-  await screen.getByText('录入已核验的产品').click()
+  await lookup.fill('CAT001')
+  await expect(async () => {
+    await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
+    await expect(screen.getByText('目录待核验品', { exact: true })).toBeVisible({ timeout: 500 })
+  }).toPass()
+  await expect(screen.getByRole('list', { name: '筛选结果' })).toHaveCount(0)
+  await screen.getByRole('button', { name: '核验条款' }).click()
+  await expect(screen.getByLabel('产品代码', { exact: true })).toHaveValue('CAT001')
+  await expect(screen.getByLabel('年化基准下限（%）')).toHaveValue('2.5')
+  await expect(screen.getByLabel('最短持有天数')).toHaveValue('')
+  await expect(screen.getByRole('link', { name: '打开招行产品公告及说明书' })).toHaveAttribute('href', /productdetail\?code=CAT001$/)
   async function add(name: string, days: number, lower: string, risk: string) {
     await screen.getByLabel('产品名称', { exact: true }).fill(name)
     await screen.getByLabel('产品代码').fill(name)
