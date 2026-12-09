@@ -416,3 +416,9 @@
 - `DELETE /investment-operations/{id}` 在同一事务内删除一条本地操作：按操作类型还原持仓份额、净成本、累计股息与券商现金，冲正主分录与手续费分录（迁移 `025` 记录 `fee_entry_id` / `fee_transaction_id`，更早的操作按遗留规则找回），并复位对应分红提醒。非最新操作、已冲正、手续费结构缺失或遗留结构不满足时统一返回 409 `investment_conflict`，消息分别对应 `investment_operation_not_latest` / `investment_operation_reversed` / `investment_operation_fee` / `investment_operation_legacy`；跨家庭 ID 返回 404。
 - `GET /accounts?include=investments` 支持 `investment_q`：按持仓名称、代码或投资账户名做大小写不敏感过滤，`investment_page` / `investment_history_page` / `investment_order` 照常生效；搜索词去空格后超过 50 个字符返回 400 `invalid_request`「投资搜索词过长」。
 - 证券/理财名称搜索建议复用 `GET /stock-market` 同源代理，新增允许上游 `https://searchapi.eastmoney.com/api/suggest/get`：只接受恰好 `input`、`type=14`、`token`、`count` 四个参数，`input` 限 1–20 个汉字/字母/数字或 `.*_-`，`count` 限 1–10；其余来源与多余参数一律 400 `invalid_market_source`。
+
+### 家庭资产配置
+
+- `GET /api/v1/asset-allocation` 返回当前家庭的 `{ settings, revision }`。未保存时为 `{ "settings": null, "revision": 0 }`。
+- `PUT /api/v1/asset-allocation` 接收相同结构，保存分类、目标比例、偏离阈值及手填资产。请求携带读取到的版本，保存成功后版本递增。版本已变化时返回 `409 allocation_conflict`。只读成员只能读取。
+- 原先有浏览器本地配置的成员首次打开资产页时，若家庭尚未保存配置，页面会自动上传旧配置。之后各设备在打开或刷新资产页时读取家庭配置。

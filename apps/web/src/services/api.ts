@@ -770,6 +770,9 @@ export const api = {
   investments: (historyPage?: number, investmentQuery = '', size = 20) => get<AccountsWithInvestments>('/accounts?include=investments' +
     (historyPage ? '&investment_history_page=' + historyPage + '&investment_history_page_size=' + size : '') +
     (investmentQuery ? '&investment_q=' + encodeURIComponent(investmentQuery) : '')).then(normalizeInvestmentNames),
+  allocationSettings: <T>() => get<{ settings: T | null; revision: number }>('/asset-allocation'),
+  saveAllocationSettings: <T>(settings: T, revision: number) =>
+    put<{ settings: T; revision: number }>('/asset-allocation', { settings, revision }),
   allocationInvestments: () => get<AccountsWithInvestments & { closed_holdings: ClosedHolding[] }>(
     '/accounts?include=investments&investment_closed=1').then(normalizeInvestmentNames),
   holdingOperations: readHoldingOperations,

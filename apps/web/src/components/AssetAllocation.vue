@@ -2,7 +2,7 @@
 import SurfaceTransition from "./SurfaceTransition.vue"
 import { Plus, Settings2 } from 'lucide-vue-next'
 import { computed, ref, watch } from 'vue'
-import { api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
+import { ApiError, api, type Account, type InvestmentOverview, type ClosedHolding } from '../services/api'
 import { formatMinor } from '../services/format'
 import { useToast } from '../composables/useToast'
 
@@ -54,25 +54,51 @@ const closed = ref<ClosedHolding[]>([])
 const status = ref<'loading' | 'error' | 'ready'>('loading')
 const storageKey = computed(() => 'tinynest.asset-allocation.v1.' + props.scope)
 
-watch(storageKey, key => {
+const settingsRevision = ref(0)
+const saving = ref(false)
+
+function legacySettings(key: string): Settings | null {
+  try {
+    const saved = localStorage.getItem(key)
+    if (!saved) return null
+    const value = { ...defaults(), ...JSON.parse(saved) }
+    return JSON.stringify(value) === JSON.stringify(defaults()) ? null : value
+  } catch {
+    return null
+  }
+}
+
+watch(storageKey, () => {
   dialog.value?.close()
   otherDialog.value?.close()
   showSold.value = false
-  try {
-    const saved = localStorage.getItem(key)
-    settings.value = saved ? { ...defaults(), ...JSON.parse(saved) } : defaults()
-  } catch {
-    settings.value = defaults()
-  }
-}, { immediate: true })
+  settings.value = defaults()
+  settingsRevision.value = 0
+})
 
 watch(() => [props.scope, props.revision], async (_, __, onCleanup) => {
   let canceled = false
   onCleanup(() => { canceled = true })
   status.value = 'loading'
   try {
-    const result = await api.allocationInvestments()
+    const key = storageKey.value
+    const [result, initial] = await Promise.all([api.allocationInvestments(), api.allocationSettings<Settings>()])
     if (canceled) return
+    let config = initial
+    const legacy = config.settings === null ? legacySettings(key) : null
+    if (legacy) {
+      try {
+        config = await api.saveAllocationSettings(legacy, 0)
+      } catch (err) {
+        if (!(err instanceof ApiError)) throw err
+        if (err.status === 409) config = await api.allocationSettings<Settings>()
+        else if (err.status !== 403) throw err
+        else config = { settings: legacy, revision: 0 }
+      }
+    }
+    if (canceled) return
+    settings.value = config.settings ?? defaults()
+    settingsRevision.value = config.revision
     overview.value = result.investments
     closed.value = result.closed_holdings
     status.value = 'ready'
@@ -169,33 +195,49 @@ function validOther(item: Other) {
   return item.name.trim() && item.category.trim() && Number.isSafeInteger(item.minor) && item.minor >= 0
 }
 
-function persist(next: Settings) {
-  localStorage.setItem(storageKey.value, JSON.stringify(next))
-  settings.value = next
-}
-
-function classifyRow(id: string, event: Event) {
-  const select = event.currentTarget as HTMLSelectElement
-  if (!categories.includes(select.value)) return
+async function persist(next: Settings) {
+  const key = storageKey.value
+  saving.value = true
   try {
-    persist({ ...settings.value, assigned: { ...settings.value.assigned, [id]: select.value } })
-    toast('分类已保存')
-  } catch {
-    select.value = ''
-    toastError('浏览器存储不可用，未保存分类。')
+    const result = await api.saveAllocationSettings(next, settingsRevision.value)
+    if (storageKey.value === key) {
+      settings.value = result.settings
+      settingsRevision.value = result.revision
+    }
+  } finally {
+    saving.value = false
   }
 }
 
-function createOther() {
+function saveMessage(err: unknown) {
+  if (err instanceof ApiError && err.status === 409) return '家庭资产配置已更新，请刷新后重试。'
+  return '家庭资产配置保存失败，请重试。'
+}
+
+async function classifyRow(id: string, event: Event) {
+  if (saving.value || status.value !== 'ready') return
+  const select = event.currentTarget as HTMLSelectElement
+  if (!categories.includes(select.value)) return
+  try {
+    await persist({ ...settings.value, assigned: { ...settings.value.assigned, [id]: select.value } })
+    toast('分类已保存')
+  } catch (err) {
+    select.value = ''
+    toastError(saveMessage(err))
+  }
+}
+
+async function createOther() {
+  if (saving.value || status.value !== 'ready') return
   if (!validOther(newAsset.value)) {
     createError.value = '请检查资产的名称、分类及金额。'
     return
   }
   try {
-    persist({ ...settings.value, other: [...settings.value.other, { ...newAsset.value }] })
+    await persist({ ...settings.value, other: [...settings.value.other, { ...newAsset.value }] })
     otherDialog.value?.close()
-  } catch {
-    createError.value = '浏览器存储不可用，未保存。'
+  } catch (err) {
+    createError.value = saveMessage(err)
   }
 }
 
@@ -210,7 +252,8 @@ function validTargets(values: number[]) {
     Math.abs(values.reduce((sum, value) => sum + value, 0) - 100) < 1e-8
 }
 
-function save() {
+async function save() {
+  if (saving.value || status.value !== 'ready') return
   if (selected.value.length) {
     saveError.value = '请先应用批量分类，或取消勾选。'
     return
@@ -228,10 +271,10 @@ function save() {
     return
   }
   try {
-    persist(draft.value)
+    await persist(draft.value)
     dialog.value?.close()
-  } catch {
-    saveError.value = '浏览器存储不可用，未保存。'
+  } catch (err) {
+    saveError.value = saveMessage(err)
   }
 }
 
@@ -252,7 +295,7 @@ function setOtherAmount(item: Other, event: Event) {
         </span>
         <span>显示已清仓</span>
       </label>
-      <button type="button" class="btn-quiet" @click="configure()"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
+      <button type="button" class="btn-quiet" :disabled="status !== 'ready' || saving" @click="configure()"><Settings2 :size="16" aria-hidden="true" /> 配置</button>
     </header>
     <p v-if="status !== 'ready'" role="status">{{ status === 'loading' ? '正在读取资产…' : '资产读取失败，请刷新重试。' }}</p>
     <div class="allocation-grid" tabindex="0" role="region" aria-label="四类资产卡片">
@@ -302,7 +345,7 @@ function setOtherAmount(item: Other, event: Event) {
                     <button v-if="row.id.startsWith('holding:')" type="button" class="btn-ghost holding-link"
                       @click="emit('holding', row.id.slice(8))">{{ row.name }}</button>
                     <span v-else>{{ row.name }}</span>
-                    <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" @change="classifyRow(row.id, $event)">
+                    <select v-if="item.key === '股票'" class="pending-category" :aria-label="'细分 ' + row.name" :disabled="saving" @change="classifyRow(row.id, $event)">
                       <option value="" selected disabled>选择股票细分</option>
                       <option v-for="strategy in stockStrategies" :key="strategy.key" :value="strategy.key">{{ strategy.name }}</option>
                     </select>
@@ -321,7 +364,7 @@ function setOtherAmount(item: Other, event: Event) {
       <summary>待分类 · {{ formatMinor(valueOf('待分类')) }}</summary>
       <div v-for="row in unclassified" :key="row.id" class="pending-row">
         <div class="line"><span>{{ row.name }}</span><span>{{ row.sold ? '已清仓' : formatMinor(row.value) }}</span></div>
-        <select class="pending-category" :aria-label="'归类 ' + row.name" @change="classifyRow(row.id, $event)">
+        <select class="pending-category" :aria-label="'归类 ' + row.name" :disabled="saving" @change="classifyRow(row.id, $event)">
           <option value="" selected disabled>选择分类</option>
           <optgroup v-for="group in groups" :key="group.key" :label="group.name">
             <option v-for="child in group.children" :key="child">{{ child }}</option>
@@ -336,7 +379,7 @@ function setOtherAmount(item: Other, event: Event) {
       <section class="card allocation-card" aria-labelledby="other-assets-title">
         <header class="allocation-head">
           <h3 id="other-assets-title">其他资产</h3>
-          <button type="button" class="btn-quiet" aria-haspopup="dialog" data-repeat-click @click="openOther"><Plus :size="16" aria-hidden="true" /> 创建资产</button>
+          <button type="button" class="btn-quiet" aria-haspopup="dialog" data-repeat-click :disabled="status !== 'ready' || saving" @click="openOther"><Plus :size="16" aria-hidden="true" /> 创建资产</button>
         </header>
         <p v-if="!settings.other.length" class="mix-caption">暂无其他资产</p>
         <div v-for="(item, index) in settings.other" :key="index" class="line">

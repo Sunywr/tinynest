@@ -3137,19 +3137,21 @@ test('房贷试算按所选贷款展示卡片和逐期计划', async ({ page }, 
   await dialog.screenshot({ path: testInfo.outputPath('property-tables.png'), animations: 'disabled' })
 })
 
-test('household allocation saves a batch including closed holdings and lists custom assets', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('household allocation saves a batch including closed holdings and lists custom assets', async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 844 })
   await signIn(page)
   const overview = sampleInvestmentOverview()
   Object.assign(overview.accounts[0].holdings[0], { name: '待分类样例', asset_class: '', asset_label: '' })
-  await page.route('**/api/v1/accounts?include=investments&investment_closed=1', route => route.fulfill({ json: {
+  const allocationResponse = {
     items: [],
     investments: overview,
     closed_holdings: [
       { id: 'closed-1', name: '清仓样例一', account_name: '样例券商', asset_class: 'stock', asset_label: '股票' },
       { id: 'closed-2', name: '清仓样例二', account_name: '样例券商', asset_class: 'stock', asset_label: '股票' },
     ],
-  } }))
+  }
+  const allocationRoute = '**/api/v1/accounts?include=investments&investment_closed=1'
+  await page.route(allocationRoute, route => route.fulfill({ json: allocationResponse }))
   await page.goto('/assets')
   const allocation = page.getByRole('region', { name: '家庭资产配置' })
   const heading = allocation.getByRole('heading', { name: '家庭资产配置' })
@@ -3168,10 +3170,27 @@ test('household allocation saves a batch including closed holdings and lists cus
     expect(control.y + control.height / 2).toBeCloseTo(title.y + title.height / 2, 0)
     expect(configure.x).toBeGreaterThan(control.x + control.width)
   }
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1440, height: 844 })
   await allocation.getByText(/^待分类 ·/).click()
   await allocation.getByRole('combobox', { name: /^归类 待分类样例/ }).selectOption('股票')
   await expect(allocation.getByText(/^待分类 ·/)).toHaveCount(0)
+  const mobile = await browser.newContext({
+    storageState: { cookies: await page.context().cookies(), origins: [] },
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  try {
+    await mobile.route(allocationRoute, route => route.fulfill({ json: allocationResponse }))
+    const phone = await mobile.newPage()
+    await phone.goto(new URL('/assets', page.url()).href)
+    const mobileAllocation = phone.getByRole('region', { name: '家庭资产配置' })
+    await expect(mobileAllocation.getByRole('article').nth(1)).toContainText('¥700.00')
+    await expect(mobileAllocation.getByText(/^待分类 ·/)).toHaveCount(0)
+  } finally {
+    await mobile.close()
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await allocation.getByRole('button', { name: /^进取 / }).click()
   const aggressive = allocation.getByRole('region', { name: '进取分类明细' })
@@ -3213,8 +3232,7 @@ test('household allocation saves a batch including closed holdings and lists cus
   await dialog.getByRole('button', { name: '应用分类' }).click()
   await dialog.getByRole('button', { name: '保存配置' }).click()
   await expect(dialog).toBeHidden()
-  const otherAssets = page.getByRole('region', { name: '信用卡账户' })
-    .locator('xpath=following-sibling::*[1]').getByRole('region', { name: '其他资产' })
+  const otherAssets = page.getByRole('region', { name: '其他资产' })
   await otherAssets.getByRole('button', { name: '创建资产', exact: true }).click()
   const createAsset = page.getByRole('dialog', { name: '创建其他资产' })
   await createAsset.getByLabel('自定义分类').fill('汽车')
