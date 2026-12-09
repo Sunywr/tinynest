@@ -16,6 +16,7 @@ import DividendYieldDialog from '../components/DividendYieldDialog.vue'
 import HoldingDetailDialog from '../components/HoldingDetailDialog.vue'
 import InvestmentTransfer from '../components/InvestmentTransfer.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
+import WealthScreen from '../components/WealthScreen.vue'
 import InvestmentPanel from '../components/InvestmentPanel.vue'
 import PropertyPanel from '../components/PropertyPanel.vue'
 import StatementReconciliation from '../components/StatementReconciliation.vue'
@@ -54,7 +55,7 @@ const investmentEditor = ref<InstanceType<typeof InvestmentEditor>>()
 const investmentDialog = ref<HTMLDialogElement | null>(null)
 const StockMonitor = defineAsyncComponent(() => import('../components/StockMonitor.vue'))
 const stockMonitor = ref<InstanceType<typeof StockMonitor>>()
-const investmentTab = ref<'overview' | 'stocks'>('overview')
+const investmentTab = ref<'overview' | 'stocks' | 'wealth'>('overview')
 const investmentOpen = ref(false)
 const stockVisited = ref(false)
 const assetsActive = ref(true)
@@ -592,6 +593,8 @@ onActivated(() => {
               :aria-pressed="investmentTab === 'overview'" @click="investmentTab = 'overview'">总览</button>
             <button type="button" class="segmented-btn" :class="{ active: investmentTab === 'stocks' }"
               :aria-pressed="investmentTab === 'stocks'" @click="investmentTab = 'stocks'">股票</button>
+            <button type="button" class="segmented-btn" :class="{ active: investmentTab === 'wealth' }"
+              :aria-pressed="investmentTab === 'wealth'" @click="investmentTab = 'wealth'">稳健理财</button>
           </div>
           <button v-if="canWrite && cashAccounts.length && investmentAccounts.some(a => a.status === 'active')"
             type="button" class="btn-quiet" aria-haspopup="dialog"
@@ -600,6 +603,7 @@ onActivated(() => {
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
+        <WealthScreen v-show="investmentTab === 'wealth'" :key="stockScope" />
         <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" :stock-details="stockMonitor?.details" @saved="load" @detail="holdingDialog?.open($event)" />
         <section v-if="investmentTab === 'overview' && investments.page_items" class="investment-history" aria-label="投资流水">
           <h3 class="section-title">投资流水</h3>

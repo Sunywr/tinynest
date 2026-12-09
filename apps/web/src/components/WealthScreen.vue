@@ -1,0 +1,135 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+
+const source = 'https://finprod.paas.cmbchina.com/'
+const riskLimit = ref(0)
+const needBy = ref('')
+const amount = ref<number | ''>('')
+const minimum = ref<number | ''>('')
+const name = ref('')
+const code = ref('')
+const issuer = ref('')
+const risk = ref(2)
+const lower = ref<number | ''>('')
+const upper = ref<number | ''>('')
+const days = ref<number | ''>('')
+const arrival = ref('')
+const verified = ref(false)
+
+interface Product {
+  name: string
+  code: string
+  issuer: string
+  risk: number
+  lower: number
+  upper: number
+  days: number
+  arrival: string
+  minimumMinor: number
+}
+
+const products = ref<Product[]>([])
+const error = ref('')
+const candidates = computed(() => products.value
+  .filter(product => product.risk <= riskLimit.value && product.lower >= 250 && product.upper <= 400
+    && (amount.value === '' || product.minimumMinor <= Math.round(amount.value * 100))
+    && (!needBy.value || product.arrival <= latestArrival(needBy.value)))
+  .sort((a, b) => a.days - b.days || a.arrival.localeCompare(b.arrival)
+    || a.risk - b.risk || b.lower - a.lower || a.code.localeCompare(b.code))
+  .slice(0, 3))
+
+function latestArrival(date: string) {
+  const cutoff = new Date(date + 'T00:00:00Z')
+  for (let weekdays = 0; weekdays < 3;) {
+    cutoff.setUTCDate(cutoff.getUTCDate() - 1)
+    if (cutoff.getUTCDay() !== 0 && cutoff.getUTCDay() !== 6) weekdays++
+  }
+  return cutoff.toISOString().slice(0, 10)
+}
+
+function score(term: number) {
+  if (term <= 7) return 100
+  if (term <= 14) return 75
+  if (term <= 30) return 55
+  if (term <= 90) return 30
+  if (term <= 180) return 15
+  return 5
+}
+
+function addProduct() {
+  error.value = ''
+  if (!verified.value || !name.value.trim() || !code.value.trim() || !issuer.value.trim()
+    || lower.value === '' || upper.value === '' || days.value === '' || minimum.value === '' || minimum.value < 0 || !arrival.value
+    || !Number.isInteger(days.value) || days.value < 0 || lower.value > upper.value) {
+    error.value = '请核对销售状态，并填写完整、有效的产品条款。'
+    return
+  }
+
+  const product = {
+    name: name.value.trim(), code: code.value.trim(), issuer: issuer.value.trim(), risk: risk.value,
+    lower: Math.round(lower.value * 100), upper: Math.round(upper.value * 100),
+    days: days.value, arrival: arrival.value, minimumMinor: Math.round(minimum.value * 100),
+  }
+  products.value = [...products.value.filter(item => item.code !== product.code), product]
+  verified.value = false
+}
+</script>
+
+<template>
+  <section class="card wealth-screen" aria-label="稳健理财">
+    <h3 class="section-title">稳健理财</h3>
+    <p>招商银行 · PR1–PR2 · 年化业绩比较基准 2.50%–4.00%</p>
+    <p>按最短持有期排序。银行理财可能亏损本金，业绩比较基准仅供比较。</p>
+    <div class="fields">
+      <label>本人测评允许的最高风险
+        <select v-model.number="riskLimit"><option :value="0">请选择测评等级</option><option :value="1">PR1</option><option :value="2">PR2</option></select>
+      </label>
+      <label>用钱日期 <input v-model="needBy" type="date" /></label>
+      <label>计划购买金额（元） <input v-model.number="amount" type="number" min="0" step="0.01" /></label>
+    </div>
+    <p v-if="needBy">最晚预计到账日 {{ latestArrival(needBy) }}，留出三天周一至周五的缓冲。</p>
+    <p v-if="!candidates.length" role="status">{{ !riskLimit ? '请选择招行测评允许的最高风险。' : products.length ? '没有符合当前条件的产品。' : '从招行查到产品后，添加到此处比较。' }}</p>
+    <ul v-else class="results" aria-label="筛选结果">
+      <li v-for="item in candidates" :key="item.code">
+        <strong>{{ item.name }}</strong>
+        <div>{{ item.issuer }} · {{ item.code }} · PR{{ item.risk }} · {{ (item.minimumMinor / 100).toFixed(2) }} 元起购</div>
+        <div>{{ item.days }} 天持有 · 期限 {{ score(item.days) }} 分 · 普通赎回预计 {{ item.arrival }} 到账</div>
+        <div>年化业绩比较基准 {{ (item.lower / 100).toFixed(2) }}%–{{ (item.upper / 100).toFixed(2) }}%</div>
+      </li>
+    </ul>
+    <a :href="source" target="_blank" rel="noopener noreferrer">查询招行官方产品</a>
+    <details>
+      <summary>录入已核验的产品</summary>
+      <form @submit.prevent="addProduct">
+        <p>仅在本次页面保留。根据普通赎回规则填写预计到账日，计入开放窗口、确认时滞及节假日。</p>
+        <div class="fields">
+          <label>产品名称 <input v-model="name" required maxlength="120" /></label>
+          <label>产品代码 <input v-model="code" required maxlength="40" /></label>
+          <label>发行机构 <input v-model="issuer" required maxlength="80" /></label>
+          <label>招行风险等级 <select v-model.number="risk"><option :value="1">PR1</option><option :value="2">PR2</option></select></label>
+          <label>年化基准下限（%） <input v-model.number="lower" required type="number" step="0.01" /></label>
+          <label>年化基准上限（%） <input v-model.number="upper" required type="number" step="0.01" /></label>
+          <label>起购金额（元） <input v-model.number="minimum" required type="number" min="0" step="0.01" /></label>
+          <label>最短持有天数 <input v-model.number="days" required type="number" min="0" step="1" /></label>
+          <label>普通赎回预计到账日 <input v-model="arrival" required type="date" /></label>
+        </div>
+        <p><label><input v-model="verified" type="checkbox" required /> 已核验招行销售状态和产品条款</label></p>
+        <p v-if="error" role="alert">{{ error }}</p>
+        <button type="submit" class="btn-primary" data-repeat-click>加入筛选</button>
+      </form>
+    </details>
+  </section>
+</template>
+
+<style scoped>
+.wealth-screen { margin: 10px; padding: 1rem; display: grid; gap: .75rem; overflow-wrap: anywhere; }
+.wealth-screen p { margin: 0; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
+.fields label { display: grid; gap: .25rem; }
+.fields input, .fields select { min-width: 0; width: 100%; }
+.results { margin: 0; padding: 0; list-style: none; display: grid; gap: .75rem; }
+.results li { border-block-end: 1px solid currentColor; padding-block-end: .5rem; }
+form { margin-top: .75rem; display: grid; gap: .75rem; }
+form button { justify-self: start; }
+summary { cursor: pointer; }
+</style>
