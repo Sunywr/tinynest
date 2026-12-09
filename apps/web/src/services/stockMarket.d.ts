@@ -77,7 +77,7 @@ export type ETFResult = {
   sources: { name: string; scope: string; url: string; count: number; error?: string }[]
   fetchedAt: string
 }
-export type ReferenceRange = { low: number; high: number; label: string; basis: string; reasons: string[] }
+export type ReferenceRange = { low: number; high: number; label: string; basis: string; reasons: string[]; observationOnly?: boolean }
 export type SecuritySuggestion = { code: string; name: string }
 export function suggestSecurities(keyword: string): Promise<SecuritySuggestion[]>
 export function isStockCode(code: string): boolean

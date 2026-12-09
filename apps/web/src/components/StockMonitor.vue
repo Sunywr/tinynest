@@ -512,8 +512,8 @@ function exportPositions(csv = false) {
         <p v-if="row.q" class="stock-note">{{ row.q.source }} · {{ marketTime(row.q.ts) }}</p>
         <p v-if="row.range" class="stock-note">{{ row.range.label }} · {{ row.range.basis }}</p>
         <p v-else-if="row.valuation?.gate === 'WARNING' || row.valuation?.gate === 'REJECTED'" class="stock-note">风险待复核 · {{ row.valuation.riskReasons?.join('；') }}</p>
-        <p v-else-if="row.valuation?.missing?.length" class="stock-note">估值待核验 · {{ row.valuation.missing.join('；') }}</p>
-        <p v-else-if="row.valuation && !row.valuation.eligible" class="stock-note">长期策略资格未通过，未生成自动估值区间。</p>
+        <p v-if="(!row.range || row.range.observationOnly) && row.valuation?.missing?.length && row.valuation.gate !== 'WARNING' && row.valuation.gate !== 'REJECTED'" class="stock-note">估值待核验 · {{ row.valuation.missing.join('；') }}</p>
+        <p v-else-if="(!row.range || row.range.observationOnly) && row.valuation && !row.valuation.eligible && row.valuation.gate !== 'WARNING' && row.valuation.gate !== 'REJECTED'" class="stock-note">长期策略资格未通过，未生成自动估值区间。</p>
         <p v-if="row.valuation?.longModels && row.valuation.reportPeriod" class="stock-note">
           财报期 {{ row.valuation.reportPeriod }} · {{ row.valuation.longEvidence?.find(line => line.startsWith('估值样本')) || '历史估值样本待核验' }}
         </p>

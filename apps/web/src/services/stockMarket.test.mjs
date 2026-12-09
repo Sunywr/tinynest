@@ -57,3 +57,23 @@ test('verified reference remains visible above the target and below range is rev
   assert.equal(rules.statusOf({ code: quote.code }, current, {}, Date.now(), evidence), '低于参考下限·复核')
   assert.equal(rules.rangeOf({ code: quote.code }, current, {}, { ...evidence, gate: 'WARNING' }), null)
 })
+
+test('tracked stocks show a documented observation interval when valuation is incomplete', () => {
+  const technical = {
+    low20: 18, high20: 24, observations: 20,
+    referenceDate: new Date(Date.now() - 86400000).toISOString().slice(0, 10), source: '东方财富日线',
+  }
+  const p = { code: '600989' }
+  const evidence = { eligible: false, gate: 'REVIEW_REQUIRED', longModels: [] }
+  const current = { ...quote, code: p.code, price: 19, ts: new Date().toISOString(), fetchedAt: new Date().toISOString() }
+  const range = rules.rangeOf(p, current, { technical }, evidence)
+  assert.equal(range?.low, 18)
+  assert.equal(range.high, 20)
+  assert.match(range.label, /观察/)
+  assert.equal(rules.statusOf(p, current, { technical }, Date.now(), evidence), '技术观察')
+  assert.equal(rules.isAlert('技术观察'), false)
+  assert.equal(rules.rangeOf(p, current, { technical, technicalCached: true }, evidence), null)
+  assert.equal(rules.rangeOf(p, current, { technical: { ...technical, referenceDate: '2020-01-01' } }, evidence), null)
+  assert.equal(rules.rangeOf(p, current, { technical }, { gate: 'REJECTED' }), null)
+  assert.equal(rules.rangeOf(p, current, { technical, profitYoY: -25 }, null), null)
+})

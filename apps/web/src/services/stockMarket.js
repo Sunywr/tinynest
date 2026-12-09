@@ -1552,6 +1552,7 @@ export function signalRules(prefs, getETFResult) {
         Date.now() - Date.parse(d.technical.referenceDate) > 10 * 86400000)
     )
       return '区间待核验'
+    if (r.observationOnly) return '技术观察'
     if (q.price < r.low) return research !== undefined ? '低于参考下限·复核' : '跌破区间'
     if (q.price > r.high) return '等待回落'
     if (r.confirmed) return '进入区间'
@@ -1820,13 +1821,19 @@ export function signalRules(prefs, getETFResult) {
         reasons: [...(!selected.buyRange ? ['核验时估值未进入策略要求'] : []), ...(research.timingReasons ?? [])],
       }
     }
-    if (etf(p.code) || (research?.industry && !research.longModels)) {
-      const t = d.technical
-      const age = Date.now() - Date.parse(t?.referenceDate ?? '')
-      if (d.technicalCached || !(age >= 0 && age <= 10 * 86400000)) return null
-      return techRange(d, p.code)
+    const t = d.technical
+    const age = Date.now() - Date.parse(t?.referenceDate ?? '')
+    if (d.technicalCached || !(age >= 0 && age <= 10 * 86400000)) return null
+    const technical = techRange(d, p.code)
+    if (!technical || etf(p.code) || (research?.industry && !research.longModels)) return technical
+    const { gate } = stockRisk({ ...q, name: q.name || p.name }, d)
+    if (gate === 'WARNING' || gate === 'REJECTED') return null
+    return {
+      ...technical,
+      label: '20日低位观察区间',
+      observationOnly: true,
+      reasons: ['基本面估值仍待核验'],
     }
-    return null
   }
   function rangeOf(p, q, d, research) {
     if (research !== undefined) return trackedRange(p, q, d, research)

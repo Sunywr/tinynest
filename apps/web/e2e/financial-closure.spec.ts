@@ -1841,6 +1841,8 @@ test.describe('E 资产', () => {
     await holding.locator('summary').click()
     const dailyChart = holding.getByRole('img', { name: /近 30 个交易日涨跌幅/ })
     await expect(dailyChart).toBeVisible()
+    await expect(holding.getByRole('row', { name: '估值或观察区间 9.00 – 10.00' })).toBeVisible()
+    await expect(holding).toContainText('20日低位观察区间')
     await expect(dailyChart.locator('[title]')).toHaveCount(30)
     await expect(holding).toContainText('近 20 个交易日 +0.00%')
     await expect(dailyChart.locator('[title]').first()).toHaveAttribute('title', /-9\.09%/)
