@@ -351,20 +351,19 @@ export function useStockMonitor(scope: string, snapshot: () => Position[], activ
       capMin: String(Math.min(settings.capMin, core.VALUE_GROWTH.cap, core.STABLE_DIVIDEND.cap)), long: '1', extra: codes.value.join(','),
     }))
     if (!mounted) return
-    study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 市值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行暂不可用' : ''}`
     const industryMap = await industries([...raw.candidates.map(q => q.code), ...codes.value.filter(code => !isETF(code))])
     if (!mounted) return
     const results = await Promise.all(raw.rejectedQuotes.map(q => assessStock(q, industryMap[q.code], settings, true)))
-    study.value.stocks = results
     for (let start = 0; start < raw.candidates.length && mounted; start += 6) {
       const batch = await Promise.all(raw.candidates.slice(start, start + 6).map(q => assessStock(q, industryMap[q.code], settings)))
       if (!mounted) return
       results.push(...batch)
-      study.value.stocks = [...results]
       scanProgress.value = `长期策略复核 ${Math.min(start + 6, raw.candidates.length)} / ${raw.candidates.length}`
     }
     if (mounted) {
       if (settings === prefs.value) {
+        study.value.stocks = results
+        study.value.coverage = `候选 ${raw.coverage.codes} · 取得行情 ${raw.coverage.quoted} · 市值初筛 ${raw.coverage.preliminary}${raw.coverage.marketError ? ' · 分红排行数据不完整' : ''}`
         study.value.industries = industryMap
         study.value.marketCoverage = raw.coverage
         study.value.stockAt = marketDate(new Date(raw.fetchedAt)) === marketDate() ? new Date().toISOString() : raw.fetchedAt

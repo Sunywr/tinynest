@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { signalRules } from './stockMarket.js'
+import { scan, signalRules } from './stockMarket.js'
 
 const rules = signalRules({ yieldMin: 4, roeMin: 10, peMax: 15, pbMax: 2.5, capMin: 500, amountMin: 2, discount: 10 }, () => null)
 const quote = { code: '600000', name: '股票', price: 10, pe: 8, pb: 1, cap: 1e11 }
@@ -76,4 +76,20 @@ test('tracked stocks show a documented observation interval when valuation is in
   assert.equal(rules.rangeOf(p, current, { technical: { ...technical, referenceDate: '2020-01-01' } }, evidence), null)
   assert.equal(rules.rangeOf(p, current, { technical }, { gate: 'REJECTED' }), null)
   assert.equal(rules.rangeOf(p, current, { technical, profitYoY: -25 }, null), null)
+})
+
+test('stock scan continues with quotes when the market dividend report is malformed', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const source = new URL(new URL(url, 'http://localhost').searchParams.get('source'))
+    if (source.searchParams.get('reportName') === 'RPT_SHAREBONUS_DET')
+      return Response.json({ success: true, result: { data: [null], pages: 1 } })
+    if (source.host === 'push2.eastmoney.com' && source.searchParams.get('secids').includes('1.600900'))
+      return Response.json({ data: { diff: [{ f12: '600900', f14: '长江电力', f2: 26, f20: 1e11 }] } })
+    return new Response(null, { status: 502 })
+  })
+
+  const result = await scan(new URLSearchParams({ long: '1' }))
+  assert.deepEqual(result.candidates.map(q => q.code), ['600900'])
+  assert.equal(result.coverage.quoted, 1)
+  assert.ok(result.coverage.marketError)
 })

@@ -226,8 +226,11 @@ async function dc(
     if (response?.success === true) return { data: [], pages: 0 }
     throw Error('数据中心无有效返回')
   }
+  const data = response.result.data ?? []
+  if (!Array.isArray(data) || data.some(row => !row || typeof row !== 'object' || Array.isArray(row)))
+    throw Error('数据中心返回无效记录')
   return {
-    data: response.result.data || [],
+    data,
     pages: response.result.pages || 1,
     count: response.result.count,
   }
@@ -913,6 +916,7 @@ async function scan(params) {
     rows = rows.concat(
       more.flatMap((x) => (x.status === 'fulfilled' ? x.value.data : [])),
     )
+    marketError = more.find(page => page.status === 'rejected')?.reason?.message ?? null
   } catch (e) {
     marketError = e.message
   }
