@@ -21,7 +21,55 @@ const issue = ref('')
 const detail = ref<HoldingOperations | null>(null)
 const action = ref<'buy' | 'sell' | 'close' | 'dividend' | ''>('')
 const confirmDelete = ref('')
-const form = reactive({ date: today(), quantity: '', amount: '', cash: '' })
+const form = reactive({ id: '', date: today(), quantity: '', amount: '', cash: '' })
+type Receipt = { action: 'sell' | 'dividend'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
+const receipt = ref<Receipt>()
+const receiptBusy = ref(false)
+let receiptRequest: AbortController | undefined
+
+function clearReceipt() {
+  receiptRequest?.abort()
+  receiptRequest = undefined
+  receiptBusy.value = false
+  receipt.value = undefined
+}
+
+async function readReceipt(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const target = holding.value
+  if (!file || !target || busy.value || receiptBusy.value) return
+  if (file.size > 5 * 1024 * 1024) {
+    issue.value = '请选择不超过 5 MB 的截图'
+    return
+  }
+  const controller = new AbortController()
+  receiptRequest = controller
+  receiptBusy.value = true
+  issue.value = ''
+  try {
+    const result = await request<Receipt>('/investment-operations', {
+      method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal: controller.signal,
+    })
+    const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
+    if (result.code ? normalize(target.symbol) !== result.code : normalize(target.name) !== normalize(result.name)) {
+      throw new Error('截图中的产品与当前持仓不符，请核对后在对应持仓重新上传')
+    }
+    const gross = scaled(result.amount, 2) + scaled(result.fee, 2)
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    if (receiptRequest !== controller) return
+    action.value = result.action
+    Object.assign(form, { cash: '', id: 'receipt-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''),
+      date: result.on, amount: (gross / 100).toFixed(2), quantity: result.quantity })
+    receipt.value = result
+  } catch (error) {
+    if (receiptRequest === controller) issue.value = error instanceof Error ? error.message : '截图识别失败'
+  } finally {
+    if (receiptRequest === controller) receiptBusy.value = false
+  }
+}
+
 const actions: Record<string, string> = { buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红' }
 const actionLabels: Record<string, string> = {
   open: '建仓', buy: '加仓', sell: '减仓', close: '清仓', dividend: '分红', dividend_tax: '分红差别税', break_even: '修改保本价', reconcile: '校准持仓',
@@ -46,12 +94,14 @@ const breakEvenMicros = computed(() => {
   return h && h.quantity_micros ? Math.round(h.net_cost_minor * 10000000000 / h.quantity_micros) : 0
 })
 const tradeFee = computed(() => {
+  if (receipt.value) return "截图手续费 ¥" + receipt.value.fee
   let amount = 0
   try { amount = scaled(form.amount, 2) } catch { /* Show the rate while the amount is incomplete. */ }
   return investmentFeeCaption(action.value, holding.value?.trade_fee_rate_ppm, amount)
 })
 
 async function open(id: string) {
+  clearReceipt()
   detail.value = null
   holdingID.value = id
   page.value = 1
@@ -84,6 +134,7 @@ async function reload(nextPage = 1, pageSize = size.value) {
 
 
 function selectAction(next: string) {
+  clearReceipt()
   const value = next as 'buy' | 'sell' | 'close' | 'dividend'
   action.value = action.value === value ? '' : value
   form.date = today()
@@ -105,19 +156,21 @@ function scaled(text: string, places: number): number {
 
 async function save() {
   const h = holding.value
-  if (!h || !action.value || busy.value) return
+  if (!h || !action.value || busy.value || receiptBusy.value) return
   issue.value = ''
   busy.value = true
   try {
     await request('/investment-operations', { method: 'POST', body: JSON.stringify({
-      id: idempotencyKey(), dividend_reminder: false, account_id: h.account_id, holding_id: h.id,
+      id: receipt.value ? form.id : idempotencyKey(), dividend_reminder: false, account_id: h.account_id, holding_id: h.id,
       action: action.value, symbol: h.symbol, name: h.name, occurred_on: form.date,
       amount_minor: scaled(form.amount, 2),
       quantity_micros: needsQuantity.value ? scaled(form.quantity, 6) : 0,
       break_even_micros: 0,
+      actual_fee_minor: receipt.value && action.value === 'sell' ? scaled(receipt.value.fee, 2) : undefined,
       cash_account_id: wealth.value ? form.cash : '',
     }) })
     action.value = ''
+    clearReceipt()
     await reload()
     emit('saved')
   } catch (e) {
@@ -183,7 +236,7 @@ defineExpose({ open })
 </script>
 
 <template>
-  <dialog ref="dialog" :aria-labelledby="titleId" class="holding-detail-dialog" @cancel="busy && $event.preventDefault()">
+  <dialog ref="dialog" :aria-labelledby="titleId" class="holding-detail-dialog" @cancel="busy && $event.preventDefault()" @close="clearReceipt">
     <header class="sheet-header holding-detail-head">
       <div class="holding-detail-title">
         <h2 :id="titleId" class="sheet-title">{{ holding?.name ?? '持仓详情' }}</h2>
@@ -219,6 +272,11 @@ defineExpose({ open })
         </div>
         <p v-else-if="!active" class="inline-notice">该持仓已清仓，仅保留历史记录。</p>
 
+        <label v-if="canWrite && active" class="field-label">上传交易截图（理财赎回、基金分红）
+          <input type="file" accept="image/jpeg,image/png" :disabled="receiptBusy || busy" @change="readReceipt">
+        </label>
+        <p v-if="receiptBusy" role="status">正在识别截图…</p>
+        <p v-if="receipt" role="status">请核对截图实收 ¥{{ receipt.amount }}，手续费 ¥{{ receipt.fee }}。</p>
         <form v-if="action" class="holding-detail-form" @submit.prevent="save">
           <p class="holding-detail-form-title">{{ actions[action] }}{{ holding!.name }}</p>
           <div class="holding-detail-form-grid">
@@ -226,8 +284,8 @@ defineExpose({ open })
             <label v-if="needsQuantity" class="field-label">份额<input v-model="form.quantity" inputmode="decimal" required></label>
             <label class="field-label">{{ action === 'dividend' ? '分红金额（元）' : '成交金额（元，不含手续费）' }}
               <input v-model="form.amount" inputmode="decimal" required></label>
-            <label v-if="wealth" class="field-label">家庭账本<select v-model="form.cash">
-              <option value="">不联动</option>
+            <label v-if="wealth" class="field-label">家庭账本<select v-model="form.cash" :required="!!receipt">
+              <option value="">{{ receipt ? "请选择实际到账账户" : "不联动" }}</option>
               <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
             </select></label>
           </div>
