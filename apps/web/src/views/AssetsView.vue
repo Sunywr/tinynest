@@ -205,8 +205,8 @@ async function loadInvestmentDetails(page = investmentDetails.value?.history_pag
   }
 }
 
-function openInvestments() {
-  investmentTab.value = investmentAccounts.value.length ? 'overview' : 'stocks'
+function openInvestments(tab: typeof investmentTab.value = investmentAccounts.value.length ? 'overview' : 'stocks') {
+  investmentTab.value = tab
   investmentDialog.value?.showModal()
   investmentOpen.value = true
   if (investments.value?.page_items) void loadInvestmentDetails()
@@ -400,8 +400,7 @@ watch([() => route.query.reminder, () => route.query.statement, loading], async 
   if (busy || error.value) return
   if (target === 'stocks' && investmentDialog.value) {
     allocationGroup.value = 'equity'
-    openInvestments()
-    investmentTab.value = 'stocks'
+    openInvestments('stocks')
   } else if (target === 'credit' && debtDialog.value) {
     if (typeof statementId === 'string' && !statements.value.some(row => row.id === statementId)) {
       await loadStatements(true)
@@ -477,13 +476,18 @@ onActivated(() => {
     <AssetAllocation v-if="session.me.value?.household_id && investments && !error"
       v-model:active-group="allocationGroup" :scope="String(session.me.value.household_id)"
       :accounts="cashAccounts" :revision="allocationRevision" @holding="holdingDialog?.open($event)">
+      <template #fixed-actions>
+        <button type="button" class="btn-quiet" aria-haspopup="dialog" @click="openInvestments('wealth')">
+          稳健理财筛选 <ChevronRight :size="16" aria-hidden="true" />
+        </button>
+      </template>
       <template #fixed>
         <PropertyPanel :can-write="canWrite" @booked="load()" />
       </template>
       <template #equity>
       <section class="card asset-detail-trigger">
         <button type="button" class="investment-summary-trigger" aria-haspopup="dialog"
-        aria-label="查看投资详情" data-repeat-click @click="openInvestments">
+        aria-label="查看投资详情" data-repeat-click @click="openInvestments()">
         <span class="asset-detail-heading">投资资产 <ChevronRight :size="18" aria-hidden="true" /></span>
         <span v-if="investments.account_count" class="asset-detail-metrics">
           <span><span>总市值</span><strong>{{ formatMinor(investmentTotal) }}</strong></span>

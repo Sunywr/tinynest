@@ -274,9 +274,12 @@ function setOtherAmount(item: Other, event: Event) {
         class="allocation-detail" :aria-label="card.name + '分类明细'">
         <div v-if="status === 'ready'" class="card allocation-card">
           <div class="line"><h3>{{ card.name }}</h3><strong>{{ formatMinor(card.value) }}</strong></div>
-          <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
-            <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
-          </p>
+          <div class="allocation-detail-actions">
+            <p class="mix-caption">实际 {{ total ? display(card.actual) : '—' }} · 目标 {{ display(card.target) }}
+              <b v-if="deviation(card.actual, card.target, total)">{{ deviation(card.actual, card.target, total) }}</b>
+            </p>
+            <slot :name="card.key + '-actions'" />
+          </div>
           <div class="allocation-table-scroll" role="region" :aria-label="card.name + '表格滚动区'" tabindex="0">
             <table class="allocation-table" :aria-label="card.name + '资产明细'">
               <thead>
@@ -474,6 +477,7 @@ function setOtherAmount(item: Other, event: Event) {
 .allocation-card { padding: 16px; align-content: start; }
 h3, p { margin: 0; }
 h3 { font-size: 1rem; }
+.allocation-detail-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .mix-caption, small { color: var(--text-muted, #6d5d55); }
 .mix-caption b, [role="alert"] { color: #9a4326; }
 summary { cursor: pointer; }
