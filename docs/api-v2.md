@@ -375,6 +375,7 @@
 - `GET /api/v1/investment-wealth-nav?institution=fund&code=000001` 需要登录及家庭身份。机构参数支持 `fund`（公募基金）、`cmb`（招商银行／招银理财）、`bocomm`（交通银行／交银理财）和 `other`（招商银行理财平台代销）。返回 `price_micros`、净值日期 `date` 和来源 `source`。无匹配净值返回 404，数据源故障返回 502。
 - `GET /api/v1/investment-wealth-nav?view=catalog&q=产品名称或代码&risk=R2` 查询招行公开目录。支持 `R1` 与 `R2`，仅返回人民币、公募、开放中且数值型业绩比较基准完全落入 2.50%–4.00% 的产品。返回 `items` 与 `partial`，`partial=true` 表示仅筛查前 50 条。候选持有期和到账规则待核验。数据源故障返回 502。
 - `GET /api/v1/investment-wealth-nav?view=pool` 返回后台自动筛选的公共候选池。启动时扫描 PR1、PR2 全部目录分页，此后每 6 小时刷新，失败后 15 分钟重试。返回 `items`、最近一次完整扫描的 `checked_at` 和 `failed`。失败保留上一份完整结果，进程重启后重新扫描。期限和到账规则经用户核验后才参与排序。
+- 候选池可传 `risk`、`basis_min_bp`、`basis_max_bp`、`hold_max_days`、`year_min_bp`、`year_max_bp`。收益以基点传入，留空表示不限制，省略基准参数时默认 250–400 基点。返回 `running`、目录产品名明确标注的 `hold_days` 和招行披露的近一年年化 `year_return_bp`。缺失指标无法匹配相应筛选条件。`POST /api/v1/investment-wealth-nav/scan` 触发本轮扫描并返回 202，并发时返回 409，两次手动扫描启动间隔至少 1 分钟。
 - `POST /api/v1/investment-operations` 的理财建仓可传 `trade_fee_rate_ppm`（百万分率，整数，0 表示免手续费）和 `valuation_price_micros`（初始估值净值）。自定义费率同时应用于建仓和后续交易。成交金额与份额仍由表单提交，净值用于市场估值。
 
 ## 投资流水和月度盈亏

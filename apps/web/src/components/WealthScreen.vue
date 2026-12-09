@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { request } from '../services/api'
+import { ApiError, request } from '../services/api'
 
-const props = defineProps<{ active: boolean }>()
+const props = defineProps<{ active: boolean; scope: string }>()
 const source = 'https://finprod.paas.cmbchina.com/'
 interface CatalogProduct {
   code: string
@@ -11,39 +11,111 @@ interface CatalogProduct {
   risk: string
   zbasPrf: string
   buynfq: string
+  hold_days?: number
+  year_return_bp?: number
+  zprfDat?: string
 }
 
 interface CandidatePool {
   items: CatalogProduct[]
   checked_at?: string
   failed: boolean
+  running: boolean
 }
 
+type Filters = {
+  risk: string
+  basisMin: number | ''
+  basisMax: number | ''
+  holdMax: number | ''
+  yearMin: number | ''
+  yearMax: number | ''
+}
+const defaults: Filters = { risk: '', basisMin: 2.5, basisMax: 4, holdMax: '', yearMin: '', yearMax: '' }
+const filtersKey = 'tinynest.wealth.filters.v1.' + props.scope
+function loadFilters(): Filters {
+  try {
+    const data = JSON.parse(localStorage.getItem(filtersKey) ?? '{}')
+    return { ...defaults, ...data }
+  } catch {
+    return { ...defaults }
+  }
+}
+const applied = ref<Filters>(loadFilters())
+const draft = ref<Filters>({ ...applied.value })
 const pool = ref<CandidatePool>()
 const poolError = ref(false)
+const filterError = ref('')
+const scanError = ref('')
+const scanBusy = ref(false)
+const refresh = ref(0)
+const resultLimit = ref(50)
 const poolCheckedAt = computed(() => pool.value?.checked_at
   ? new Date(pool.value.checked_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
   : '')
-watch(() => props.active, (active, _, onCleanup) => {
+
+function conditionParams(filters: Filters) {
+  const bp = (value: number | '') => value === '' ? '' : String(Math.round(value * 100))
+  return new URLSearchParams({
+    view: 'pool', risk: filters.risk, basis_min_bp: bp(filters.basisMin), basis_max_bp: bp(filters.basisMax),
+    year_min_bp: bp(filters.yearMin), year_max_bp: bp(filters.yearMax),
+  })
+}
+const poolQuery = computed(() => conditionParams(applied.value).toString())
+watch([() => props.active, poolQuery, refresh], ([active, query], _, onCleanup) => {
   if (!active) return
   const controller = new AbortController()
+  let timeout: number | undefined
   async function refreshPool() {
     try {
-      const result = await request<CandidatePool>('/investment-wealth-nav?view=pool', { signal: controller.signal })
+      const result = await request<CandidatePool>('/investment-wealth-nav?' + query, { signal: controller.signal })
       if (controller.signal.aborted) return
       pool.value = result
       poolError.value = false
     } catch {
       if (!controller.signal.aborted) poolError.value = true
+    } finally {
+      if (!controller.signal.aborted) {
+        timeout = window.setTimeout(refreshPool, pool.value?.running ? 4_000 : 60_000)
+      }
     }
   }
   void refreshPool()
-  const interval = window.setInterval(refreshPool, 60_000)
   onCleanup(() => {
-    window.clearInterval(interval)
+    window.clearTimeout(timeout)
     controller.abort()
   })
 }, { immediate: true })
+
+function applyFilters() {
+  const current = draft.value
+  filterError.value = ''
+  if ((current.basisMin !== '' && current.basisMax !== '' && current.basisMin > current.basisMax)
+    || (current.yearMin !== '' && current.yearMax !== '' && current.yearMin > current.yearMax)) {
+    filterError.value = '区间下限须小于或等于上限。'
+    return
+  }
+  resultLimit.value = 50
+  applied.value = { ...current }
+  try {
+    localStorage.setItem(filtersKey, JSON.stringify(current))
+  } catch {
+    // The current page can still apply filters when browser storage is unavailable.
+  }
+}
+
+async function startScan() {
+  scanBusy.value = true
+  scanError.value = ''
+  try {
+    await request('/investment-wealth-nav/scan', { method: 'POST' })
+  } catch (error) {
+    scanError.value = error instanceof ApiError ? error.message : '无法发起扫描，请稍后重试。'
+  } finally {
+    refresh.value++
+    scanBusy.value = false
+  }
+}
 
 const query = ref('')
 const queryRisk = ref('R2')
@@ -123,6 +195,16 @@ interface Product {
 }
 
 const products = ref<Product[]>([])
+const verifiedByCode = computed(() => new Map(products.value.map(item => [item.code, item])))
+function candidateDays(item: CatalogProduct) {
+  return verifiedByCode.value.get(item.code)?.days ?? item.hold_days
+}
+const poolItems = computed(() => (pool.value?.items ?? [])
+  .filter(item => {
+    const days = candidateDays(item)
+    return applied.value.holdMax === '' || (days !== undefined && days <= applied.value.holdMax)
+  })
+  .sort((a, b) => (candidateDays(a) ?? Infinity) - (candidateDays(b) ?? Infinity)))
 const error = ref('')
 const candidates = computed(() => products.value
   .filter(product => product.risk <= riskLimit.value && product.lower >= 250 && product.upper <= 400
@@ -195,21 +277,52 @@ function addProduct() {
     </ul>
     <a :href="source" target="_blank" rel="noopener noreferrer">查询招行官方产品</a>
     <section class="pool" aria-label="自动候选池">
-      <h4>自动候选池</h4>
+      <div class="pool-heading">
+        <h4>自动候选池</h4>
+        <button type="button" class="btn-quiet" :disabled="scanBusy || pool?.running" @click="startScan">
+          {{ scanBusy || pool?.running ? '扫描中…' : '立即扫描' }}
+        </button>
+      </div>
+      <form class="pool-filters" @submit.prevent="applyFilters">
+        <div class="fields">
+          <label>候选风险等级
+            <select v-model="draft.risk"><option value="">PR1 和 PR2</option><option value="R1">PR1</option><option value="R2">PR2</option></select>
+          </label>
+          <label>基准下限（%）<input v-model.number="draft.basisMin" type="number" min="0" max="100" step="0.01" /></label>
+          <label>基准上限（%）<input v-model.number="draft.basisMax" type="number" min="0" max="100" step="0.01" /></label>
+          <label>最短持有期上限（天）<input v-model.number="draft.holdMax" type="number" min="0" max="9999" step="1" /></label>
+          <label>近一年年化下限（%）<input v-model.number="draft.yearMin" type="number" min="-100" max="1000" step="0.01" /></label>
+          <label>近一年年化上限（%）<input v-model.number="draft.yearMax" type="number" min="-100" max="1000" step="0.01" /></label>
+        </div>
+        <p>留空表示不限。近一年年化采用招行披露的历史数据。</p>
+        <p v-if="filterError" role="alert">{{ filterError }}</p>
+        <button type="submit" class="btn-quiet">应用条件</button>
+      </form>
+      <p v-if="scanError" role="alert">{{ scanError }}</p>
       <p v-if="poolCheckedAt">最近完整筛选 {{ poolCheckedAt }}（北京时间）</p>
-      <p v-if="poolError || pool?.failed" role="alert">
-        {{ poolCheckedAt ? '自动筛选更新失败，暂显示上次完整结果。' : '暂未取得完整筛选结果，系统将重试。' }}
+      <p v-if="pool?.running" role="status">正在扫描招行目录，完成后自动更新。</p>
+      <p v-else-if="poolError || pool?.failed" role="alert">
+        {{ poolCheckedAt ? '扫描更新失败，暂显示上次完整结果。' : '暂未取得完整扫描结果，系统将重试。' }}
       </p>
       <p v-else-if="!poolCheckedAt" role="status">等待首次完整筛选。</p>
-      <p v-else-if="!pool?.items.length" role="status">最近一次筛选没有符合条件的开放产品。</p>
-      <ul v-if="pool?.items.length" class="results" aria-label="自动入池产品">
-        <li v-for="item in pool.items" :key="item.risk + ':' + item.code">
+      <p v-else-if="!poolItems.length" role="status">最近一次扫描没有符合当前条件的开放产品。</p>
+      <ul v-if="poolItems.length" class="results" aria-label="自动入池产品">
+        <li v-for="item in poolItems.slice(0, resultLimit)" :key="item.risk + ':' + item.code">
           <strong>{{ item.name }}</strong>
           <div>{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ item.buynfq }} 元起购</div>
-          <div>业绩比较基准 {{ item.zbasPrf }} · 持有期和到账规则待核验</div>
+          <div>业绩比较基准 {{ item.zbasPrf || '未披露' }}</div>
+          <div>近一年年化 {{ item.year_return_bp === undefined ? '未披露' : (item.year_return_bp / 100).toFixed(2) + '%' }}
+            <span v-if="item.zprfDat">（截至 {{ item.zprfDat }}）</span>
+          </div>
+          <div v-if="verifiedByCode.has(item.code)">已核验最短持有 {{ candidateDays(item) }} 天</div>
+          <div v-else-if="item.hold_days !== undefined">产品名称标注 {{ item.hold_days }} 天 · 持有和到账条款待核验</div>
+          <div v-else>持有期和到账规则待核验</div>
           <button type="button" class="btn-quiet" @click="prepareVerification(item)">核验条款</button>
         </li>
       </ul>
+      <button v-if="poolItems.length > resultLimit" type="button" class="btn-quiet" @click="resultLimit += 50">
+        显示更多（{{ resultLimit }}/{{ poolItems.length }}）
+      </button>
     </section>
     <details>
       <summary>手动查询招行产品</summary>
@@ -264,6 +377,7 @@ function addProduct() {
 .wealth-screen { margin: 10px; padding: 1rem; display: grid; gap: .75rem; overflow-wrap: anywhere; }
 .wealth-screen p, .pool h4 { margin: 0; }
 .pool { display: grid; gap: .5rem; }
+.pool-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
 .fields label { display: grid; gap: .25rem; }
 .fields input, .fields select { min-width: 0; width: 100%; }

@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,16 +19,32 @@ import (
 
 var cmbFixedBasis = regexp.MustCompile(`^([0-9]+(?:\.[0-9]{1,2})?)\s*%(?:\s*[-–~～]\s*([0-9]+(?:\.[0-9]{1,2})?)\s*%)?$`)
 
+var cmbHoldDays = regexp.MustCompile(`最短持有\s*([0-9]{1,4})\s*天|([0-9]{1,4})\s*天[）)]?\s*持有期`)
+var cmbPercentNumber = regexp.MustCompile(`^-?[0-9]{1,3}(\.[0-9]{1,2})?$`)
+
+type cmbCatalogPerformance struct {
+	Periods []struct {
+		Code   string `json:"zripCod"`
+		Type   string `json:"zprfTyp"`
+		Annual string `json:"zyeaYld"`
+	} `json:"tqilstw4z3"`
+}
+
 type cmbCatalogProduct struct {
-	Code     string `json:"code"`
-	Name     string `json:"name"`
-	Issuer   string `json:"orgName"`
-	Risk     string `json:"risk"`
-	Basis    string `json:"zbasPrf"`
-	Minimum  string `json:"buynfq"`
-	Currency string `json:"ccynbr"`
-	Public   string `json:"pubPrv"`
-	Status   int    `json:"prdsts"`
+	Code            string                 `json:"code"`
+	Name            string                 `json:"name"`
+	Issuer          string                 `json:"orgName"`
+	Risk            string                 `json:"risk"`
+	Basis           string                 `json:"zbasPrf"`
+	Minimum         string                 `json:"buynfq"`
+	Currency        string                 `json:"ccynbr"`
+	Public          string                 `json:"pubPrv"`
+	Status          int                    `json:"prdsts"`
+	Performance     *cmbCatalogPerformance `json:"pastPerf,omitempty"`
+	PerformanceDate string                 `json:"zprfDat,omitempty"`
+	UnderlyingCode  string                 `json:"ripcod,omitempty"`
+	HoldDays        *int                   `json:"hold_days,omitempty"`
+	YearReturnBP    *int                   `json:"year_return_bp,omitempty"`
 }
 
 func (a *API) handleCmbWealthCatalog(w http.ResponseWriter, r *http.Request) {
@@ -67,8 +85,12 @@ type cmbCatalogPage struct {
 }
 
 func (item cmbCatalogProduct) matches(risk string) bool {
+	return item.eligible(risk) && matchesCmbFixedBasis(item.Basis)
+}
+
+func (item cmbCatalogProduct) eligible(risk string) bool {
 	return item.Currency == "10" && item.Public == "A" && item.Status == 1 &&
-		item.Risk == risk && wealthCode.MatchString(item.Code) && matchesCmbFixedBasis(item.Basis)
+		item.Risk == risk && wealthCode.MatchString(item.Code)
 }
 
 func readCmbCatalogPage(ctx context.Context, keyword, risk string, page int) (cmbCatalogPage, error) {
@@ -105,21 +127,71 @@ func readCmbCatalogPage(ctx context.Context, keyword, risk string, page int) (cm
 		(response.Data.Total > 0 && len(response.Data.Products) == 0) {
 		return cmbCatalogPage{}, fmt.Errorf("CMB catalog page %d: response code %q, request error %v", page, response.Code, err)
 	}
+	for i := range response.Data.Products {
+		response.Data.Products[i].readDisclosedMetrics()
+	}
 	return *response.Data, nil
 }
 
-func matchesCmbFixedBasis(basis string) bool {
+func percentBasisPoints(value string) (int, bool) {
+	value = strings.TrimSpace(value)
+	if !cmbPercentNumber.MatchString(value) {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	return int(math.Round(n * 100)), err == nil
+}
+
+func (item *cmbCatalogProduct) readDisclosedMetrics() {
+	for _, match := range cmbHoldDays.FindAllStringSubmatch(item.Name, -1) {
+		n, _ := strconv.Atoi(match[1] + match[2])
+		if item.HoldDays != nil && *item.HoldDays != n {
+			item.HoldDays = nil
+			break
+		}
+		item.HoldDays = &n
+	}
+
+	if item.Performance != nil {
+		for _, period := range item.Performance.Periods {
+			if period.Type != "D" || strings.TrimSpace(period.Code) != strings.TrimSpace(item.UnderlyingCode) || strings.TrimSpace(item.UnderlyingCode) == "" {
+				continue
+			}
+			if n, ok := percentBasisPoints(period.Annual); ok && n != -10000 {
+				if item.YearReturnBP != nil && *item.YearReturnBP != n {
+					item.YearReturnBP = nil
+					break
+				}
+				item.YearReturnBP = &n
+			}
+		}
+	}
+	item.Performance = nil
+	item.UnderlyingCode = ""
+	day, err := time.Parse("2006年1月2日", strings.TrimSpace(item.PerformanceDate))
+	item.PerformanceDate = ""
+	if item.YearReturnBP != nil && err == nil {
+		item.PerformanceDate = day.Format(time.DateOnly)
+	}
+}
+
+func fixedCmbBasisRange(basis string) (int, int, bool) {
 	parts := cmbFixedBasis.FindStringSubmatch(strings.TrimSpace(basis))
 	if parts == nil {
-		return false
+		return 0, 0, false
 	}
-	lower, err := json.Number(parts[1]).Float64()
-	if err != nil {
-		return false
+	lower, ok := percentBasisPoints(parts[1])
+	if !ok {
+		return 0, 0, false
 	}
 	upper := lower
 	if parts[2] != "" {
-		upper, err = json.Number(parts[2]).Float64()
+		upper, ok = percentBasisPoints(parts[2])
 	}
-	return err == nil && lower >= 2.5 && upper >= lower && upper <= 4
+	return lower, upper, ok && lower <= upper
+}
+
+func matchesCmbFixedBasis(basis string) bool {
+	lower, upper, ok := fixedCmbBasisRange(basis)
+	return ok && lower >= 250 && upper <= 400
 }

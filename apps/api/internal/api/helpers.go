@@ -32,7 +32,8 @@ const principalKey contextKey = 1
 // holding history, corrections, transfers, fee and account settings are included.
 // The spending structure report and its category setting add two routes.
 // Transaction tag search adds one read route.
-const maxRoutes = 97
+// The manual wealth catalog refresh adds one authenticated write route.
+const maxRoutes = 98
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {

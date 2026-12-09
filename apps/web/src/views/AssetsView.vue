@@ -607,7 +607,7 @@ onActivated(() => {
             <button type="submit" class="icon-btn" aria-label="关闭投资详情"><X :size="20" aria-hidden="true" /></button>
           </form>
         </header>
-        <WealthScreen v-show="investmentTab === 'wealth'" :active="investmentOpen && investmentTab === 'wealth'" :key="stockScope" />
+        <WealthScreen v-show="investmentTab === 'wealth'" :active="investmentOpen && investmentTab === 'wealth'" :scope="stockScope" :key="stockScope" />
         <InvestmentPanel v-if="investmentTab === 'overview'" :overview="investmentDetails ?? investments" :can-write="canWrite" :cash-accounts="cashAccounts" :stock-details="stockMonitor?.details" @saved="load" @detail="holdingDialog?.open($event)" />
         <section v-if="investmentTab === 'overview' && investments.page_items" class="investment-history" aria-label="投资流水">
           <h3 class="section-title">投资流水</h3>
