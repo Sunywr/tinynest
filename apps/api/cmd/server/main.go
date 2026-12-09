@@ -219,6 +219,7 @@ func main() {
 	defer stop()
 
 	businessAPI.StartMailWorker(ctx)
+	businessAPI.StartCmbWealthPool(ctx)
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("TINYNEST_AUTO_CREDIT_STATEMENTS"))) {
 	case "true":
 		if len(mailKey) == 0 {

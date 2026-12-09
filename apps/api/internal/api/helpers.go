@@ -85,6 +85,7 @@ type Options struct {
 }
 
 type API struct {
+	cmbPool              cmbWealthPool
 	investmentPush       *http.Client
 	captchas             captchaStore
 	loginShards          [64]sync.Mutex

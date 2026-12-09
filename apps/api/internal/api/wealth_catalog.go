@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -43,6 +44,34 @@ func (a *API) handleCmbWealthCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	data, err := readCmbCatalogPage(r.Context(), keyword, risk, 1)
+	if err != nil {
+		writeErr(w, 502, "catalog_unavailable", "招行产品查询暂时不可用，请稍后重试")
+		return
+	}
+	items := []cmbCatalogProduct{}
+	for _, item := range data.Products {
+		if item.matches(risk) {
+			items = append(items, item)
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"items": items, "partial": data.Total > len(data.Products)})
+}
+
+const cmbCatalogPageSize = 50
+
+type cmbCatalogPage struct {
+	Total    int                 `json:"totalSize"`
+	Products []cmbCatalogProduct `json:"list"`
+}
+
+func (item cmbCatalogProduct) matches(risk string) bool {
+	return item.Currency == "10" && item.Public == "A" && item.Status == 1 &&
+		item.Risk == risk && wealthCode.MatchString(item.Code) && matchesCmbFixedBasis(item.Basis)
+}
+
+func readCmbCatalogPage(ctx context.Context, keyword, risk string, page int) (cmbCatalogPage, error) {
 	const origin = "https://finprod.paas.cmbchina.com"
 	const appID = "FinProd"
 	// This identifier is published by the bank's anonymous catalog web client.
@@ -57,42 +86,26 @@ func (a *API) handleCmbWealthCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"keyWords": keyword, "type": "PN", "isOwn": "A", "isPublic": "A", "status": "1",
-		"pageNO": 1, "pageSize": 50, "crossFinance": "Z", "riskLevel": risk, "obligate": "",
+		"pageNO": page, "pageSize": cmbCatalogPageSize, "crossFinance": "Z", "riskLevel": risk, "obligate": "",
 	})
 	var response struct {
-		Code string `json:"code"`
-		Data *struct {
-			Total    int                 `json:"totalSize"`
-			Products []cmbCatalogProduct `json:"list"`
-		} `json:"data"`
+		Code string          `json:"code"`
+		Data *cmbCatalogPage `json:"data"`
 	}
 	var requestID [16]byte
 	if _, err := rand.Read(requestID[:]); err != nil {
-		writeErr(w, 500, "catalog_unavailable", "暂时无法发起招行产品查询")
-		return
+		return cmbCatalogPage{}, err
 	}
-	err := readNAV(r.Context(), http.MethodPost, origin+"/api/prod/queryProdList", string(payload), "application/json", origin+"/", map[string]string{
+	err := readNAV(ctx, http.MethodPost, origin+"/api/prod/queryProdList", string(payload), "application/json", origin+"/", map[string]string{
 		"X-B3-BusinessId": fmt.Sprintf("%x-%x-%x-%x-%x", requestID[:4], requestID[4:6], requestID[6:8], requestID[8:10], requestID[10:]),
 		"appId":           appID, "timespan": stamp, "signature": base64.StdEncoding.EncodeToString(message),
 	}, &response)
 	if err != nil || response.Code != "SUC0000" || response.Data == nil ||
 		response.Data.Total < len(response.Data.Products) ||
 		(response.Data.Total > 0 && len(response.Data.Products) == 0) {
-		writeErr(w, 502, "catalog_unavailable", "招行产品查询暂时不可用，请稍后重试")
-		return
+		return cmbCatalogPage{}, fmt.Errorf("CMB catalog page %d: response code %q, request error %v", page, response.Code, err)
 	}
-
-	items := []cmbCatalogProduct{}
-	for _, item := range response.Data.Products {
-		if item.Currency == "10" && item.Public == "A" && item.Status == 1 &&
-			item.Risk == risk && wealthCode.MatchString(item.Code) && matchesCmbFixedBasis(item.Basis) {
-			items = append(items, item)
-		}
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{
-		"items": items, "partial": response.Data.Total > len(response.Data.Products),
-	})
+	return *response.Data, nil
 }
 
 func matchesCmbFixedBasis(basis string) bool {

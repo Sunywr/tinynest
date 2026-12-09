@@ -3362,6 +3362,11 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
   const overview = sampleInvestmentOverview()
   await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
     route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: overview } }))
+  await page.route('**/api/v1/investment-wealth-nav?view=pool', route => route.fulfill({ json: {
+    items: [{ code: 'AUTO001', name: '自动入池产品', orgName: '测试机构', risk: 'R1', zbasPrf: '2.50%–4.00%', buynfq: '100' }],
+    checked_at: '2026-12-09T00:00:00Z',
+    failed: false,
+  } }))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/assets')
   await page.getByRole('button', { name: /^稳健 / }).click()
@@ -3380,6 +3385,11 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
     } })
     return route.fulfill({ json: { items: [], partial: false } })
   })
+  const pool = screen.getByRole('region', { name: '自动候选池' })
+  await expect(pool.getByText('自动入池产品', { exact: true })).toBeVisible()
+  await expect(pool).toContainText('持有期和到账规则待核验')
+  await expect(screen.getByRole('list', { name: '筛选结果' })).toHaveCount(0)
+  await screen.getByText('手动查询招行产品', { exact: true }).click()
   const lookup = screen.getByLabel('招行产品名称或代码')
   await lookup.fill('连接失败')
   await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
@@ -3396,7 +3406,7 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
     await expect(screen.getByText('目录待核验品', { exact: true })).toBeVisible({ timeout: 500 })
   }).toPass()
   await expect(screen.getByRole('list', { name: '筛选结果' })).toHaveCount(0)
-  await screen.getByRole('button', { name: '核验条款' }).click()
+  await screen.getByRole('list', { name: '待核验产品' }).getByRole('button', { name: '核验条款' }).click()
   await expect(screen.getByLabel('产品代码', { exact: true })).toHaveValue('CAT001')
   await expect(screen.getByLabel('年化基准下限（%）')).toHaveValue('2.5')
   await expect(screen.getByLabel('最短持有天数')).toHaveValue('')

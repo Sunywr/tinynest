@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { request } from '../services/api'
 
+const props = defineProps<{ active: boolean }>()
 const source = 'https://finprod.paas.cmbchina.com/'
 interface CatalogProduct {
   code: string
@@ -11,6 +12,38 @@ interface CatalogProduct {
   zbasPrf: string
   buynfq: string
 }
+
+interface CandidatePool {
+  items: CatalogProduct[]
+  checked_at?: string
+  failed: boolean
+}
+
+const pool = ref<CandidatePool>()
+const poolError = ref(false)
+const poolCheckedAt = computed(() => pool.value?.checked_at
+  ? new Date(pool.value.checked_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+  : '')
+watch(() => props.active, (active, _, onCleanup) => {
+  if (!active) return
+  const controller = new AbortController()
+  async function refreshPool() {
+    try {
+      const result = await request<CandidatePool>('/investment-wealth-nav?view=pool', { signal: controller.signal })
+      if (controller.signal.aborted) return
+      pool.value = result
+      poolError.value = false
+    } catch {
+      if (!controller.signal.aborted) poolError.value = true
+    }
+  }
+  void refreshPool()
+  const interval = window.setInterval(refreshPool, 60_000)
+  onCleanup(() => {
+    window.clearInterval(interval)
+    controller.abort()
+  })
+}, { immediate: true })
 
 const query = ref('')
 const queryRisk = ref('R2')
@@ -161,6 +194,25 @@ function addProduct() {
       </li>
     </ul>
     <a :href="source" target="_blank" rel="noopener noreferrer">查询招行官方产品</a>
+    <section class="pool" aria-label="自动候选池">
+      <h4>自动候选池</h4>
+      <p v-if="poolCheckedAt">最近完整筛选 {{ poolCheckedAt }}（北京时间）</p>
+      <p v-if="poolError || pool?.failed" role="alert">
+        {{ poolCheckedAt ? '自动筛选更新失败，暂显示上次完整结果。' : '暂未取得完整筛选结果，系统将重试。' }}
+      </p>
+      <p v-else-if="!poolCheckedAt" role="status">等待首次完整筛选。</p>
+      <p v-else-if="!pool?.items.length" role="status">最近一次筛选没有符合条件的开放产品。</p>
+      <ul v-if="pool?.items.length" class="results" aria-label="自动入池产品">
+        <li v-for="item in pool.items" :key="item.risk + ':' + item.code">
+          <strong>{{ item.name }}</strong>
+          <div>{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ item.buynfq }} 元起购</div>
+          <div>业绩比较基准 {{ item.zbasPrf }} · 持有期和到账规则待核验</div>
+          <button type="button" class="btn-quiet" @click="prepareVerification(item)">核验条款</button>
+        </li>
+      </ul>
+    </section>
+    <details>
+      <summary>手动查询招行产品</summary>
     <form @submit.prevent="searchCatalog">
       <div class="fields">
         <label>招行产品名称或代码 <input v-model="query" required maxlength="80" :disabled="queryBusy" /></label>
@@ -183,6 +235,7 @@ function addProduct() {
         </ul>
       </template>
     </form>
+    </details>
     <details ref="entry">
       <summary>录入已核验的产品</summary>
       <form @submit.prevent="addProduct">
@@ -209,7 +262,8 @@ function addProduct() {
 
 <style scoped>
 .wealth-screen { margin: 10px; padding: 1rem; display: grid; gap: .75rem; overflow-wrap: anywhere; }
-.wealth-screen p { margin: 0; }
+.wealth-screen p, .pool h4 { margin: 0; }
+.pool { display: grid; gap: .5rem; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; }
 .fields label { display: grid; gap: .25rem; }
 .fields input, .fields select { min-width: 0; width: 100%; }

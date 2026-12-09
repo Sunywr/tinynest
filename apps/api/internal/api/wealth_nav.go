@@ -31,7 +31,11 @@ var (
 )
 
 func (a *API) handleWealthNAV(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("view") == "catalog" {
+	switch r.URL.Query().Get("view") {
+	case "pool":
+		a.handleCmbWealthPool(w)
+		return
+	case "catalog":
 		a.handleCmbWealthCatalog(w, r)
 		return
 	}
