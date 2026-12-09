@@ -30,6 +30,7 @@ type investmentOperationInput struct {
 	Amount           int64  `json:"amount_minor"`
 	ValuationPrice   int64  `json:"valuation_price_micros"`
 	TradeFeeRate     *int64 `json:"trade_fee_rate_ppm"`
+	ActualFee        *int64 `json:"actual_fee_minor"`
 	BreakEven        int64  `json:"break_even_micros"`
 }
 
@@ -38,6 +39,10 @@ var errInvestmentSellQuantity = errors.New("减仓份额不能超过当前持有
 var errInvestmentConflict = errors.New("持仓已更新，请刷新后重试")
 
 func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Content-Type") == "application/octet-stream" {
+		a.handleInvestmentReceipt(w, r)
+		return
+	}
 	p, _ := principal(r)
 	var in investmentOperationInput
 	if decode(r, &in) != nil || in.ID == "" || len(in.ID) > 80 || !validDate(in.On) || in.On > a.businessDate() {
@@ -46,6 +51,10 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 	}
 	if in.TradeFeeRate != nil && (in.Action != "open" || in.ReplacesID != "" || *in.TradeFeeRate < 0 || *in.TradeFeeRate > tradeFeeRateScale) {
 		writeErr(w, 400, "invalid_request", "建仓交易费率须在 0% 至 100% 之间")
+		return
+	}
+	if in.ActualFee != nil && (in.Action != "sell" || in.ReplacesID != "" || *in.ActualFee < 0 || *in.ActualFee > in.Amount) {
+		writeErr(w, 400, "invalid_request", "赎回手续费无效")
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -61,6 +70,9 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 		if (in.TradeFeeRate != nil || (in.Action == "open" && in.ValuationPrice != 0)) && kind != "wealth" {
+			return errInvestmentOperation
+		}
+		if in.ActualFee != nil && kind != "wealth" {
 			return errInvestmentOperation
 		}
 		var replay string
@@ -81,7 +93,7 @@ func (a *API) handleInvestmentOperation(w http.ResponseWriter, r *http.Request) 
 		if in.DividendReminder {
 			reminderID = in.ID
 		}
-		return a.applyInvestmentOperation(ctx, tx, p, in, kind, operationTerms{reminderID: reminderID})
+		return a.applyInvestmentOperation(ctx, tx, p, in, kind, operationTerms{reminderID: reminderID, actualFee: in.ActualFee})
 
 	})
 	switch {

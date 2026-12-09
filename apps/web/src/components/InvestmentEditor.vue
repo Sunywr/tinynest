@@ -32,9 +32,58 @@ const editorHeading = ref<HTMLElement>()
 const editingOperation = computed(() => Boolean(importedEdit.value || replacement.value))
 let historyRequest = 0
 let listScrollTop = 0
+type Receipt = { action: 'sell' | 'dividend'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
+const receipt = ref<Receipt>()
+const receiptBusy = ref(false)
+let receiptRequest: AbortController | undefined
+
+function clearReceipt() {
+  receiptRequest?.abort()
+  receiptRequest = undefined
+  receiptBusy.value = false
+  receipt.value = undefined
+}
+
+async function readReceipt(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  const holding = editingHolding.value
+  if (!file || !holding || busy.value || receiptBusy.value) return
+  if (file.size > 5 * 1024 * 1024) {
+    issue.value = '请选择不超过 5 MB 的截图'
+    return
+  }
+  const controller = new AbortController()
+  receiptRequest = controller
+  receiptBusy.value = true
+  issue.value = ''
+  try {
+    const result = await request<Receipt>('/investment-operations', {
+      method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal: controller.signal,
+    })
+    const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
+    if (result.code ? normalize(holding.symbol) !== result.code : normalize(holding.name) !== normalize(result.name)) {
+      throw new Error('截图中的产品与当前持仓不符，请核对后在对应持仓重新上传')
+    }
+    const gross = scaled(result.amount, 2) + scaled(result.fee, 2)
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    if (receiptRequest !== controller) return
+    selectAction(result.action)
+    Object.assign(form, { id: 'receipt-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''),
+      date: result.on, amount: (gross / 100).toFixed(2), quantity: result.quantity })
+    receipt.value = result
+  } catch (error) {
+    if (receiptRequest === controller) issue.value = error instanceof Error ? error.message : '截图识别失败'
+  } finally {
+    if (receiptRequest === controller) receiptBusy.value = false
+  }
+}
+
 let editTrigger: HTMLElement | null = null
 
 function resetHistory() {
+  clearReceipt()
   clearNAV()
   institution.value = ''
   openingFeeRate.value = ''
@@ -114,6 +163,8 @@ async function removeOperation(item: HoldingOperationRecord) {
 }
 
 function selectAction(action: string) {
+  if (receipt.value) form.id = idempotencyKey()
+  receipt.value = undefined
   form.action = action
   form.cash = ''
   form.amount = ''
@@ -266,7 +317,8 @@ function historyAction(item: HoldingOperationRecord) {
 }
 
 async function modifyOperation(item: HoldingOperationRecord, event: MouseEvent) {
-  if (busy.value || historyBusy.value || !item.editable) return
+  if (busy.value || historyBusy.value || receiptBusy.value || !item.editable) return
+  clearReceipt()
   confirmDelete.value = ''
   issue.value = ''
   tradePrice.value = ''
@@ -383,6 +435,7 @@ async function saveFeeRate() {
 
 const chargesFee = computed(() => ['open', 'buy', 'sell'].includes(form.action))
 const tradeFee = computed(() => {
+  if (receipt.value?.action === form.action) return "截图手续费 ¥" + receipt.value.fee
   let rate = replacement.value ? replacementRate.value : history.value?.holding.trade_fee_rate_ppm
   if (openingWealth.value) {
     if (!openingFeeRate.value.trim()) return '留空时沿用持仓费率。新标的默认 0.03%，最低 ¥5.00。'
@@ -398,7 +451,7 @@ async function save() {
     await saveFeeRate()
     return
   }
-  if (busy.value || navBusy.value || (!importedEdit.value && !props.canWrite)) return
+  if (busy.value || navBusy.value || receiptBusy.value || (!importedEdit.value && !props.canWrite)) return
   issue.value = ''
   busy.value = true
   try {
@@ -432,6 +485,7 @@ async function save() {
       valuation_price_micros: isReconciliation.value ? scaled(tradePrice.value, 6) : openingWealth.value ? nav.value?.price_micros : undefined,
       trade_fee_rate_ppm: openingWealth.value ? parseTradeRate(openingFeeRate.value) : undefined,
       cash_account_id: needsAmount.value ? form.cash : '',
+      actual_fee_minor: receipt.value?.action === 'sell' && form.action === 'sell' ? scaled(receipt.value.fee, 2) : undefined,
     }) })
     if (replacement.value) {
       await loadHistory(historyPage.value)
@@ -473,6 +527,11 @@ defineExpose({ edit, recordDividend })
         <button type="button" class="btn-quiet" @click="selectAction('buy')">添加交易</button>
         <button v-if="history" type="button" class="btn-quiet" data-repeat-click :disabled="busy || historyBusy" @click="editFeeRate">设置交易费率</button>
       </div>
+      <label v-if="editingHolding && !replacement" class="field-label">上传交易截图（理财赎回、基金分红）
+        <input type="file" accept="image/jpeg,image/png" :disabled="busy || receiptBusy" @change="readReceipt">
+      </label>
+      <p v-if="receiptBusy" class="form-hint" role="status">正在识别截图…</p>
+      <p v-if="receipt" class="form-hint" role="status">请核对日期、份额与金额后保存。截图实收 ¥{{ receipt.amount }}，手续费 ¥{{ receipt.fee }}。</p>
       <p v-if="feeRateNotice" class="form-hint" role="status">{{ feeRateNotice }}</p>
       <label class="field-label" v-if="chooseAccount">投资账户<select v-model="form.account" required @change="form.cash = ''">
         <option value="" disabled>请选择投资账户</option>
@@ -519,8 +578,8 @@ defineExpose({ edit, recordDividend })
       <label v-if="openingWealth" class="field-label">交易费率（%）<input v-model="openingFeeRate" inputmode="decimal" placeholder="可选，填写 0 免手续费"></label>
       <p v-if="isReconciliation" class="form-hint">按对账结果更新持仓估值，不产生资金流水。</p>
       <p v-else-if="tradeFee" class="form-hint">{{ tradeFee }}</p>
-      <label class="field-label" v-if="needsAmount && !isReconciliation && kind === 'wealth'">家庭账本<select v-model="form.cash">
-        <option value="">不联动</option>
+      <label class="field-label" v-if="needsAmount && !isReconciliation && kind === 'wealth'">家庭账本<select v-model="form.cash" :required="!!receipt">
+        <option value="">{{ receipt ? '请选择实际到账账户' : '不联动' }}</option>
         <option v-for="cash in cashAccounts" :key="cash.id" :value="cash.id">{{ cash.name }}</option>
       </select></label>
       <p v-if="needsAmount && kind === 'security'">以证券账户现金结算。</p>
@@ -529,7 +588,7 @@ defineExpose({ edit, recordDividend })
       <div class="investment-actions">
       <button type="button" class="btn-quiet" data-repeat-click :disabled="busy" @click="cancelEdit()">{{ canWrite || importedEdit ? '取消' : '关闭' }}</button>
       <button v-if="feeRateEditing" type="button" class="btn-primary" data-repeat-click :disabled="busy" @click="saveFeeRate">{{ busy ? '保存中' : '保存费率' }}</button>
-      <button v-else-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy || navBusy">{{ busy ? '保存中' : '保存' }}</button>
+      <button v-else-if="canWrite || importedEdit" type="submit" class="btn-primary" :disabled="busy || navBusy || receiptBusy">{{ busy ? '保存中' : '保存' }}</button>
       </div>
       <section v-if="editingHolding" v-show="!editingOperation && !feeRateEditing" class="editor-history" aria-label="交易记录">
         <h3>交易记录</h3>

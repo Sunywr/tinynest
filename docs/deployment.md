@@ -160,3 +160,11 @@ SQL
 - 生产 MySQL 运行时链路：2026-11-25 公网 `/api/v1/readyz` 实测 `check=mysql_ping_and_migrations`、`status=ready`，B 机 Unix socket + 受限账号在运行时已证实；仍未执行的是在 B 机现场跑 `go test ./...`（本机发布产物用 Go 1.25.2 交叉编译，CI 固定在 1.23.6）。
 - 生产清理与新库切换未执行；2026-11-25 只在 `tinynest_v2` 上跑过只读的 `purge -dry-run` 取证。实际表数、耗时与断言输出以生产执行结果为准，且[生产清理手册](plans/v2-prod-purge-runbook.md)的表数口径尚未修订到当前 schema。
 - 生产备份：定时任务的导出库名已于 2026-11-25 由 V1 旧库修正为运行时库 `tinynest_v2`，并加了 baseline 行断言与 SHA-256 sidecar；同日运维脚本已替换为仓库里的 `deploy/backend/backup-mysql.sh.example`（模板会读取 `tinynest-api` 服务环境比对库名，不一致就在 `mysqldump` 之前退出 1，现场负例实测零转储），新转储也已按 §5 在隔离库恢复并逐项比对通过。**仍缺的是第二份异地副本**，B 机之外没有可比校验和的拷贝，该项 `UNVERIFIED`。
+
+
+### 投资截图 OCR
+
+后端 B 机安装 Tesseract 与简体中文语言包（Ubuntu 使用
+`apt-get install tesseract-ocr tesseract-ocr-chi-sim`），通过
+`tesseract --list-langs` 核实包含 `chi_sim` 与 `eng`。
+前后端反向代理允许投资操作请求体达到 5 MiB。图片由后端本地识别，识别接口只返回预填数据。

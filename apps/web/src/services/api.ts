@@ -107,7 +107,7 @@ async function performRequest<T>(path: string, init: RequestInit): Promise<T> {
   const requestToken = csrfToken
   const method = (init.method || 'GET').toUpperCase()
   const headers: Record<string, string> = { ...((init.headers as Record<string, string>) || {}) }
-  if (init.body) headers['Content-Type'] = 'application/json'
+  if (init.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json'
   if (csrfToken && method !== 'GET') headers['X-CSRF-Token'] = csrfToken
   let res: Response
   try {
