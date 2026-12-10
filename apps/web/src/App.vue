@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import SurfaceTransition from "./components/SurfaceTransition.vue"
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import NotificationCenter from './components/NotificationCenter.vue'
 import AppToast from './components/AppToast.vue'
 import RequestProgress from './components/RequestProgress.vue'
+import type ReceiptEntryComponent from './components/ReceiptEntry.vue'
 import TabBar from './components/TabBar.vue'
 import { useEntrySheet } from './composables/useEntrySheet'
 import { useSession } from './composables/useSession'
@@ -12,12 +13,23 @@ import { APP_ROUTES } from './router'
 
 const route = useRoute()
 const EntrySheet = defineAsyncComponent(() => import('./components/EntrySheet.vue'))
+const ReceiptEntry = defineAsyncComponent(() => import('./components/ReceiptEntry.vue'))
 const router = useRouter()
 const session = useSession()
 const entry = useEntrySheet()
+const receiptEntry = ref<InstanceType<typeof ReceiptEntryComponent>>()
+const receiptRequested = ref(false)
 const { authed, booted, hasHousehold } = session
 
 const notificationScope = computed(() => JSON.stringify([session.me.value?.household_id, session.me.value?.user_id]))
+function openReceiptEntry() {
+  if (receiptEntry.value) receiptEntry.value.open()
+  else receiptRequested.value = true
+}
+watch(receiptEntry, picker => {
+  if (receiptRequested.value) picker?.open()
+})
+watch(notificationScope, () => { receiptRequested.value = false })
 const onPublicRoute = computed(() => APP_ROUTES.has(String(route.name)))
 const shouldOpenBills = computed(() => authed.value && hasHousehold.value && (onPublicRoute.value || route.name === 'onboarding'))
 
@@ -66,7 +78,7 @@ onBeforeUnmount(() => {
     <div v-if="authed" class="app-notifications">
       <NotificationCenter :key="notificationScope" :scope="notificationScope" />
     </div>
-    <TabBar @entry="entry.openEntry()" />
+    <TabBar @entry="entry.openEntry()" @receipt="openReceiptEntry" />
     <main class="app-main">
       <router-view v-slot="{ Component, route: current }">
         <SurfaceTransition name="view" mode="out-in">
@@ -79,6 +91,8 @@ onBeforeUnmount(() => {
   </div>
 
   <Teleport v-if="hasHousehold" to="body">
+    <ReceiptEntry v-if="receiptRequested && session.canWrite.value" :key="notificationScope" ref="receiptEntry"
+      @saved="entry.notifySaved" />
     <SurfaceTransition>
       <EntrySheet v-if="entry.open.value" :transaction="entry.editing.value" :copy-source="entry.copying.value" :preset-type="entry.presetType.value"
         @close="entry.closeEntry()" @saved="entry.closeEntry()" />

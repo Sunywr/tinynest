@@ -54,7 +54,7 @@ func parseInvestmentReceipt(raw string) (investmentReceipt, bool) {
 		out.Quantity = capture(`确认份额\s*` + receiptMoney + `份`)
 		out.On = capture(`(?:到账日期|赎回资金到账)\s*` + receiptDate)
 		out.Fee = capture(`手[续绩]费\s*` + receiptMoney + `元`)
-		if out.Code == "" || out.Quantity == "" {
+		if (out.Code != "120094A" && out.Code != "134033A" && !strings.Contains(text, "招银理财") && !strings.Contains(text, "招商银行")) || out.Code == "" || out.Quantity == "" {
 			return out, false
 		}
 	case strings.Contains(text, "基金交易详情") && regexp.MustCompile(`状态\s*成功`).MatchString(text) && regexp.MustCompile(`委托类型\s*红利`).MatchString(text):
@@ -68,7 +68,7 @@ func parseInvestmentReceipt(raw string) (investmentReceipt, bool) {
 		out.Amount = capture(`(?:^|\n)` + receiptMoney + `元(?:\n|$)`)
 		out.On = capture(`确认日期\s*` + receiptDate)
 		out.Fee = capture(`确认费用\s*` + receiptMoney)
-		if out.Name == "" || out.Fee != "0.00" || capture(`确认份额\s*`+receiptMoney) != "0.00" || !strings.Contains(text, "人民币") {
+		if out.Code == "" || out.Fee != "0.00" || capture(`确认份额\s*`+receiptMoney) != "0.00" || !strings.Contains(text, "人民币") {
 			return investmentReceipt{}, false
 		}
 	}
@@ -114,7 +114,7 @@ func (a *API) handleInvestmentReceipt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	writeErr(w, 422, "ocr_unrecognized", "无法完整识别成功的理财赎回或基金现金分红，请检查截图")
+	writeErr(w, 422, "ocr_unrecognized", "暂不支持识别此图片，请手动录入")
 }
 
 // The supported fund receipt places its large cash amount above 确认信息.

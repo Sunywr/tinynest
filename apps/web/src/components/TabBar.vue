@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { ChartNoAxesCombined, ClipboardList, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
+import { ChartNoAxesCombined, ClipboardList, ImagePlus, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
 import { useSession } from '../composables/useSession'
 
-const emit = defineEmits<{ entry: [] }>()
+const emit = defineEmits<{ entry: []; receipt: [] }>()
 const route = useRoute()
 const session = useSession()
 
@@ -23,6 +23,11 @@ const canWrite = computed(() => session.canWrite.value)
     <button v-if="canWrite" class="tab-entry" type="button" aria-label="记一笔" @click="emit('entry')">
       <span class="entry-key" aria-hidden="true"><Plus :size="20" :stroke-width="2.5" /></span>
       <span class="tab-label entry-label">记账</span>
+    </button>
+
+    <button v-if="canWrite" class="tab-entry" type="button" aria-label="图片记账" @click="emit('receipt')">
+      <span class="entry-key" aria-hidden="true"><ImagePlus :size="20" :stroke-width="2.5" /></span>
+      <span class="tab-label entry-label">图片<span class="receipt-label-extra">记账</span></span>
     </button>
 
     <router-link to="/bills" class="tab" :class="{ active: name === 'bills' }">
@@ -185,6 +190,7 @@ const canWrite = computed(() => session.canWrite.value)
     padding: 0;
     border-radius: 12px;
   }
+  .receipt-label-extra { display: none; }
   .tab-label, .spending-tab .tab-label { font-size: clamp(11px, 3.1vw, 13px); }
   .tab.active > svg { transform: none; }
   .entry-key {

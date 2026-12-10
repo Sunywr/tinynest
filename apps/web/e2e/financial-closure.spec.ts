@@ -65,6 +65,21 @@ async function gotoBills(page: Page): Promise<string> {
   return csrf
 }
 
+test('global screenshot entry explains unsupported receipts', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await gotoBills(page)
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.getByRole('button', { name: '记一笔' })).toBeVisible()
+  await page.route('**/api/v1/investment-operations', route => route.fulfill({
+    status: 422, json: { error: { code: 'ocr_unrecognized', message: '暂不支持识别此图片，请手动录入' } },
+  }))
+  await nav.getByRole('button', { name: '图片记账' }).click()
+  await page.getByLabel('上传招商银行理财赎回或基金分红截图').setInputFiles({
+    name: 'unsupported.png', mimeType: 'image/png', buffer: Buffer.from('Zml4dHVyZQ==', 'base64'),
+  })
+  await expect(page.getByRole('dialog', { name: '图片记账' }).getByRole('alert')).toContainText('请手动录入')
+})
+
 test('navigation highlights slide and inline menus close with a transition', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await gotoBills(page)

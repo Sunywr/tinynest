@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { matchesReceipt, recognizeReceipt, receiptGross, type InvestmentReceipt } from '../services/receipt'
 import PageControls from "./PageControls.vue"
 import { computed, reactive, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -22,8 +23,7 @@ const detail = ref<HoldingOperations | null>(null)
 const action = ref<'buy' | 'sell' | 'close' | 'dividend' | ''>('')
 const confirmDelete = ref('')
 const form = reactive({ id: '', date: today(), quantity: '', amount: '', cash: '' })
-type Receipt = { action: 'sell' | 'dividend'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
-const receipt = ref<Receipt>()
+const receipt = ref<InvestmentReceipt>()
 const receiptBusy = ref(false)
 let receiptRequest: AbortController | undefined
 
@@ -49,20 +49,12 @@ async function readReceipt(event: Event) {
   receiptBusy.value = true
   issue.value = ''
   try {
-    const result = await request<Receipt>('/investment-operations', {
-      method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal: controller.signal,
-    })
-    const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
-    if (result.code ? normalize(target.symbol) !== result.code : normalize(target.name) !== normalize(result.name)) {
-      throw new Error('截图中的产品与当前持仓不符，请核对后在对应持仓重新上传')
-    }
-    const gross = scaled(result.amount, 2) + scaled(result.fee, 2)
-    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    const result = await recognizeReceipt(file, controller.signal)
     if (receiptRequest !== controller) return
-    action.value = result.action
-    Object.assign(form, { cash: '', id: 'receipt-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join(''),
-      date: result.on, amount: (gross / 100).toFixed(2), quantity: result.quantity })
-    receipt.value = result
+    if (!wealth.value || !matchesReceipt(result, target)) {
+      throw new Error('截图中的产品与当前持仓不符，请从「图片记账」打开对应持仓')
+    }
+    prefillReceipt(result)
   } catch (error) {
     if (receiptRequest === controller) issue.value = error instanceof Error ? error.message : '截图识别失败'
   } finally {
@@ -100,7 +92,14 @@ const tradeFee = computed(() => {
   return investmentFeeCaption(action.value, holding.value?.trade_fee_rate_ppm, amount)
 })
 
-async function open(id: string) {
+function prefillReceipt(draft: InvestmentReceipt) {
+  action.value = draft.action
+  Object.assign(form, { id: draft.id, cash: '', date: draft.on, quantity: draft.quantity,
+    amount: (receiptGross(draft, scaled) / 100).toFixed(2) })
+  receipt.value = draft
+}
+
+async function open(id: string, draft?: InvestmentReceipt) {
   clearReceipt()
   detail.value = null
   holdingID.value = id
@@ -110,6 +109,10 @@ async function open(id: string) {
   confirmDelete.value = ''
   dialog.value?.showModal()
   await reload(1)
+  if (draft && dialog.value?.open && holdingID.value === id && holding.value) {
+    if (active.value && wealth.value && matchesReceipt(draft, holding.value)) prefillReceipt(draft)
+    else issue.value = '截图中的产品与当前持仓不符，或持仓已清仓'
+  }
 }
 
 async function reload(nextPage = 1, pageSize = size.value) {

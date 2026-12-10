@@ -13,6 +13,7 @@ import ConfirmSheet from '../components/ConfirmSheet.vue'
 import CreditDebtPanel from '../components/CreditDebtPanel.vue'
 import EmptyState from '../components/EmptyState.vue'
 import DividendYieldDialog from '../components/DividendYieldDialog.vue'
+import { useEntrySheet } from '../composables/useEntrySheet'
 import HoldingDetailDialog from '../components/HoldingDetailDialog.vue'
 import InvestmentTransfer from '../components/InvestmentTransfer.vue'
 import InvestmentEditor from '../components/InvestmentEditor.vue'
@@ -427,6 +428,9 @@ watch([() => route.query.reminder, () => route.query.statement, loading], async 
   if (target === 'credit') delete query.statement
   void router.replace({ query })
 }, { flush: 'post' })
+watch(useEntrySheet().savedTick, () => {
+  if (assetsActive.value) void load(investmentPage.value, investmentOrder.value, investmentQuery.value, investmentSize.value, true)
+})
 let deactivated = false
 onMounted(() => {
   void load()
