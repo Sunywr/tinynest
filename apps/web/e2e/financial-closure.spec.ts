@@ -74,6 +74,17 @@ test('global screenshot entry explains unsupported receipts', async ({ page }) =
     status: 422, json: { error: { code: 'ocr_unrecognized', message: '暂不支持识别此图片，请手动录入' } },
   }))
   await nav.getByRole('button', { name: '图片记账' }).click()
+  const dialog = page.getByRole('dialog', { name: '图片记账' })
+  await expect(dialog).toBeVisible()
+  await expect.poll(async () => {
+    const box = await dialog.boundingBox()
+    return box ? Math.abs(844 - box.y - box.height) : Infinity
+  }).toBeLessThan(2)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect.poll(async () => {
+    const box = await dialog.boundingBox()
+    return box ? Math.abs(720 - box.x - box.width / 2) + Math.abs(450 - box.y - box.height / 2) : Infinity
+  }).toBeLessThan(2)
   await page.getByLabel('上传招商银行理财赎回或基金分红截图').setInputFiles({
     name: 'unsupported.png', mimeType: 'image/png', buffer: Buffer.from('Zml4dHVyZQ==', 'base64'),
   })
