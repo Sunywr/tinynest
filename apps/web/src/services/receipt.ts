@@ -1,7 +1,7 @@
 import { request } from './api'
 
 type ReceiptFields = { id: string; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
-export type InvestmentReceipt = ReceiptFields & { action: 'sell' | 'dividend' }
+export type InvestmentReceipt = ReceiptFields & { action: 'buy' | 'sell' | 'dividend' }
 
 export async function recognizeReceipt(file: File, signal: AbortSignal): Promise<InvestmentReceipt> {
   if (file.size > 5 * 1024 * 1024) throw new Error('请选择不超过 5 MB 的截图')

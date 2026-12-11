@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseInvestmentReceipt(t *testing.T) {
 	tests := []struct {
@@ -30,6 +33,36 @@ func TestReceiptRejectsUnsupportedImages(t *testing.T) {
 	} {
 		if got, ok := parseInvestmentReceipt(raw); ok || (got.Action == "dividend" && got.Name != "") {
 			t.Errorf("unsupported image was accepted: %+v", got)
+		}
+	}
+}
+
+func TestParseStockBuyReceipt(t *testing.T) {
+	raw := `当日 委托 详情
+
+港股 红利
+
+买 入
+
+513530
+委托日期
+2026-12-11
+委托金额4381
+委托状态
+全部成交
+成交价格
+1.46
+成交数量
+3000
+成交金额
+4380`
+	got, ok := parseStockBuyReceipt(raw)
+	if !ok || got != (investmentReceipt{Action: "buy", Code: "513530", Name: "港股红利", On: "2026-12-11", Quantity: "3000", Amount: "4380.00"}) {
+		t.Fatalf("unexpected receipt: %+v", got)
+	}
+	for _, invalid := range []string{strings.Replace(raw, "全部成交", "部分成交", 1), strings.Replace(raw, "买 入", "卖 出", 1), strings.Replace(raw, "4380", "4382", 1)} {
+		if _, ok := parseStockBuyReceipt(invalid); ok {
+			t.Fatal("accepted an invalid trade")
 		}
 	}
 }

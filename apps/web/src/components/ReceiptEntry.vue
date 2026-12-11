@@ -14,7 +14,7 @@ const candidates = ref<{ account: InvestmentAccount; holding: InvestmentHolding 
 const cash = ref<Account[]>([])
 const busy = ref(false)
 const issue = ref('')
-const label = computed(() => draft.value?.action === 'dividend' ? '基金现金分红' : '理财赎回')
+const label = computed(() => draft.value?.action === 'buy' ? '证券买入' : draft.value?.action === 'dividend' ? '基金现金分红' : '理财赎回')
 let pending: AbortController | undefined
 
 function reset() {
@@ -49,7 +49,7 @@ async function upload(event: Event) {
     const result = await api.investments()
     if (pending !== controller) return
     cash.value = result.items.filter(account => account.kind === 'cash' && account.status === 'active')
-    const accounts = result.investments.accounts.filter(account => account.kind === 'wealth' && account.status === 'active')
+    const accounts = result.investments.accounts.filter(account => (item.action === 'buy' ? account.kind === 'security' && /上海证券/.test(account.name + account.institution) : account.kind === 'wealth') && account.status === 'active')
     candidates.value = accounts.flatMap(account => account.holdings
       .filter(holding => holding.quantity_micros > 0 && matchesReceipt(item, holding))
       .map(holding => ({ account, holding })))
@@ -81,7 +81,7 @@ defineExpose({ open })
       </form>
     </header>
     <div class="receipt-body">
-      <p class="receipt-description">支持招商银行理财赎回和基金现金分红截图。</p>
+      <p class="receipt-description">支持上海证券已成交买入、招商银行理财赎回和基金现金分红。</p>
       <label class="receipt-upload" :class="{ 'is-busy': busy }">
         <input type="file" accept="image/jpeg,image/png" aria-label="上传招商银行理财赎回或基金分红截图"
           :disabled="busy" @change="upload">

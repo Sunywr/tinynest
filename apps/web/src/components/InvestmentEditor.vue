@@ -62,6 +62,7 @@ async function readReceipt(event: Event) {
     const result = await request<Receipt>('/investment-operations', {
       method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal: controller.signal,
     })
+    if ((result.action as string) === 'buy') throw new Error('请从「图片记账」录入上海证券买入截图')
     const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
     if (result.code ? normalize(holding.symbol) !== result.code : normalize(holding.name) !== normalize(result.name)) {
       throw new Error('截图中的产品与当前持仓不符，请核对后在对应持仓重新上传')

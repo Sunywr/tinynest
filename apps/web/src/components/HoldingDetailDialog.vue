@@ -51,7 +51,7 @@ async function readReceipt(event: Event) {
   try {
     const result = await recognizeReceipt(file, controller.signal)
     if (receiptRequest !== controller) return
-    if (!wealth.value || !matchesReceipt(result, target)) {
+    if (!supportsReceipt(result) || !matchesReceipt(result, target)) {
       throw new Error('截图中的产品与当前持仓不符，请从「图片记账」打开对应持仓')
     }
     prefillReceipt(result)
@@ -86,11 +86,15 @@ const breakEvenMicros = computed(() => {
   return h && h.quantity_micros ? Math.round(h.net_cost_minor * 10000000000 / h.quantity_micros) : 0
 })
 const tradeFee = computed(() => {
-  if (receipt.value) return "截图手续费 ¥" + receipt.value.fee
+  if (receipt.value?.fee) return "截图手续费 ¥" + receipt.value.fee
   let amount = 0
   try { amount = scaled(form.amount, 2) } catch { /* Show the rate while the amount is incomplete. */ }
   return investmentFeeCaption(action.value, holding.value?.trade_fee_rate_ppm, amount)
 })
+
+function supportsReceipt(draft: InvestmentReceipt) {
+  return draft.action === 'buy' ? holding.value?.account_kind === 'security' && /上海证券/.test(holding.value.account_name) : wealth.value
+}
 
 function prefillReceipt(draft: InvestmentReceipt) {
   action.value = draft.action
@@ -110,7 +114,7 @@ async function open(id: string, draft?: InvestmentReceipt) {
   dialog.value?.showModal()
   await reload(1)
   if (draft && dialog.value?.open && holdingID.value === id && holding.value) {
-    if (active.value && wealth.value && matchesReceipt(draft, holding.value)) prefillReceipt(draft)
+    if (active.value && supportsReceipt(draft) && matchesReceipt(draft, holding.value)) prefillReceipt(draft)
     else issue.value = '截图中的产品与当前持仓不符，或持仓已清仓'
   }
 }
@@ -279,7 +283,7 @@ defineExpose({ open })
           <input type="file" accept="image/jpeg,image/png" :disabled="receiptBusy || busy" @change="readReceipt">
         </label>
         <p v-if="receiptBusy" role="status">正在识别截图…</p>
-        <p v-if="receipt" role="status">请核对截图实收 ¥{{ receipt.amount }}，手续费 ¥{{ receipt.fee }}。</p>
+        <p v-if="receipt" role="status">请核对截图成交金额 ¥{{ receipt.amount }}。{{ receipt.fee ? "截图手续费 ¥" + receipt.fee : "截图未列手续费，按账户现有规则计算。" }}</p>
         <form v-if="action" class="holding-detail-form" @submit.prevent="save">
           <p class="holding-detail-form-title">{{ actions[action] }}{{ holding!.name }}</p>
           <div class="holding-detail-form-grid">

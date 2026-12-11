@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"os/exec"
@@ -75,6 +76,34 @@ func parseInvestmentReceipt(raw string) (investmentReceipt, bool) {
 	return out, out.Amount != "" && out.Fee != "" && validDate(out.On)
 }
 
+// Shanghai Securities' order detail lists the executed values below the order status.
+func parseStockBuyReceipt(raw string) (investmentReceipt, bool) {
+	text := receiptSpace.ReplaceAllString(raw, "")
+	capture := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if len(m) != 2 {
+			return ""
+		}
+		return m[1]
+	}
+	name := capture(`当日委托详情\s*([^\n0-9]{2,24}?)\s*买入\s*[0-9]{6}\s*委托日期`)
+	code := capture(`买入\s*([0-9]{6})\s*委托日期`)
+	on := capture(`委托日期\s*` + receiptDate)
+	price := capture(`成交价格\s*([0-9]+(?:\.[0-9]{1,4})?)\s*(?:\n|$)`)
+	qty := capture(`成交数量\s*([1-9][0-9]{0,8})\s*(?:\n|$)`)
+	amount := capture(`成交金额\s*([0-9]+(?:\.[0-9]{1,2})?)\s*(?:\n|$)`)
+	if name == "" || code == "" || !validDate(on) || !regexp.MustCompile(`委托状态\s*全部成交\s*成交价格`).MatchString(text) {
+		return investmentReceipt{}, false
+	}
+	p, pOK := new(big.Rat).SetString(price)
+	q, qOK := new(big.Rat).SetString(qty)
+	total, totalOK := new(big.Rat).SetString(amount)
+	if !pOK || !qOK || !totalOK || total.Sign() <= 0 || new(big.Rat).Mul(p, q).FloatString(2) != total.FloatString(2) {
+		return investmentReceipt{}, false
+	}
+	return investmentReceipt{Action: "buy", Code: code, Name: strings.TrimSpace(name), On: on, Quantity: qty, Amount: total.FloatString(2)}, true
+}
+
 func (a *API) handleInvestmentReceipt(w http.ResponseWriter, r *http.Request) {
 	select {
 	case receiptOCRSlot <- struct{}{}:
@@ -102,6 +131,10 @@ func (a *API) handleInvestmentReceipt(w http.ResponseWriter, r *http.Request) {
 		raw, err := cmd.Output()
 		if err != nil {
 			writeErr(w, 503, "ocr_unavailable", "截图识别暂不可用，请稍后重试")
+			return
+		}
+		if stock, ok := parseStockBuyReceipt(string(raw)); ok {
+			writeJSON(w, 200, stock)
 			return
 		}
 		receipt, ok := parseInvestmentReceipt(string(raw))
