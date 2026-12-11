@@ -30,6 +30,14 @@ type cmbCatalogPerformance struct {
 	} `json:"tqilstw4z3"`
 }
 
+type cmbWealthScoreParts struct {
+	Return    int `json:"return"`
+	Basis     int `json:"basis"`
+	Risk      int `json:"risk"`
+	Liquidity int `json:"liquidity"`
+	Threshold int `json:"threshold"`
+}
+
 type cmbCatalogProduct struct {
 	Code            string                 `json:"code"`
 	Name            string                 `json:"name"`
@@ -45,6 +53,10 @@ type cmbCatalogProduct struct {
 	UnderlyingCode  string                 `json:"ripcod,omitempty"`
 	HoldDays        *int                   `json:"hold_days,omitempty"`
 	YearReturnBP    *int                   `json:"year_return_bp,omitempty"`
+	Score           int                    `json:"score"`
+	Recommendation  string                 `json:"recommendation,omitempty"`
+	ScoreBreakdown  *cmbWealthScoreParts   `json:"score_breakdown,omitempty"`
+	ScoreNote       string                 `json:"score_note,omitempty"`
 }
 
 func (a *API) handleCmbWealthCatalog(w http.ResponseWriter, r *http.Request) {

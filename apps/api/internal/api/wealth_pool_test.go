@@ -106,3 +106,73 @@ func TestCmbManualScanCoalescesAndLimitsRequests(t *testing.T) {
 	a.cmbPool.record(nil, time.Now(), nil)
 	scan(http.StatusTooManyRequests)
 }
+
+func TestCmbWealthScoringAndRanking(t *testing.T) {
+	intPtr := func(v int) *int { return &v }
+	items := []cmbCatalogProduct{
+		{
+			Code: "TOP01", Name: "招银稳健7天", Risk: "R1", Basis: "2.40%–3.00%", Minimum: "1",
+			HoldDays: intPtr(7), YearReturnBP: intPtr(275),
+		},
+		{
+			Code: "REC01", Name: "招银稳健90天", Risk: "R2", Basis: "2.50%–3.20%", Minimum: "1",
+			HoldDays: intPtr(90), YearReturnBP: intPtr(260),
+		},
+		{
+			Code: "ALT01", Name: "新发稳健品", Risk: "R2", Basis: "2.60%–3.20%", Minimum: "1",
+		},
+		{
+			Code: "NEG01", Name: "负收益短持", Risk: "R2", Basis: "3.00%–4.00%", Minimum: "1",
+			HoldDays: intPtr(7), YearReturnBP: intPtr(-30),
+		},
+		{
+			Code: "LOW01", Name: "长期限低收益", Risk: "R2", Basis: "1.80%–2.10%", Minimum: "10000",
+			HoldDays: intPtr(365), YearReturnBP: intPtr(180),
+		},
+		{
+			Code: "WIDE01", Name: "宽基准高波动", Risk: "R2", Basis: "2.00%–4.20%", Minimum: "100",
+			HoldDays: intPtr(30), YearReturnBP: intPtr(700),
+		},
+	}
+
+	filters, err := parseCmbPoolFilters(url.Values{"basis_min_bp": {""}, "basis_max_bp": {""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ranked := filterCmbPool(items, filters)
+	if len(ranked) != len(items) {
+		t.Fatalf("got %d items, want %d", len(ranked), len(items))
+	}
+	byCode := map[string]cmbCatalogProduct{}
+	for _, item := range ranked {
+		byCode[item.Code] = item
+	}
+
+	if got := byCode["TOP01"]; got.Score != 90 || got.Recommendation != "强烈推荐" || got.ScoreBreakdown == nil || got.ScoreBreakdown.Risk != 20 || got.ScoreBreakdown.Liquidity != 20 {
+		t.Fatalf("unexpected TOP01 score: %+v", got)
+	}
+	if got := byCode["REC01"]; got.Score != 75 || got.Recommendation != "推荐" {
+		t.Fatalf("unexpected REC01 score: %+v", got)
+	}
+	if got := byCode["ALT01"]; got.Score != 62 || got.Recommendation != "备选" {
+		t.Fatalf("unexpected ALT01 score: %+v", got)
+	}
+	if got := byCode["NEG01"]; got.Score != 60 || got.Recommendation != "谨慎" {
+		t.Fatalf("negative return product must be downgraded to 谨慎: %+v", got)
+	}
+	if got := byCode["LOW01"]; got.Score != 46 || got.Recommendation != "谨慎" {
+		t.Fatalf("unexpected LOW01 score: %+v", got)
+	}
+	// WIDE01: return(>600)=26, basis(mid=310=>20, span=220>150=>-2 => 18), risk(R2)=15, liquidity(30d)=14, threshold(100)=5 => 78
+	if got := byCode["WIDE01"]; got.Score != 78 || got.Recommendation != "推荐" || got.ScoreBreakdown.Return != 26 || got.ScoreBreakdown.Basis != 18 {
+		t.Fatalf("unexpected WIDE01 score: %+v", got)
+	}
+
+	// Verify descending score order: TOP01(90) > WIDE01(78) > REC01(75) > ALT01(62) > NEG01(60) > LOW01(46)
+	wantOrder := []string{"TOP01", "WIDE01", "REC01", "ALT01", "NEG01", "LOW01"}
+	for i, code := range wantOrder {
+		if ranked[i].Code != code {
+			t.Fatalf("rank %d: got %s (score=%d), want %s", i, ranked[i].Code, ranked[i].Score, code)
+		}
+	}
+}

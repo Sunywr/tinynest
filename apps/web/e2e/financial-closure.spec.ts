@@ -3403,16 +3403,35 @@ test('信用卡账户以记账风格显示银行和平台标识', async ({ page 
   await expect(mark('美团月付')).toHaveCSS('color', 'rgb(133, 85, 0)')
 })
 
-test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账日', async ({ page }) => {
+test('稳健理财按综合评分推荐并支持精简筛选与手动扫描', async ({ page }) => {
   await signIn(page)
   const overview = sampleInvestmentOverview()
   await page.route(/\/api\/v1\/accounts\?include=credit_debt(,|%2C)investments/, route =>
     route.fulfill({ json: { items: [], credit_debt: { cards: [] }, investments: overview } }))
-  await page.route('**/api/v1/investment-wealth-nav?view=pool*', route => route.fulfill({ json: {
-    items: [{ code: 'AUTO001', name: '自动入池产品', orgName: '测试机构', risk: 'R1', zbasPrf: '2.50%–4.00%', buynfq: '100', hold_days: 7, year_return_bp: 271 }],
-    checked_at: '2026-12-09T00:00:00Z',
-    failed: false,
-  } }))
+  const mockItems = [
+    {
+      code: 'TOP001', name: '招银稳健7天精选', orgName: '招银理财', risk: 'R1',
+      zbasPrf: '2.40%–3.00%', buynfq: '1', hold_days: 7, year_return_bp: 275, zprfDat: '2026-12-08',
+      score: 90, recommendation: '强烈推荐',
+      score_breakdown: { return: 28, basis: 17, risk: 20, liquidity: 20, threshold: 5 },
+      score_note: '收益、风险与流动性综合占优',
+    },
+    {
+      code: 'REC002', name: '兴银稳健90天', orgName: '兴银理财', risk: 'R2',
+      zbasPrf: '2.50%–3.20%', buynfq: '100', hold_days: 90, year_return_bp: 260, zprfDat: '2026-12-08',
+      score: 75, recommendation: '推荐',
+      score_breakdown: { return: 28, basis: 17, risk: 15, liquidity: 10, threshold: 5 },
+      score_note: '综合表现均衡，适合稳健配置',
+    },
+  ]
+  await page.route('**/api/v1/investment-wealth-nav?view=pool*', route => {
+    const query = new URL(route.request().url()).searchParams
+    const risk = query.get('risk') || ''
+    const holdMax = query.get('hold_max_days') ? Number(query.get('hold_max_days')) : null
+    const items = mockItems.filter(item =>
+      (!risk || item.risk === risk) && (holdMax === null || item.hold_days <= holdMax))
+    return route.fulfill({ json: { items, checked_at: '2026-12-09T00:00:00Z', failed: false, running: false } })
+  })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/assets')
   await page.getByRole('button', { name: /^稳健 / }).click()
@@ -3422,86 +3441,44 @@ test('稳健理财在窄屏按持有期排序并过滤基准、风险和到账�
   await entry.click()
   await expect(page.getByRole('dialog', { name: '投资详情' })).toBeVisible()
   const screen = page.getByRole('region', { name: '稳健理财' })
-  await page.route('**/api/v1/investment-wealth-nav?view=catalog*', route => {
-    const query = new URL(route.request().url()).searchParams
-    if (query.get('q') === '连接失败') return route.fulfill({ status: 502, json: {} })
-    if (query.get('q') === 'CAT001') return route.fulfill({ json: {
-      items: [{ code: 'CAT001', name: '目录待核验品', orgName: '测试机构', risk: 'R2', zbasPrf: '2.50%–4.00%', buynfq: '100' }],
-      partial: false,
-    } })
-    return route.fulfill({ json: { items: [], partial: false } })
-  })
-  const pool = screen.getByRole('region', { name: '自动候选池' })
-  await expect(pool.getByText('自动入池产品', { exact: true })).toBeVisible()
-  await expect(pool).toContainText('产品名称标注 7 天')
-  await expect(pool).toContainText('近一年年化 2.71%')
-  await pool.getByLabel('最短持有期上限（天）').fill('6')
-  await pool.getByRole('button', { name: '应用条件' }).click()
-  await expect(pool.getByText('自动入池产品', { exact: true })).toBeHidden()
-  await pool.getByLabel('最短持有期上限（天）').fill('7')
-  await expect(async () => {
-    await pool.getByRole('button', { name: '应用条件' }).click()
-    await expect(pool.getByText('自动入池产品', { exact: true })).toBeVisible({ timeout: 500 })
-  }).toPass()
+
+  const list = screen.getByRole('list', { name: '推荐产品' }).getByRole('listitem')
+  await expect(list).toHaveCount(2)
+  await expect(list.first()).toContainText('招银稳健7天精选')
+  await expect(list.first()).toContainText('强烈推荐 · 90分')
+  await expect(list.first()).toContainText('2.75%')
+  await expect(list.first()).toContainText('收益 28/35')
+  await expect(list.first().getByRole('link', { name: '查看招行公告' })).toHaveAttribute('href', /productdetail\?code=TOP001$/)
+
+  await screen.getByText('评分规则说明（满分 100 分）').click()
+  await expect(screen).toContainText('≥80 强烈推荐')
+
+  await screen.getByLabel('最短持有期').selectOption('30')
+  await expect(list).toHaveCount(1)
+  await expect(list.first()).toContainText('招银稳健7天精选')
+
+  await screen.getByLabel('最短持有期').selectOption('')
+  await expect(list).toHaveCount(2)
+  await screen.getByLabel('风险等级').selectOption('R2')
+  await expect(list).toHaveCount(1)
+  await expect(list.first()).toContainText('兴银稳健90天')
+
+  await screen.getByLabel('风险等级').selectOption('')
+  await screen.getByLabel('关键词').fill('兴银')
+  await expect(list).toHaveCount(1)
+  await expect(list.first()).toContainText('兴银稳健90天')
+
   await page.route('**/api/v1/investment-wealth-nav/scan', route => route.fulfill({ status: 202, json: { running: true } }))
   const scanResponse = page.waitForResponse(response => response.url().endsWith('/investment-wealth-nav/scan') && response.request().method() === 'POST')
-  await pool.getByRole('button', { name: '立即扫描' }).click()
+  await screen.getByRole('button', { name: '立即扫描' }).click()
   expect((await scanResponse).status()).toBe(202)
-  await expect(screen.getByRole('list', { name: '筛选结果' })).toHaveCount(0)
-  await screen.getByText('手动查询招行产品', { exact: true }).click()
-  const lookup = screen.getByLabel('招行产品名称或代码')
-  await lookup.fill('连接失败')
-  await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
-  await expect(screen.getByRole('alert')).toContainText('查询失败')
-  await lookup.fill('无匹配产品')
-  await expect(async () => {
-    await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
-    await expect(screen.getByText('本次查询没有符合风险和基准区间的开放产品。')).toBeVisible({ timeout: 500 })
-  }).toPass()
-  await screen.getByLabel('本人测评允许的最高风险').selectOption('2')
-  await lookup.fill('CAT001')
-  await expect(async () => {
-    await screen.getByRole('button', { name: '查询招行产品', exact: true }).click()
-    await expect(screen.getByText('目录待核验品', { exact: true })).toBeVisible({ timeout: 500 })
-  }).toPass()
-  await expect(screen.getByRole('list', { name: '筛选结果' })).toHaveCount(0)
-  await screen.getByRole('list', { name: '待核验产品' }).getByRole('button', { name: '核验条款' }).click()
-  await expect(screen.getByLabel('产品代码', { exact: true })).toHaveValue('CAT001')
-  await expect(screen.getByLabel('年化基准下限（%）')).toHaveValue('2.5')
-  await expect(screen.getByLabel('最短持有天数')).toHaveValue('')
-  await expect(screen.getByRole('link', { name: '打开招行产品公告及说明书' })).toHaveAttribute('href', /productdetail\?code=CAT001$/)
-  async function add(name: string, days: number, lower: string, risk: string) {
-    await screen.getByLabel('产品名称', { exact: true }).fill(name)
-    await screen.getByLabel('产品代码').fill(name)
-    await screen.getByLabel('发行机构').fill('测试机构')
-    await screen.getByLabel('招行风险等级').selectOption(risk)
-    await screen.getByLabel('年化基准下限（%）').fill(lower)
-    await screen.getByLabel('年化基准上限（%）').fill('4')
-    await screen.getByLabel('起购金额（元）').fill('100')
-    await screen.getByLabel('最短持有天数').fill(String(days))
-    await screen.getByLabel('普通赎回预计到账日').fill('2030-01-07')
-    await screen.getByRole('checkbox').check()
-    await screen.getByRole('button', { name: '加入筛选' }).click()
-    await expect(screen.getByRole('checkbox')).not.toBeChecked()
-    // Let the app-wide duplicate-submit guard expire before the next entry.
-    await page.waitForTimeout(450)
-  }
-  await add('三十天候选', 30, '3.5', '1')
-  await add('七天候选', 7, '2.5', '2')
-  await add('低于基准下限', 1, '2.49', '1')
-  const results = screen.getByRole('list', { name: '筛选结果' }).getByRole('listitem')
-  await expect(results).toHaveCount(2)
-  await expect(results.first()).toContainText('期限 100 分')
-  await screen.getByLabel('本人测评允许的最高风险').selectOption('1')
-  await expect(results).toHaveCount(1)
-  await expect(results.first()).toContainText('三十天候选')
-  await screen.getByLabel('用钱日期').fill('2030-01-08')
-  await expect(results).toHaveCount(0)
-  await expect(screen.getByText('没有符合当前条件的产品。', { exact: true })).toBeVisible()
+
   await page.getByRole('button', { name: '关闭投资详情' }).click()
   await expect(entry).toBeFocused()
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(entry).toBeVisible()
-  await entry.click()
-  await expect(screen).toBeVisible()
+  await expect(async () => {
+    await entry.click()
+    await expect(screen).toBeVisible({ timeout: 1000 })
+  }).toPass()
 })
