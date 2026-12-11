@@ -195,6 +195,7 @@ func main() {
 		}
 	}
 	businessAPI := api.New(database, api.Options{
+		DataDir:                dataDir,
 		SetupToken:             setupToken,
 		MailKey:                mailKey,
 		SetupDisabled:          setupDisabled,

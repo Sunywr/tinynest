@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,14 +16,17 @@ import (
 	"time"
 )
 
-const cmbPoolInterval = 6 * time.Hour
 const cmbPoolRetry = 15 * time.Minute
+const cmbPoolCacheFilename = "cmb-wealth-pool.json"
+
+var cmbPoolScheduleHours = []int{8, 20}
 
 type cmbWealthPool struct {
 	mu         sync.RWMutex
 	snapshot   cmbPoolSnapshot
 	wake       chan struct{}
 	lastManual time.Time
+	cachePath  string
 }
 
 type cmbPoolSnapshot struct {
@@ -30,6 +36,86 @@ type cmbPoolSnapshot struct {
 	Failed    bool                `json:"failed"`
 }
 
+type cmbPoolCacheFile struct {
+	Items     []cmbCatalogProduct `json:"items"`
+	CheckedAt time.Time           `json:"checked_at"`
+}
+
+func shanghaiTZ() *time.Location {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		return time.FixedZone("Asia/Shanghai", 8*3600)
+	}
+	return loc
+}
+
+// nextCmbPoolSchedule returns the next scheduled scan time in Asia/Shanghai
+// (daily at 08:00 and 20:00).
+func nextCmbPoolSchedule(now time.Time) time.Time {
+	loc := shanghaiTZ()
+	local := now.In(loc)
+	y, m, d := local.Date()
+	for _, hour := range cmbPoolScheduleHours {
+		candidate := time.Date(y, m, d, hour, 0, 0, 0, loc)
+		if candidate.After(local) {
+			return candidate.UTC()
+		}
+	}
+	return time.Date(y, m, d+1, cmbPoolScheduleHours[0], 0, 0, 0, loc).UTC()
+}
+
+func (pool *cmbWealthPool) loadFromDisk() bool {
+	if pool.cachePath == "" {
+		return false
+	}
+	raw, err := os.ReadFile(pool.cachePath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("CMB wealth pool cache read failed", "path", pool.cachePath, "error", err)
+		}
+		return false
+	}
+	var cached cmbPoolCacheFile
+	if err := json.Unmarshal(raw, &cached); err != nil || cached.CheckedAt.IsZero() {
+		slog.Warn("CMB wealth pool cache invalid, will rescan", "path", pool.cachePath, "error", err)
+		return false
+	}
+	if cached.Items == nil {
+		cached.Items = []cmbCatalogProduct{}
+	}
+	checked := cached.CheckedAt.UTC()
+	pool.snapshot = cmbPoolSnapshot{Items: cached.Items, CheckedAt: &checked}
+	slog.Info("CMB wealth pool restored from cache", "items", len(cached.Items), "checked_at", checked.Format(time.RFC3339))
+	return true
+}
+
+func (pool *cmbWealthPool) saveToDisk(items []cmbCatalogProduct, checkedAt time.Time) {
+	if pool.cachePath == "" {
+		return
+	}
+	if items == nil {
+		items = []cmbCatalogProduct{}
+	}
+	payload, err := json.Marshal(cmbPoolCacheFile{Items: items, CheckedAt: checkedAt.UTC()})
+	if err != nil {
+		slog.Warn("CMB wealth pool cache marshal failed", "error", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(pool.cachePath), 0o700); err != nil {
+		slog.Warn("CMB wealth pool cache mkdir failed", "error", err)
+		return
+	}
+	tmpPath := pool.cachePath + ".tmp"
+	if err := os.WriteFile(tmpPath, payload, 0o600); err != nil {
+		slog.Warn("CMB wealth pool cache write failed", "error", err)
+		return
+	}
+	if err := os.Rename(tmpPath, pool.cachePath); err != nil {
+		slog.Warn("CMB wealth pool cache rename failed", "error", err)
+		_ = os.Remove(tmpPath)
+	}
+}
+
 func (a *API) StartCmbWealthPool(ctx context.Context) {
 	pool := &a.cmbPool
 	pool.mu.Lock()
@@ -37,55 +123,90 @@ func (a *API) StartCmbWealthPool(ctx context.Context) {
 		pool.mu.Unlock()
 		return
 	}
+	if a.opts.DataDir != "" {
+		pool.cachePath = filepath.Join(a.opts.DataDir, cmbPoolCacheFilename)
+	}
+	restored := pool.loadFromDisk()
 	pool.wake = make(chan struct{}, 1)
-	pool.snapshot.Running = true
+	if !restored {
+		pool.snapshot.Running = true
+	}
 	wake := pool.wake
 	pool.mu.Unlock()
+
 	go func() {
+		waitNext := restored
 		for ctx.Err() == nil {
+			if waitNext {
+				nextAt := nextCmbPoolSchedule(time.Now().UTC())
+				delay := time.Until(nextAt)
+				if delay < time.Second {
+					delay = time.Second
+				}
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-wake:
+					timer.Stop()
+				case <-timer.C:
+				}
+				pool.mu.Lock()
+				select {
+				case <-wake:
+				default:
+				}
+				pool.snapshot.Running = true
+				pool.mu.Unlock()
+			}
 			scanCtx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 			items, scanned, err := scanCmbWealthPool(scanCtx, readCmbCatalogPage)
 			cancel()
 			if ctx.Err() != nil {
 				return
 			}
-			pool.record(items, time.Now().UTC(), err)
-			delay := cmbPoolInterval
+			now := time.Now().UTC()
+			pool.record(items, now, err)
 			if err != nil {
-				delay = cmbPoolRetry
 				slog.Warn("CMB wealth pool refresh failed", "error", err)
-			} else {
-				slog.Info("CMB wealth pool refreshed", "scanned", scanned, "eligible_catalog", len(items))
+				timer := time.NewTimer(cmbPoolRetry)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-wake:
+					timer.Stop()
+				case <-timer.C:
+				}
+				pool.mu.Lock()
+				select {
+				case <-wake:
+				default:
+				}
+				pool.snapshot.Running = true
+				pool.mu.Unlock()
+				waitNext = false
+				continue
 			}
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-wake:
-				timer.Stop()
-			case <-timer.C:
-			}
-			pool.mu.Lock()
-			select {
-			case <-wake:
-			default:
-			}
-			pool.snapshot.Running = true
-			pool.mu.Unlock()
+			slog.Info("CMB wealth pool refreshed", "scanned", scanned, "eligible_catalog", len(items))
+			waitNext = true
 		}
 	}()
 }
 
 func (pool *cmbWealthPool) record(items []cmbCatalogProduct, now time.Time, err error) {
 	pool.mu.Lock()
-	defer pool.mu.Unlock()
 	pool.snapshot.Running = false
 	if err != nil {
 		pool.snapshot.Failed = true
+		pool.mu.Unlock()
 		return
 	}
-	pool.snapshot = cmbPoolSnapshot{Items: items, CheckedAt: &now}
+	checked := now.UTC()
+	pool.snapshot = cmbPoolSnapshot{Items: items, CheckedAt: &checked}
+	pool.mu.Unlock()
+	pool.saveToDisk(items, checked)
 }
 
 func (a *API) handleCmbWealthScan(w http.ResponseWriter, _ *http.Request) {

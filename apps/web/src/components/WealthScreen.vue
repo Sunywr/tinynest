@@ -284,7 +284,7 @@ function shortDateRange(from?: string, to?: string) {
     <div class="wealth-status">
       <p class="wealth-note">理财非存款，历史年化与业绩基准仅供参考，购买前请核对产品说明书及赎回到账规则。</p>
       <p v-if="scanError" role="alert" class="wealth-alert">{{ scanError }}</p>
-      <p v-if="poolCheckedAt" class="wealth-meta">最近完整扫描 {{ poolCheckedAt }}（北京时间）</p>
+      <p v-if="poolCheckedAt" class="wealth-meta">最近完整扫描 {{ poolCheckedAt }}（北京时间 · 每日 08:00 / 20:00 自动更新）</p>
       <p v-if="pool?.running" role="status" class="wealth-meta">正在扫描招行目录，完成后自动更新。</p>
       <p v-else-if="poolError || pool?.failed" role="alert" class="wealth-alert">
         {{ poolCheckedAt ? '扫描更新失败，暂显示上次完整结果。' : '暂未取得完整扫描结果，系统将重试。' }}

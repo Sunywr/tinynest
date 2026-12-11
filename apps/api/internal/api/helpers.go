@@ -57,6 +57,7 @@ type LoginLimiterConfig struct {
 // implicit "guess from r.TLS" behaviour: security attributes must be declared.
 // A zero value is a local-development default, never a production default.
 type Options struct {
+	DataDir                string
 	InvestmentPushSocket   string
 	InvestmentPushUserID   string
 	InvestmentReviewOrigin string

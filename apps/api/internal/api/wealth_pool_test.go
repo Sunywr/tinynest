@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -179,5 +180,54 @@ func TestCmbWealthScoringAndRanking(t *testing.T) {
 		if ranked[i].Code != code {
 			t.Fatalf("rank %d: got %s (score=%d), want %s", i, ranked[i].Code, ranked[i].Score, code)
 		}
+	}
+}
+
+func TestNextCmbPoolSchedule(t *testing.T) {
+	loc := shanghaiTZ()
+	cases := []struct {
+		now  time.Time
+		want time.Time
+	}{
+		{time.Date(2026, 12, 11, 7, 59, 0, 0, loc), time.Date(2026, 12, 11, 8, 0, 0, 0, loc)},
+		{time.Date(2026, 12, 11, 8, 0, 0, 0, loc), time.Date(2026, 12, 11, 20, 0, 0, 0, loc)},
+		{time.Date(2026, 12, 11, 15, 30, 0, 0, loc), time.Date(2026, 12, 11, 20, 0, 0, 0, loc)},
+		{time.Date(2026, 12, 11, 20, 0, 0, 0, loc), time.Date(2026, 12, 12, 8, 0, 0, 0, loc)},
+		{time.Date(2026, 12, 11, 23, 59, 0, 0, loc), time.Date(2026, 12, 12, 8, 0, 0, 0, loc)},
+	}
+	for _, tc := range cases {
+		got := nextCmbPoolSchedule(tc.now).In(loc)
+		if !got.Equal(tc.want) {
+			t.Fatalf("nextCmbPoolSchedule(%s) = %s, want %s", tc.now, got, tc.want)
+		}
+	}
+}
+
+func TestCmbWealthPoolPersistence(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), cmbPoolCacheFilename)
+	days := 7
+	yr := 284
+	saved := []cmbCatalogProduct{{
+		Code: "GY040221", Name: "工银7天", Risk: "R2", Basis: "1.60%-2.60%", Minimum: "1",
+		HoldDays: &days, YearReturnBP: &yr,
+		PeriodReturns: []cmbPeriodReturn{{Key: "1m", Label: "近一月", AnnualBP: 152}},
+	}}
+	checkedAt := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	var writer cmbWealthPool
+	writer.cachePath = cachePath
+	writer.record(saved, checkedAt, nil)
+	// A subsequent failed refresh must not overwrite the saved snapshot on disk.
+	writer.record(nil, checkedAt.Add(time.Hour), errors.New("upstream timeout"))
+
+	var reader cmbWealthPool
+	reader.cachePath = cachePath
+	if !reader.loadFromDisk() {
+		t.Fatal("expected pool snapshot to restore from disk")
+	}
+	if reader.snapshot.CheckedAt == nil || !reader.snapshot.CheckedAt.Equal(checkedAt) ||
+		len(reader.snapshot.Items) != 1 || reader.snapshot.Items[0].Code != "GY040221" ||
+		len(reader.snapshot.Items[0].PeriodReturns) != 1 {
+		t.Fatalf("unexpected restored snapshot: %+v", reader.snapshot)
 	}
 }
