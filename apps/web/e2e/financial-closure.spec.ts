@@ -85,7 +85,7 @@ test('global screenshot entry explains unsupported receipts', async ({ page }) =
     const box = await dialog.boundingBox()
     return box ? Math.abs(720 - box.x - box.width / 2) + Math.abs(450 - box.y - box.height / 2) : Infinity
   }).toBeLessThan(2)
-  await page.getByLabel('上传招商银行理财赎回或基金分红截图').setInputFiles({
+  await page.getByLabel('上传交易截图').setInputFiles({
     name: 'unsupported.png', mimeType: 'image/png', buffer: Buffer.from('Zml4dHVyZQ==', 'base64'),
   })
   await expect(page.getByRole('dialog', { name: '图片记账' }).getByRole('alert')).toContainText('请手动录入')

@@ -83,7 +83,7 @@ defineExpose({ open })
     <div class="receipt-body">
       <p class="receipt-description">支持上海证券已成交买入、招商银行理财赎回和基金现金分红。</p>
       <label class="receipt-upload" :class="{ 'is-busy': busy }">
-        <input type="file" accept="image/jpeg,image/png" aria-label="上传招商银行理财赎回或基金分红截图"
+        <input type="file" accept="image/jpeg,image/png" aria-label="上传交易截图"
           :disabled="busy" @change="upload">
         <span class="receipt-icon">
           <LoaderCircle v-if="busy" :size="24" class="receipt-spinner" aria-hidden="true" />

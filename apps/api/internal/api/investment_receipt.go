@@ -92,7 +92,9 @@ func parseStockBuyReceipt(raw string) (investmentReceipt, bool) {
 	price := capture(`成交价格\s*([0-9]+(?:\.[0-9]{1,4})?)\s*(?:\n|$)`)
 	qty := capture(`成交数量\s*([1-9][0-9]{0,8})\s*(?:\n|$)`)
 	amount := capture(`成交金额\s*([0-9]+(?:\.[0-9]{1,2})?)\s*(?:\n|$)`)
-	if name == "" || code == "" || !validDate(on) || !regexp.MustCompile(`委托状态\s*全部成交\s*成交价格`).MatchString(text) {
+	ordered := capture(`委托数量\s*([1-9][0-9]{0,8})\s*(?:
+|$)`)
+	if name == "" || code == "" || qty != ordered || !validDate(on) || !regexp.MustCompile(`委托状态\s*全部成[交区]\s*成交价格`).MatchString(text) {
 		return investmentReceipt{}, false
 	}
 	p, pOK := new(big.Rat).SetString(price)

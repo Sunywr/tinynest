@@ -47,9 +47,10 @@ func TestParseStockBuyReceipt(t *testing.T) {
 513530
 委托日期
 2026-12-11
+委托数量3000
 委托金额4381
 委托状态
-全部成交
+全部成区
 成交价格
 1.46
 成交数量
@@ -60,7 +61,7 @@ func TestParseStockBuyReceipt(t *testing.T) {
 	if !ok || got != (investmentReceipt{Action: "buy", Code: "513530", Name: "港股红利", On: "2026-12-11", Quantity: "3000", Amount: "4380.00"}) {
 		t.Fatalf("unexpected receipt: %+v", got)
 	}
-	for _, invalid := range []string{strings.Replace(raw, "全部成交", "部分成交", 1), strings.Replace(raw, "买 入", "卖 出", 1), strings.Replace(raw, "4380", "4382", 1)} {
+	for _, invalid := range []string{strings.Replace(raw, "全部成区", "部分成交", 1), strings.Replace(raw, "买 入", "卖 出", 1), strings.Replace(raw, "4380", "4382", 1)} {
 		if _, ok := parseStockBuyReceipt(invalid); ok {
 			t.Fatal("accepted an invalid trade")
 		}
