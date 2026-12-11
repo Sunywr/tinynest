@@ -66,12 +66,17 @@ func TestCmbWealthPoolCompletePages(t *testing.T) {
 
 func TestCmbDisclosedMetricsAndCustomFilters(t *testing.T) {
 	var item cmbCatalogProduct
-	if err := json.Unmarshal([]byte(`{"code":"A1","risk":"R2","name":"稳健最短持有30天36号","ripcod":"A1","zprfDat":"2026年12月08日","zbasPrf":"2.40%–4.00%","pastPerf":{"tqilstw4z3":[{"zripCod":"A1","zprfTyp":"A","zyeaYld":"9.99"},{"zripCod":"X","zprfTyp":"D","zyeaYld":"8.88"},{"zripCod":"A1","zprfTyp":"D","zyeaYld":"2.75"}]}}`), &item); err != nil {
+	if err := json.Unmarshal([]byte(`{"code":"A1","risk":"R2","name":"稳健最短持有30天36号","ripcod":"A1","zprfDat":"2026年12月08日","zbasPrf":"2.40%–4.00%","pastPerf":{"tqilstw4z3":[{"zripCod":"A1","zprfTyp":"A","zyeaYld":"1.52"},{"zripCod":"A1","zprfTyp":"B","zyeaYld":"2.47"},{"zripCod":"A1","zprfTyp":"C","zyeaYld":"2.63"},{"zripCod":"X","zprfTyp":"D","zyeaYld":"8.88"},{"zripCod":"A1","zprfTyp":"D","zyeaYld":"2.75"},{"zripCod":"A1","zprfTyp":"F","zyeaYld":"2.87","znavBdt":"20251110"}]}}`), &item); err != nil {
 		t.Fatal(err)
 	}
 	item.readDisclosedMetrics()
 	if item.HoldDays == nil || *item.HoldDays != 30 || item.YearReturnBP == nil || *item.YearReturnBP != 275 || item.PerformanceDate != "2026-12-08" {
 		t.Fatalf("incorrect disclosed metrics: %+v", item)
+	}
+	if len(item.PeriodReturns) != 5 || item.PeriodReturns[0].Key != "1m" || item.PeriodReturns[0].AnnualBP != 152 ||
+		item.PeriodReturns[2].Key != "6m" || item.PeriodReturns[2].AnnualBP != 263 ||
+		item.PeriodReturns[4].Key != "since" || item.PeriodReturns[4].StartDate != "2025-11-10" {
+		t.Fatalf("incorrect period returns: %+v", item.PeriodReturns)
 	}
 	filters, err := parseCmbPoolFilters(url.Values{
 		"risk": {"R2"}, "basis_min_bp": {"240"}, "hold_max_days": {"30"}, "year_min_bp": {"275"}, "year_max_bp": {"300"},

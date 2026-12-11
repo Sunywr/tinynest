@@ -13,6 +13,28 @@ interface ScoreBreakdown {
   threshold: number
 }
 
+interface PeriodReturn {
+  key: string
+  label: string
+  annual_bp: number
+  start_date?: string
+}
+
+interface WeekPerformance {
+  code: string
+  week_return_bp: number | null
+  week_days?: number
+  from_date?: string
+  to_date?: string
+  latest_nav_micros?: number
+}
+
+interface WeekState {
+  loading: boolean
+  failed: boolean
+  data?: WeekPerformance
+}
+
 interface CatalogProduct {
   code: string
   name: string
@@ -23,6 +45,7 @@ interface CatalogProduct {
   hold_days?: number
   year_return_bp?: number
   zprfDat?: string
+  period_returns?: PeriodReturn[]
   score: number
   recommendation?: string
   score_breakdown?: ScoreBreakdown
@@ -165,6 +188,51 @@ function formatMinimum(raw: string) {
   const value = raw.trim()
   return value ? `${value} 元起购` : '起购金额见说明书'
 }
+
+const expandedKey = ref<string | null>(null)
+const weekPerf = ref<Record<string, WeekState>>({})
+
+function itemKey(item: CatalogProduct) {
+  return item.risk + ':' + item.code
+}
+
+async function loadWeekPerformance(code: string, force = false) {
+  const existing = weekPerf.value[code]
+  if (!force && existing && (existing.loading || existing.data)) return
+  weekPerf.value = { ...weekPerf.value, [code]: { loading: true, failed: false } }
+  try {
+    const params = new URLSearchParams({ view: 'performance', code })
+    const data = await request<WeekPerformance>('/investment-wealth-nav?' + params)
+    weekPerf.value = { ...weekPerf.value, [code]: { loading: false, failed: false, data } }
+  } catch {
+    weekPerf.value = { ...weekPerf.value, [code]: { loading: false, failed: true } }
+  }
+}
+
+function togglePeriods(item: CatalogProduct) {
+  const key = itemKey(item)
+  if (expandedKey.value === key) {
+    expandedKey.value = null
+    return
+  }
+  expandedKey.value = key
+  void loadWeekPerformance(item.code)
+}
+
+function formatBP(bp: number) {
+  return (bp / 100).toFixed(2) + '%'
+}
+
+function bpTone(bp: number) {
+  if (bp > 0) return 'val-pos'
+  if (bp < 0) return 'val-neg'
+  return ''
+}
+
+function shortDateRange(from?: string, to?: string) {
+  if (!from || !to) return ''
+  return `${from.slice(5)}~${to.slice(5)}`
+}
 </script>
 
 <template>
@@ -232,46 +300,93 @@ function formatMinimum(raw: string) {
     </div>
 
     <ul v-if="filteredItems.length" class="wealth-list" aria-label="推荐产品">
-      <li v-for="item in filteredItems.slice(0, resultLimit)" :key="item.risk + ':' + item.code" class="wealth-item">
-        <div class="item-top">
-          <div class="item-title-wrap">
-            <strong class="item-name">{{ item.name }}</strong>
-            <div class="item-meta">{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ formatMinimum(item.buynfq) }}</div>
+      <li v-for="item in filteredItems.slice(0, resultLimit)" :key="itemKey(item)" class="wealth-item">
+        <div class="item-clickable" @click="togglePeriods(item)">
+          <div class="item-top">
+            <div class="item-title-wrap">
+              <strong class="item-name">{{ item.name }}</strong>
+              <div class="item-meta">{{ item.orgName }} · {{ item.code }} · P{{ item.risk }} · {{ formatMinimum(item.buynfq) }}</div>
+            </div>
+            <span class="score-badge" :class="'tone-' + recommendationTone(item.recommendation)">
+              {{ item.recommendation || '待评' }} · {{ item.score }}分
+            </span>
           </div>
-          <span class="score-badge" :class="'tone-' + recommendationTone(item.recommendation)">
-            {{ item.recommendation || '待评' }} · {{ item.score }}分
-          </span>
+
+          <div class="item-metrics">
+            <div class="metric-cell">
+              <span class="metric-label">近一年年化</span>
+              <strong class="metric-value">
+                {{ item.year_return_bp === undefined ? '未披露' : formatBP(item.year_return_bp) }}
+              </strong>
+              <span v-if="item.zprfDat" class="metric-sub">截至 {{ item.zprfDat }}</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">业绩比较基准</span>
+              <strong class="metric-value">{{ item.zbasPrf || '未披露' }}</strong>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">最短持有期</span>
+              <strong class="metric-value">{{ item.hold_days !== undefined ? item.hold_days + ' 天' : '见说明书' }}</strong>
+            </div>
+          </div>
+
+          <div v-if="item.score_breakdown" class="score-breakdown">
+            收益 {{ item.score_breakdown.return }}/35 ·
+            基准 {{ item.score_breakdown.basis }}/20 ·
+            风险 {{ item.score_breakdown.risk }}/20 ·
+            流动性 {{ item.score_breakdown.liquidity }}/20 ·
+            门槛 {{ item.score_breakdown.threshold }}/5
+          </div>
         </div>
 
-        <div class="item-metrics">
-          <div class="metric-cell">
-            <span class="metric-label">近一年年化</span>
-            <strong class="metric-value">
-              {{ item.year_return_bp === undefined ? '未披露' : (item.year_return_bp / 100).toFixed(2) + '%' }}
-            </strong>
-            <span v-if="item.zprfDat" class="metric-sub">截至 {{ item.zprfDat }}</span>
+        <div v-if="expandedKey === itemKey(item)" class="period-panel" role="region" :aria-label="item.name + '各周期年化收益率'">
+          <div class="period-head">
+            <span class="period-title">各周期年化收益率</span>
+            <span v-if="item.zprfDat" class="period-date">招行披露截至 {{ item.zprfDat }}</span>
           </div>
-          <div class="metric-cell">
-            <span class="metric-label">业绩比较基准</span>
-            <strong class="metric-value">{{ item.zbasPrf || '未披露' }}</strong>
+          <div class="period-grid">
+            <div class="period-cell">
+              <span class="period-label">近一周</span>
+              <template v-if="weekPerf[item.code]?.loading">
+                <span class="period-muted">计算中…</span>
+              </template>
+              <template v-else-if="weekPerf[item.code]?.failed">
+                <span class="period-muted">获取失败</span>
+                <button type="button" class="period-retry" @click.stop="loadWeekPerformance(item.code, true)">重试</button>
+              </template>
+              <template v-else-if="weekPerf[item.code]?.data && weekPerf[item.code]?.data?.week_return_bp !== null">
+                <strong class="period-val" :class="bpTone(weekPerf[item.code]!.data!.week_return_bp!)">
+                  {{ formatBP(weekPerf[item.code]!.data!.week_return_bp!) }}
+                </strong>
+                <span class="period-sub">{{ shortDateRange(weekPerf[item.code]!.data!.from_date, weekPerf[item.code]!.data!.to_date) }}</span>
+              </template>
+              <template v-else>
+                <span class="period-muted">暂无数据</span>
+              </template>
+            </div>
+            <div v-for="period in item.period_returns ?? []" :key="period.key" class="period-cell">
+              <span class="period-label">{{ period.label }}</span>
+              <strong class="period-val" :class="bpTone(period.annual_bp)">{{ formatBP(period.annual_bp) }}</strong>
+              <span v-if="period.start_date" class="period-sub">{{ period.start_date }} 起</span>
+            </div>
           </div>
-          <div class="metric-cell">
-            <span class="metric-label">最短持有期</span>
-            <strong class="metric-value">{{ item.hold_days !== undefined ? item.hold_days + ' 天' : '见说明书' }}</strong>
-          </div>
-        </div>
-
-        <div v-if="item.score_breakdown" class="score-breakdown">
-          收益 {{ item.score_breakdown.return }}/35 ·
-          基准 {{ item.score_breakdown.basis }}/20 ·
-          风险 {{ item.score_breakdown.risk }}/20 ·
-          流动性 {{ item.score_breakdown.liquidity }}/20 ·
-          门槛 {{ item.score_breakdown.threshold }}/5
+          <p v-if="!(item.period_returns?.length)" class="period-empty">招行目录暂未披露该产品的其他周期历史年化。</p>
         </div>
 
         <div class="item-foot">
           <span v-if="item.score_note" class="item-note">{{ item.score_note }}</span>
-          <a :href="catalogDetails(item)" target="_blank" rel="noopener noreferrer" class="item-link">查看招行公告</a>
+          <div class="item-foot-actions">
+            <button
+              type="button"
+              class="period-toggle"
+              data-repeat-click
+              :aria-expanded="expandedKey === itemKey(item)"
+              @click="togglePeriods(item)"
+            >
+              {{ expandedKey === itemKey(item) ? '收起各周期收益' : '查看各周期收益' }}
+            </button>
+            <a :href="catalogDetails(item)" target="_blank" rel="noopener noreferrer" class="item-link">查看招行公告</a>
+          </div>
         </div>
       </li>
     </ul>
@@ -474,6 +589,87 @@ function formatMinimum(raw: string) {
   color: var(--muted);
 }
 
+.item-clickable {
+  display: grid;
+  gap: .6rem;
+  cursor: pointer;
+}
+
+.period-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: .7rem .75rem;
+  display: grid;
+  gap: .55rem;
+}
+
+.period-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.period-title {
+  font-size: .82rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.period-date,
+.period-empty,
+.period-sub,
+.period-muted {
+  font-size: .74rem;
+  color: var(--muted);
+}
+
+.period-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+  gap: .45rem;
+}
+
+.period-cell {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: .45rem .55rem;
+  display: grid;
+  gap: .15rem;
+  align-content: start;
+}
+
+.period-label {
+  font-size: .74rem;
+  color: var(--muted);
+}
+
+.period-val {
+  font-size: .92rem;
+  color: var(--text);
+}
+
+.val-pos {
+  color: var(--cat-3-ink);
+}
+
+.val-neg {
+  color: var(--cat-1-ink);
+}
+
+.period-retry {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-deep);
+  font-size: .74rem;
+  font-weight: 600;
+}
+
 .item-foot {
   display: flex;
   align-items: center;
@@ -481,6 +677,28 @@ function formatMinimum(raw: string) {
   gap: .5rem;
   flex-wrap: wrap;
   font-size: .82rem;
+}
+
+.item-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  flex-wrap: wrap;
+}
+
+.period-toggle {
+  padding: .2rem .55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: .78rem;
+  font-weight: 600;
+}
+
+.period-toggle:hover {
+  border-color: var(--primary);
+  color: var(--primary-deep);
 }
 
 .item-note {

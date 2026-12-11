@@ -3412,6 +3412,13 @@ test('稳健理财按综合评分推荐并支持精简筛选与手动扫描', as
     {
       code: 'TOP001', name: '招银稳健7天精选', orgName: '招银理财', risk: 'R1',
       zbasPrf: '2.40%–3.00%', buynfq: '1', hold_days: 7, year_return_bp: 275, zprfDat: '2026-12-08',
+      period_returns: [
+        { key: '1m', label: '近一月', annual_bp: 195 },
+        { key: '3m', label: '近三月', annual_bp: 242 },
+        { key: '6m', label: '近半年', annual_bp: 261 },
+        { key: '1y', label: '近一年', annual_bp: 275 },
+        { key: 'since', label: '成立以来', annual_bp: 288, start_date: '2025-06-01' },
+      ],
       score: 90, recommendation: '强烈推荐',
       score_breakdown: { return: 28, basis: 17, risk: 20, liquidity: 20, threshold: 5 },
       score_note: '收益、风险与流动性综合占优',
@@ -3424,6 +3431,14 @@ test('稳健理财按综合评分推荐并支持精简筛选与手动扫描', as
       score_note: '综合表现均衡，适合稳健配置',
     },
   ]
+  let perfRequests = 0
+  await page.route('**/api/v1/investment-wealth-nav?view=performance*', route => {
+    perfRequests++
+    return route.fulfill({ json: {
+      code: 'TOP001', week_return_bp: 185, week_days: 7,
+      from_date: '2026-12-01', to_date: '2026-12-08', latest_nav_micros: 1039800,
+    } })
+  })
   await page.route('**/api/v1/investment-wealth-nav?view=pool*', route => {
     const query = new URL(route.request().url()).searchParams
     const risk = query.get('risk') || ''
@@ -3449,6 +3464,24 @@ test('稳健理财按综合评分推荐并支持精简筛选与手动扫描', as
   await expect(list.first()).toContainText('2.75%')
   await expect(list.first()).toContainText('收益 28/35')
   await expect(list.first().getByRole('link', { name: '查看招行公告' })).toHaveAttribute('href', /productdetail\?code=TOP001$/)
+
+  await list.first().getByRole('button', { name: '查看各周期收益' }).click()
+  const periods = screen.getByRole('region', { name: '招银稳健7天精选各周期年化收益率' })
+  await expect(periods).toContainText('近一周')
+  await expect(periods).toContainText('1.85%')
+  await expect(periods).toContainText('12-01~12-08')
+  await expect(periods).toContainText('近一月')
+  await expect(periods).toContainText('1.95%')
+  await expect(periods).toContainText('近半年')
+  await expect(periods).toContainText('2.61%')
+  await expect(periods).toContainText('成立以来')
+  await expect(periods).toContainText('2.88%')
+  expect(perfRequests).toBe(1)
+  await list.first().getByRole('button', { name: '收起各周期收益' }).click()
+  await expect(periods).toBeHidden()
+  await list.first().getByRole('button', { name: '查看各周期收益' }).click()
+  await expect(periods).toBeVisible()
+  expect(perfRequests).toBe(1)
 
   await screen.getByText('评分规则说明（满分 100 分）').click()
   await expect(screen).toContainText('≥80 强烈推荐')

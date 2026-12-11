@@ -56,3 +56,20 @@ func TestWealthNAVSources(t *testing.T) {
 		}
 	}
 }
+
+func TestCmbWeekReturnComputation(t *testing.T) {
+	quotes := []wealthQuote{
+		{Date: "2026-12-10", Price: 1039800},
+		{Date: "2026-12-09", Price: 1039800},
+		{Date: "2026-12-03", Price: 1039600},
+		{Date: "2026-11-30", Price: 1039500},
+	}
+	perf := computeCmbWeekReturn("GY040221", quotes)
+	if perf.WeekReturnBP == nil || *perf.WeekReturnBP != 100 || perf.WeekDays != 7 || perf.FromDate != "2026-12-03" || perf.ToDate != "2026-12-10" {
+		t.Fatalf("unexpected week performance: %+v", perf)
+	}
+	short := computeCmbWeekReturn("NEW01", quotes[:2])
+	if short.WeekReturnBP != nil || short.ToDate != "2026-12-10" {
+		t.Fatalf("expected nil week return when <7 days history, got %+v", short)
+	}
+}

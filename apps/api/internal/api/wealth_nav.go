@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,6 +38,9 @@ func (a *API) handleWealthNAV(w http.ResponseWriter, r *http.Request) {
 		return
 	case "catalog":
 		a.handleCmbWealthCatalog(w, r)
+		return
+	case "performance":
+		a.handleCmbWealthPerformance(w, r)
 		return
 	}
 	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
@@ -143,6 +147,15 @@ func fetchBocommNAV(ctx context.Context, code string) (*wealthQuote, error) {
 }
 
 func fetchCmbNAV(ctx context.Context, code string) (*wealthQuote, error) {
+	quotes, err := fetchCmbNAVHistory(ctx, code, 10)
+	if err != nil || len(quotes) == 0 {
+		return nil, err
+	}
+	latest := quotes[0]
+	return &latest, nil
+}
+
+func fetchCmbNAVHistory(ctx context.Context, code string, pageSize int) ([]wealthQuote, error) {
 	var product struct {
 		ReturnCode string
 		Body       []struct {
@@ -172,7 +185,7 @@ func fetchCmbNAV(ctx context.Context, code string) (*wealthQuote, error) {
 		}
 	}
 	body, err := json.Marshal(map[string]any{
-		"saaCod": saa, "funCod": function, "pageIndex": 1, "pageSize": 10, "startDate": "", "endDate": "",
+		"saaCod": saa, "funCod": function, "pageIndex": 1, "pageSize": pageSize, "startDate": "", "endDate": "",
 	})
 	if err != nil {
 		return nil, err
@@ -192,14 +205,97 @@ func fetchCmbNAV(ctx context.Context, code string) (*wealthQuote, error) {
 	if result.ReturnCode != "SUC0000" {
 		return nil, nil
 	}
-	var latest *wealthQuote
+	byDate := map[string]wealthQuote{}
 	for _, row := range result.Body.Data {
-		quote := parseWealthQuote(row.Price, row.Date, "20060102", "招商银行理财平台")
-		if quote != nil && (latest == nil || quote.Date > latest.Date) {
-			latest = quote
+		if quote := parseWealthQuote(row.Price, row.Date, "20060102", "招商银行理财平台"); quote != nil {
+			byDate[quote.Date] = *quote
 		}
 	}
-	return latest, nil
+	quotes := make([]wealthQuote, 0, len(byDate))
+	for _, q := range byDate {
+		quotes = append(quotes, q)
+	}
+	sort.Slice(quotes, func(i, j int) bool {
+		return quotes[i].Date > quotes[j].Date
+	})
+	return quotes, nil
+}
+
+type cmbWealthPerformance struct {
+	Code            string `json:"code"`
+	WeekReturnBP    *int   `json:"week_return_bp"`
+	WeekDays        int    `json:"week_days,omitempty"`
+	FromDate        string `json:"from_date,omitempty"`
+	ToDate          string `json:"to_date,omitempty"`
+	LatestNAVMicros int64  `json:"latest_nav_micros,omitempty"`
+}
+
+func computeCmbWeekReturn(code string, quotes []wealthQuote) cmbWealthPerformance {
+	perf := cmbWealthPerformance{Code: code}
+	if len(quotes) == 0 {
+		return perf
+	}
+	latest := quotes[0]
+	perf.ToDate = latest.Date
+	perf.LatestNAVMicros = latest.Price
+	latestDay, err := time.Parse(time.DateOnly, latest.Date)
+	if err != nil {
+		return perf
+	}
+	var base *wealthQuote
+	baseDays := 0
+	for i := 1; i < len(quotes); i++ {
+		day, err := time.Parse(time.DateOnly, quotes[i].Date)
+		if err != nil {
+			continue
+		}
+		diff := int(latestDay.Sub(day).Hours() / 24)
+		if diff >= 7 && diff <= 14 {
+			q := quotes[i]
+			base = &q
+			baseDays = diff
+			break
+		}
+	}
+	if base == nil || base.Price <= 0 {
+		return perf
+	}
+	// annual_bp = round((latest - base) / base * 365 / baseDays * 10000)
+	num := new(big.Rat).SetInt64(latest.Price - base.Price)
+	den := new(big.Rat).SetInt64(base.Price)
+	rate := new(big.Rat).Quo(num, den)
+	rate.Mul(rate, new(big.Rat).SetFrac64(365*10000, int64(baseDays)))
+	if bp, err := json.Number(rate.FloatString(0)).Int64(); err == nil {
+		v := int(bp)
+		perf.WeekReturnBP = &v
+		perf.WeekDays = baseDays
+		perf.FromDate = base.Date
+	}
+	return perf
+}
+
+func (a *API) handleCmbWealthPerformance(w http.ResponseWriter, r *http.Request) {
+	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
+	if !wealthCode.MatchString(code) {
+		writeErr(w, 400, "invalid_request", "请提供有效的产品代码")
+		return
+	}
+	select {
+	case marketSlots <- struct{}{}:
+		defer func() { <-marketSlots }()
+	default:
+		writeErr(w, 503, "nav_busy", "净值查询繁忙，请稍后重试")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	quotes, err := fetchCmbNAVHistory(ctx, code, 15)
+	if err != nil {
+		writeErr(w, 502, "nav_unavailable", "净值来源暂时不可用，请稍后重试")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, computeCmbWeekReturn(code, quotes))
 }
 
 func readCmbNAV(ctx context.Context, path, body string, dst any) error {
