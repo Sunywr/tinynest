@@ -1,7 +1,11 @@
 import { request } from './api'
 
-type ReceiptFields = { id: string; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
+type ReceiptFields = { id: string; account_kind?: 'security' | 'wealth'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
 export type InvestmentReceipt = ReceiptFields & { action: 'buy' | 'sell' | 'dividend' }
+
+export function isSecurityReceipt(draft: Pick<InvestmentReceipt, 'action' | 'account_kind'>) {
+  return draft.account_kind === 'security' || draft.action === 'buy'
+}
 
 export async function recognizeReceipt(file: File, signal: AbortSignal): Promise<InvestmentReceipt> {
   if (file.size > 5 * 1024 * 1024) throw new Error('请选择不超过 5 MB 的截图')

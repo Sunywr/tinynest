@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { matchesReceipt, recognizeReceipt, receiptGross, type InvestmentReceipt } from '../services/receipt'
+import { isSecurityReceipt, matchesReceipt, recognizeReceipt, receiptGross, type InvestmentReceipt } from '../services/receipt'
 import PageControls from "./PageControls.vue"
 import { computed, reactive, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -93,7 +93,7 @@ const tradeFee = computed(() => {
 })
 
 function supportsReceipt(draft: InvestmentReceipt) {
-  return draft.action === 'buy' ? holding.value?.account_kind === 'security' && /上海证券/.test(holding.value.account_name) : wealth.value
+  return isSecurityReceipt(draft) ? holding.value?.account_kind === 'security' && /上海证券/.test(holding.value.account_name) : wealth.value
 }
 
 function prefillReceipt(draft: InvestmentReceipt) {
@@ -279,7 +279,7 @@ defineExpose({ open })
         </div>
         <p v-else-if="!active" class="inline-notice">该持仓已清仓，仅保留历史记录。</p>
 
-        <label v-if="canWrite && active" class="field-label">上传交易截图（理财赎回、基金分红）
+        <label v-if="canWrite && active" class="field-label">上传交易截图（证券买入与分红、理财赎回、基金分红）
           <input type="file" accept="image/jpeg,image/png" :disabled="receiptBusy || busy" @change="readReceipt">
         </label>
         <p v-if="receiptBusy" role="status">正在识别截图…</p>

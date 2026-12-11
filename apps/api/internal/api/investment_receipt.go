@@ -18,13 +18,14 @@ import (
 )
 
 type investmentReceipt struct {
-	Action   string `json:"action"`
-	Code     string `json:"code"`
-	Name     string `json:"name"`
-	Amount   string `json:"amount"`
-	Quantity string `json:"quantity"`
-	Fee      string `json:"fee"`
-	On       string `json:"on"`
+	Action      string `json:"action"`
+	AccountKind string `json:"account_kind,omitempty"`
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Amount      string `json:"amount"`
+	Quantity    string `json:"quantity"`
+	Fee         string `json:"fee"`
+	On          string `json:"on"`
 }
 
 var receiptSpace = regexp.MustCompile(`[\t \r　]+`)
@@ -103,7 +104,47 @@ func parseStockBuyReceipt(raw string) (investmentReceipt, bool) {
 	if !pOK || !qOK || !totalOK || total.Sign() <= 0 || new(big.Rat).Mul(p, q).FloatString(2) != total.FloatString(2) {
 		return investmentReceipt{}, false
 	}
-	return investmentReceipt{Action: "buy", Code: code, Name: strings.TrimSpace(name), On: on, Quantity: qty, Amount: total.FloatString(2)}, true
+	return investmentReceipt{Action: "buy", AccountKind: "security", Code: code, Name: strings.TrimSpace(name), On: on, Quantity: qty, Amount: total.FloatString(2)}, true
+}
+
+// Shanghai Securities' historical settlement detail lists cash dividends with a 红利 badge.
+func parseStockDividendReceipt(raw string) (investmentReceipt, bool) {
+	text := receiptSpace.ReplaceAllString(raw, "")
+	capture := func(pattern string) string {
+		m := regexp.MustCompile(pattern).FindStringSubmatch(text)
+		if len(m) != 2 {
+			return ""
+		}
+		return m[1]
+	}
+	name := capture(`历史交割详情\s*([^\n0-9]{2,24}?)\s*红利\s*[0-9]{6}\s*成交日期`)
+	code := capture(`红利\s*([0-9]{6})\s*成交日期`)
+	rawOn := capture(`成交日期\s*([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})\s*(?:\n|$)`)
+	on := rawOn
+	if len(on) == 8 {
+		on = on[0:4] + "-" + on[4:6] + "-" + on[6:8]
+	}
+	price := capture(`成交价格\s*([0-9]+(?:\.[0-9]{1,6})?)\s*(?:\n|$)`)
+	qty := capture(`成交数量\s*([1-9][0-9]{0,8})\s*(?:\n|$)`)
+	amount := strings.ReplaceAll(capture(`成交.?金额\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:\n|$)`), ",", "")
+	if name == "" || code == "" || !validDate(on) || !strings.Contains(text, "佣金") || !strings.Contains(text, "印花税") || !strings.Contains(text, "过户费") {
+		return investmentReceipt{}, false
+	}
+	p, pOK := new(big.Rat).SetString(price)
+	q, qOK := new(big.Rat).SetString(qty)
+	total, totalOK := new(big.Rat).SetString(amount)
+	if !pOK || !qOK || !totalOK || p.Sign() <= 0 || total.Sign() <= 0 || new(big.Rat).Mul(p, q).FloatString(2) != total.FloatString(2) {
+		return investmentReceipt{}, false
+	}
+	return investmentReceipt{
+		Action:      "dividend",
+		AccountKind: "security",
+		Code:        code,
+		Name:        strings.TrimSpace(name),
+		On:          on,
+		Amount:      total.FloatString(2),
+		Fee:         "0.00",
+	}, true
 }
 
 func (a *API) handleInvestmentReceipt(w http.ResponseWriter, r *http.Request) {
@@ -137,6 +178,10 @@ func (a *API) handleInvestmentReceipt(w http.ResponseWriter, r *http.Request) {
 		}
 		if stock, ok := parseStockBuyReceipt(string(raw)); ok {
 			writeJSON(w, 200, stock)
+			return
+		}
+		if stockDividend, ok := parseStockDividendReceipt(string(raw)); ok {
+			writeJSON(w, 200, stockDividend)
 			return
 		}
 		receipt, ok := parseInvestmentReceipt(string(raw))

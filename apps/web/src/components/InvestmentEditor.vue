@@ -32,7 +32,7 @@ const editorHeading = ref<HTMLElement>()
 const editingOperation = computed(() => Boolean(importedEdit.value || replacement.value))
 let historyRequest = 0
 let listScrollTop = 0
-type Receipt = { action: 'sell' | 'dividend'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
+type Receipt = { action: 'sell' | 'dividend'; account_kind?: 'security' | 'wealth'; code: string; name: string; amount: string; quantity: string; fee: string; on: string }
 const receipt = ref<Receipt>()
 const receiptBusy = ref(false)
 let receiptRequest: AbortController | undefined
@@ -62,7 +62,7 @@ async function readReceipt(event: Event) {
     const result = await request<Receipt>('/investment-operations', {
       method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' }, signal: controller.signal,
     })
-    if ((result.action as string) === 'buy') throw new Error('请从「图片记账」录入上海证券买入截图')
+    if ((result.action as string) === 'buy' || result.account_kind === 'security') throw new Error('请从「图片记账」录入上海证券交易或分红截图')
     const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '').toUpperCase()
     if (result.code ? normalize(holding.symbol) !== result.code : normalize(holding.name) !== normalize(result.name)) {
       throw new Error('截图中的产品与当前持仓不符，请核对后在对应持仓重新上传')

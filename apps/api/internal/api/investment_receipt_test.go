@@ -58,12 +58,88 @@ func TestParseStockBuyReceipt(t *testing.T) {
 成交金额
 4380`
 	got, ok := parseStockBuyReceipt(raw)
-	if !ok || got != (investmentReceipt{Action: "buy", Code: "513530", Name: "港股红利", On: "2026-12-11", Quantity: "3000", Amount: "4380.00"}) {
+	if !ok || got != (investmentReceipt{Action: "buy", AccountKind: "security", Code: "513530", Name: "港股红利", On: "2026-12-11", Quantity: "3000", Amount: "4380.00"}) {
 		t.Fatalf("unexpected receipt: %+v", got)
 	}
 	for _, invalid := range []string{strings.Replace(raw, "全部成区", "部分成交", 1), strings.Replace(raw, "买 入", "卖 出", 1), strings.Replace(raw, "4380", "4382", 1)} {
 		if _, ok := parseStockBuyReceipt(invalid); ok {
 			t.Fatal("accepted an invalid trade")
+		}
+	}
+}
+
+func TestParseStockDividendReceipt(t *testing.T) {
+	raw := `904
+
+<
+
+x
+
+历史交割详情
+
+建设银行
+
+红利
+
+601939
+
+成交日期
+
+20261211
+
+成交时间
+
+00:00:00
+
+成交价格
+
+0.201
+
+成交数量
+
+700
+
+成交人金额
+
+140.7
+
+佣金
+
+印花税
+
+过户费
+
+附加费
+
+结算费
+
+交易规费`
+	want := investmentReceipt{
+		Action:      "dividend",
+		AccountKind: "security",
+		Code:        "601939",
+		Name:        "建设银行",
+		On:          "2026-12-11",
+		Amount:      "140.70",
+		Fee:         "0.00",
+	}
+	got, ok := parseStockDividendReceipt(raw)
+	if !ok || got != want {
+		t.Fatalf("unexpected dividend receipt: %+v (%v), want %+v", got, ok, want)
+	}
+	withExactLabel := strings.Replace(strings.Replace(raw, "成交人金额", "成交金额", 1), "20261211", "2026-12-11", 1)
+	if got, ok := parseStockDividendReceipt(withExactLabel); !ok || got != want {
+		t.Fatalf("unexpected exact-label dividend receipt: %+v (%v)", got, ok)
+	}
+	for _, invalid := range []string{
+		strings.Replace(raw, "红利", "11", 1),
+		strings.Replace(raw, "红利", "买入", 1),
+		strings.Replace(raw, "140.7", "140.8", 1),
+		strings.Replace(raw, "20261211", "20261399", 1),
+		strings.Replace(raw, "佣金", "", 1),
+	} {
+		if _, ok := parseStockDividendReceipt(invalid); ok {
+			t.Fatalf("accepted an invalid dividend receipt: %q", invalid)
 		}
 	}
 }
