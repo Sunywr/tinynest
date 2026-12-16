@@ -147,8 +147,8 @@ func (a *API) buildTransactionEntry(ctx context.Context, q db.Queryer, household
 		}
 		splits := []ledger.Split{{CategoryID: *v.CategoryID, Amount: v.Amount}}
 		if v.Type == "income" {
-			if account.Kind != "cash" {
-				return nil, errors.New("收入必须记入现金账户")
+			if account.Kind == "credit" {
+				return ledger.CreditIncome(c, account.ID, splits, v.Amount)
 			}
 			return ledger.Income(c, account.ID, splits, v.Amount)
 		}
@@ -829,6 +829,10 @@ func (a *API) handleCorrectTransaction(w http.ResponseWriter, r *http.Request) {
 		if err := insertTransactionRow(r.Context(), tx, p.HouseholdID, values, newIDValue, newEntryID, "", p.Username); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(r.Context(), `UPDATE statement_details SET transaction_id=?
+			WHERE household_id=? AND transaction_id=?`, newIDValue, p.HouseholdID, oldID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(r.Context(), `INSERT INTO transaction_source_metadata(transaction_id,source_id,item_key,kind,value)
 			SELECT ?,m.source_id,m.item_key,m.kind,m.value
 			FROM transaction_source_metadata m JOIN transactions t ON t.id=m.transaction_id
@@ -888,6 +892,13 @@ func (a *API) handleDeleteTransaction(w http.ResponseWriter, r *http.Request) {
 			return errTransactionNotPosted
 		}
 		if err := a.reversePosted(r.Context(), tx, p, row, newID("je")); err != nil {
+			return err
+		}
+		// A statement detail registration only vouches for a live ledger row.
+		// Removing the link lets the same bank line be analysed and booked again
+		// if the statement is re-uploaded.
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM statement_details
+			WHERE household_id=? AND transaction_id=?`, p.HouseholdID, id); err != nil {
 			return err
 		}
 		if err := audit(r.Context(), tx, p, "delete_transaction", "transaction", id, ""); err != nil {

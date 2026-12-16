@@ -35,6 +35,7 @@
 | 1 | 现金支出（金额 `v`，分类 `C`） | `5010:C` `v` | `1010:<账户>` `v` | `ledger.CashExpense` | `expense` |
 | 2 | 信用卡支出（金额 `v`，分类 `C`） | `5010:C` `v` | `2010:<账户>` `v` | `ledger.CreditExpense` | `expense` |
 | 3 | 收入（金额 `v`，分类 `C`，现金账户） | `1010:<账户>` `v` | `4010:C` `v` | `ledger.Income` | `income` |
+| 3b | 收入（金额 `v`，分类 `C`，信用卡账户） | `2010:<账户>` `v` | `4010:C` `v` | `ledger.CreditIncome` | `income` |
 | 4 | 现金账户互转 | `1010:<转入>` `v` | `1010:<转出>` `v` | `ledger.Transfer` | `transfer` |
 | 5 | 现金账户 → 信用卡（还款） | `2010:<信用卡>` `v` | `1010:<现金>` `v` | `ledger.RepayCredit` | `credit_repayment` |
 | 6 | 现金账户期初余额 | `1010:<账户>` `v` | `3010` `v` | `ledger.OpeningCash` | `opening_cash` |
@@ -43,7 +44,7 @@
 
 约束：
 
-- **收入必须记入现金账户**：`POST /transactions` 对 `type=income` 且账户 `kind=credit` 返回 400「收入必须记入现金账户」。
+- **收入支持现金或信用卡账户**：现金账户走规则 3（借 `1010` / 贷 `4010`）；信用卡账户走规则 3b（借 `2010` / 贷 `4010`），直接减少该卡负债与当期应还，不动现金，仍按 `4010:%` 计入收入统计。信用卡收入同样适用更正与冲正，冲正恢复负债与收入。
 - **支出**按所选账户类型自动走现金或信用卡分录；信用卡支出的现金余额不变、费用当期确认。
 - **转账**：转出与转入账户不能相同；`credit` 账户不能作为转出账户（错误提示「信用卡账户不能作为转出账户；还款请选择现金账户转入信用卡」）；`cash → credit` 按还款处理，`credit → cash` 被拒绝。
 - **还款不是支出**：现金 → 信用卡只做负债结算（借 `2010` / 贷 `1010`），不产生 `5010` 行，因此不计入支出统计。
@@ -58,7 +59,7 @@
 | API | 请求要点 | 分录 | 备注 |
 | --- | --- | --- | --- |
 | `POST /transactions`（`type=expense`） | `category_id`、`account_id`、`amount_minor`、`occurred_on` | 规则 1 或 2 | 分类 `kind` 必须为 `expense` |
-| `POST /transactions`（`type=income`） | 同上 | 规则 3 | 分类 `kind` 必须为 `income`；账户必须为 `cash` |
+| `POST /transactions`（`type=income`） | 同上 | 规则 3 或 3b | 分类 `kind` 必须为 `income`；账户可为 `cash` 或 `credit` |
 | `POST /transactions`（`type=transfer`） | `account_id`、`to_account_id` | 规则 4 或 5 | `category_id` 忽略 |
 | `POST /accounts/transfers` | `from_account_id`、`to_account_id` | 规则 4 或 5 | 备注缺省「账户转账」 |
 | `POST /accounts`（带 `opening_minor`） | `kind`、`opening_minor` | 规则 6 或 7 | 同时写 `account_opening_balances` |
@@ -76,8 +77,8 @@
 
 ## 5. 更正、删除与冲正
 
-- **更正**（`PATCH /transactions/{id}`）：同一事务内先构建替换分录（构建失败不动原流水），再冲正原分录、写替换分录与新流水行；`type` 不允许修改（返回 400「更正不支持修改流水类型，请冲正后重新记账」）。响应返回新流水 ID 与 `replaces` 原 ID。
-- **删除**（`DELETE /transactions/{id}`）：只写冲正分录并把原流水/原分录状态置 `reversed`，不物理删除；重复删除返回 409。
+- **更正**（`PATCH /transactions/{id}`）：同一事务内先构建替换分录（构建失败不动原流水），再冲正原分录、写替换分录与新流水行；`type` 不允许修改（返回 400「更正不支持修改流水类型，请冲正后重新记账」）。响应返回新流水 ID 与 `replaces` 原 ID。若原流水被 `statement_details` 引用，明细登记的 `transaction_id` 同事务改指向新流水。
+- **删除**（`DELETE /transactions/{id}`）：只写冲正分录并把原流水/原分录状态置 `reversed`，不物理删除；重复删除返回 409。若该流水被 `statement_details` 明细登记引用，删除同事务移除该明细登记行，使账单明细可在重新上传后重新判定入账；占位关联 `statement_placeholders` 保留以便显示「已冲正」。
 - **已冲正不可再操作**：服务端在事务内以 `transactions.status='posted'` 作为条件更新，影响行数不为 1 即失败回滚。
 - **冲正期间一致**：冲正沿用原 `occurred_on`，因此同月统计净额归零；不会把抵消额记到更正发生的月份。
 - 账户与分类的「删除」是软删除（`accounts.status='deleted'`、`categories.active=-1`），历史分录与研究余额保留。
@@ -124,7 +125,7 @@
 
 1. **账单周期**：账单截止日 = 事件日期当天或之后第一个 `statement_day`（按当月实际天数钳制）；周期开始日 = 上一月账单截止日的次日。例：账单日 5，2026-11-10 的消费归入 `2026-11-06 ~ 2026-12-05`。
 2. **还款日**：严格晚于账单截止日的第一个 `due_day`。例：账单日 5/还款日 23 → 11-05 截止、11-23 到期；账单日 25/还款日 13 → 12-25 截止、次年 01-13 到期。28/29/30/31 与闰年全部钳制到月末。
-3. **有效债务事件**：只取截至今天、`status='posted'` 且 `reversal_of` 为空的 `journal_entries`；消费须对应当前 `status='posted'` 的 `type=expense` 流水，还款须对应 `status='posted'` 的 `type=transfer` 且 `to_account_id` 为该卡；另加 `biz_type='opening_liability'` 的期初欠款。已冲正/已删除/已更正的旧记录不计入，其原分录与冲正分录仍完整保留在总账中。
+3. **有效债务事件**：只取截至今天、`status='posted'` 且 `reversal_of` 为空的 `journal_entries`；消费须对应当前 `status='posted'` 的 `type=expense` 流水，信用卡收入须对应 `status='posted'` 且 `account_id` 为该卡的 `type=income` 流水（借 `2010` 减少负债，按还款分配处理），还款须对应 `status='posted'` 的 `type=transfer` 且 `to_account_id` 为该卡；另加 `biz_type='opening_liability'` 的期初欠款。已冲正/已删除/已更正的旧记录不计入，其原分录与冲正分录仍完整保留在总账中。
 4. **还款分配**：按到期日从早到晚 FIFO 冲抵；还款多于欠款时为溢缴款（`credit_balance_minor`），欠款显示 0。
 5. **期初欠款**：视为在账户创建时已经出账，归入创建日之前最近的账单截止日，避免把已有欠款错误推到下一期。
 6. **聚合**：`total_debt_minor` 为全部未还（含未出账、逾期）；`unbilled_minor` 为账单截止日 > 今天的未还；`overdue_minor` 为到期日 < 今天的未还；`next_due_on` 只取今天及以后最早未还到期日。

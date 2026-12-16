@@ -151,6 +151,19 @@ func Income(c Context, accountID string, splits []Split, total money.Minor) (*En
 	return c.entry(BizIncome, lines...)
 }
 
+// CreditIncome: 借 信用负债 / 贷 收入分类. Recording income against a card
+// reduces the liability; cash is untouched.
+func CreditIncome(c Context, accountID string, splits []Split, total money.Minor) (*Entry, error) {
+	if err := money.MustPositive(total); err != nil {
+		return nil, err
+	}
+	if err := validateSplits(splits, total); err != nil {
+		return nil, err
+	}
+	lines := append([]Line{{Account: CreditSubject(accountID), Debit: total}}, incomeLines(splits)...)
+	return c.entry(BizIncome, lines...)
+}
+
 // Transfer: 借 转入账户 / 贷 转出账户. Net worth, income and expense are unchanged.
 func Transfer(c Context, fromAccountID, toAccountID string, amount money.Minor) (*Entry, error) {
 	if err := money.MustPositive(amount); err != nil {

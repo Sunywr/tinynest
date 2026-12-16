@@ -367,11 +367,12 @@ func loadCreditEvents(ctx context.Context, q db.Queryer, householdID, today stri
 		    OR (t.status='posted' AND (
 		      (e.biz_type='expense' AND t.type='expense' AND t.account_id=a.id
 		       AND (p.statement_id IS NOT NULL OR e.occurred_on<=?))
+		      OR (e.biz_type='income' AND t.type='income' AND t.account_id=a.id AND e.occurred_on<=?)
 		      OR (e.biz_type='credit_repayment' AND t.type='transfer' AND t.to_account_id=a.id)
 		    ))
 		  )
 		GROUP BY a.id,e.id,e.occurred_on,e.biz_type
-		ORDER BY a.id,e.occurred_on,MIN(e.created_at),e.id`, householdID, today, today, today)
+		ORDER BY a.id,e.occurred_on,MIN(e.created_at),e.id`, householdID, today, today, today, today)
 	if err != nil {
 		return err
 	}

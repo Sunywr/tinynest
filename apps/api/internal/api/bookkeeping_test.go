@@ -172,7 +172,7 @@ func TestBookkeepingLifecycle(t *testing.T) {
 	}
 	journalBalanced(t, database)
 
-	// Income: cash increases; credit accounts cannot receive income.
+	// Income: cash increases.
 	c.createIncome(50_000, "2026-11-12", incomeCategory, cash)
 	if got := c.accountBalance(cash); got != 147_000 {
 		t.Fatalf("cash after income = %d, want 147000", got)
@@ -211,6 +211,62 @@ func TestBookkeepingLifecycle(t *testing.T) {
 	if income != 50_000 || expense != 5_000 || balance != 45_000 {
 		t.Fatalf("stats = income %d expense %d balance %d, want 50000/5000/45000", income, expense, balance)
 	}
+}
+
+func TestCreditIncomeReducesLiabilityAndCanBeCorrectedOrReversed(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{})
+	defer ts.Close()
+	defer database.Close()
+	credit := c.createAccount("credit", "信用卡收入", 0)
+	expenseCategory := c.firstCategory("expense")
+	incomeCategory := c.firstCategory("income")
+
+	c.createExpense(2_000, "2026-11-10", expenseCategory, credit)
+	incomeID := c.createIncome(500, "2026-11-11", incomeCategory, credit)
+	if got := c.accountBalance(credit); got != -1_500 {
+		t.Fatalf("credit balance after income = %d, want -1500", got)
+	}
+	var bizType string
+	if err := database.QueryRow(`SELECT e.biz_type FROM journal_entries e
+		JOIN transactions t ON t.entry_id=e.id WHERE t.id=?`, incomeID).Scan(&bizType); err != nil {
+		t.Fatal(err)
+	}
+	if bizType != "income" {
+		t.Fatalf("credit income biz_type = %q, want income", bizType)
+	}
+	var debitOnCard, creditOnIncome int64
+	if err := database.QueryRow(`SELECT
+		COALESCE(SUM(CASE WHEN l.account_code='2010:'||t.account_id THEN l.debit_minor ELSE 0 END),0),
+		COALESCE(SUM(CASE WHEN l.account_code LIKE '4010:%' THEN l.credit_minor ELSE 0 END),0)
+		FROM journal_lines l JOIN transactions t ON t.entry_id=l.entry_id WHERE t.id=?`, incomeID).
+		Scan(&debitOnCard, &creditOnIncome); err != nil {
+		t.Fatal(err)
+	}
+	if debitOnCard != 500 || creditOnIncome != 500 {
+		t.Fatalf("credit income lines = debit card %d / credit income %d, want 500/500", debitOnCard, creditOnIncome)
+	}
+	journalBalanced(t, database)
+	income, expense, balance := c.statsSummary("2026-11-01", "2026-11-30")
+	if income != 500 || expense != 2_000 || balance != -1_500 {
+		t.Fatalf("stats = income %d expense %d balance %d, want 500/2000/-1500", income, expense, balance)
+	}
+
+	corrected := c.mustOK("PATCH", "/api/v1/transactions/"+incomeID, map[string]any{"amount_minor": 400})
+	newID := corrected["id"].(string)
+	if got := c.accountBalance(credit); got != -1_600 {
+		t.Fatalf("credit balance after correction = %d, want -1600", got)
+	}
+	if income, _, _ = c.statsSummary("2026-11-01", "2026-11-30"); income != 400 {
+		t.Fatalf("income after correction = %d, want 400", income)
+	}
+	c.mustOK("DELETE", "/api/v1/transactions/"+newID, nil)
+	if got := c.accountBalance(credit); got != -2_000 {
+		t.Fatalf("credit balance after reversal = %d, want -2000", got)
+	}
+	if income, _, _ = c.statsSummary("2026-11-01", "2026-11-30"); income != 0 {
+		t.Fatalf("income after reversal = %d, want 0", income)
+	}
+	journalBalanced(t, database)
 }
 
 // --- idempotency ------------------------------------------------------------

@@ -584,6 +584,102 @@ func TestStatementDetailImportIgnoresClientCategory(t *testing.T) {
 	}
 }
 
+func TestStatementDetailDeleteFollowsCorrectionAndAllowsReimport(t *testing.T) {
+	fixture := newStatementSyncFixture(t)
+	statement := fixture.postedStatement(t, "2026-11-01", "2026-11-25", 5_000)
+	input := map[string]any{
+		"rows":      spdbMatrix(spdbRow("20261020", "20261021", "某商户", "4321", "人民币", "50.00")),
+		"card_tail": "4321", "statement_id": statement["id"],
+	}
+	status, body := fixture.importDetails(input)
+	if status != http.StatusOK || number(body["created"]) != 1 {
+		t.Fatalf("import = %d %v, want the line booked", status, body)
+	}
+	created := body["transactions"].([]any)[0].(string)
+	row := fixture.statements()[0]
+	if row["status"] != "reconciled" || number(row["ledger_charge_minor"]) != 5_000 {
+		t.Fatalf("imported charge did not reconcile the statement: %v", row)
+	}
+
+	corrected := fixture.client.mustOK("PATCH", "/api/v1/transactions/"+created, map[string]any{"amount_minor": 4_000})
+	newID := corrected["id"].(string)
+	if stored := fixture.detailRows(); len(stored) != 1 || stored[0]["transaction_id"] != newID {
+		t.Fatalf("correction did not relink the statement detail: %v", stored)
+	}
+	if row = fixture.statements()[0]; number(row["ledger_charge_minor"]) != 4_000 || number(row["difference_minor"]) != 1_000 {
+		t.Fatalf("statement comparison missed the correction: %v", row)
+	}
+
+	fixture.client.mustOK("DELETE", "/api/v1/transactions/"+newID, nil)
+	if got := fixture.detailCount(); got != 0 {
+		t.Fatalf("deleting the ledger row left %d statement details behind", got)
+	}
+	if row = fixture.statements()[0]; number(row["ledger_charge_minor"]) != 0 ||
+		number(row["difference_minor"]) != 5_000 || row["status"] != "pending_review" {
+		t.Fatalf("deleting the ledger row must reopen the comparison: %v", row)
+	}
+	status, summary := fixture.client.do("GET", "/api/v1/stats/summary?from=2026-10-01&to=2026-10-31", nil)
+	if status != http.StatusOK || number(summary["expense_minor"]) != 0 {
+		t.Fatalf("deleted detail booking still counted in stats: %d %v", status, summary)
+	}
+
+	// Re-uploading the same file after deleting the booking books the line again
+	// once, even though the reversed transaction still holds the original key.
+	status, body = fixture.importDetails(input)
+	if status != http.StatusOK || number(body["created"]) != 1 {
+		t.Fatalf("re-import = %d %v, want the line booked again", status, body)
+	}
+	var posted int
+	if err := fixture.database.QueryRow(`SELECT COUNT(*) FROM transactions
+		WHERE amount_minor=5000 AND status='posted' AND type='expense'`).Scan(&posted); err != nil {
+		t.Fatal(err)
+	}
+	if posted != 1 {
+		t.Fatalf("posted 5000-cent transactions = %d, want exactly 1", posted)
+	}
+	if stored := fixture.detailRows(); len(stored) != 1 || stored[0]["state"] != "imported" {
+		t.Fatalf("re-import did not restore the detail registration: %v", stored)
+	}
+	// The fresh booking must be deletable through the same path as any other row.
+	rebooked := body["transactions"].([]any)[0].(string)
+	fixture.client.mustOK("DELETE", "/api/v1/transactions/"+rebooked, nil)
+	if got := fixture.detailCount(); got != 0 {
+		t.Fatalf("second delete left %d statement details behind", got)
+	}
+}
+
+func TestDeletingMatchedLedgerRowInvalidatesStatementDetail(t *testing.T) {
+	fixture := newStatementSyncFixture(t)
+	statement := fixture.postedStatement(t, "2026-11-01", "2026-11-25", 30_000)
+	existing := fixture.client.mustOK("POST", "/api/v1/transactions", map[string]any{
+		"type": "expense", "amount_minor": 30_000, "occurred_on": "2026-10-25",
+		"category_id": fixture.category, "account_id": fixture.cardID,
+	})
+	existingID := existing["id"].(string)
+	input := map[string]any{
+		"rows":      spdbMatrix(spdbRow("20261025", "20261026", "某超市", "4321", "人民币", "300.00")),
+		"card_tail": "4321", "statement_id": statement["id"],
+	}
+	if status, body := fixture.importDetails(input); status != http.StatusOK || number(body["matched"]) != 1 {
+		t.Fatalf("import = %d %v, want the row matched to the ledger", status, body)
+	}
+	if stored := fixture.detailRows(); len(stored) != 1 || stored[0]["state"] != "matched" ||
+		stored[0]["transaction_id"] != existingID {
+		t.Fatalf("matched detail not stored: %v", stored)
+	}
+
+	fixture.client.mustOK("DELETE", "/api/v1/transactions/"+existingID, nil)
+	if got := fixture.detailCount(); got != 0 {
+		t.Fatalf("deleting the matched ledger row left %d statement details behind", got)
+	}
+	// Re-uploading the file now books the line, because the reversed expense is no
+	// longer a posted match.
+	status, body := fixture.importDetails(input)
+	if status != http.StatusOK || number(body["created"]) != 1 {
+		t.Fatalf("re-import after deleting the match = %d %v, want the line booked", status, body)
+	}
+}
+
 func TestStatementSummaryReplacesCoveredCardExpense(t *testing.T) {
 	fixture := newStatementSyncFixture(t)
 	statement := fixture.postedStatement(t, "2026-11-01", "2026-11-25", 120000)

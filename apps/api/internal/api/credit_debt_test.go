@@ -230,6 +230,79 @@ func TestCashFlowIncludesPostedFutureCashAndSameDayDue(t *testing.T) {
 	}
 }
 
+func TestCreditIncomeReducesCurrentBill(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+
+	mustSetPayday(t, c, 25)
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "收入抵扣卡", "statement_day": 5, "due_day": 23,
+	})
+	cardID := card["id"].(string)
+	expenseCategory := c.firstCategory("expense")
+	incomeCategory := c.firstCategory("income")
+	c.createExpense(30_000, "2026-10-20", expenseCategory, cardID) // billed due 2026-11-23
+	c.createExpense(50_000, "2026-11-10", expenseCategory, cardID) // unbilled current cycle
+	incomeID := c.createIncome(12_000, "2026-11-12", incomeCategory, cardID)
+
+	plan := getCreditDebtPlan(t, c)
+	if number(plan["total_debt_minor"]) != 68_000 || number(plan["unbilled_minor"]) != 50_000 ||
+		number(plan["cash_needed_minor"]) != 18_000 {
+		t.Fatalf("credit income did not reduce the plan: %v", plan)
+	}
+	row := findCreditCard(t, plan, cardID)
+	if row["next_due_on"] != "2026-11-23" || number(row["next_due_minor"]) != 18_000 ||
+		number(row["total_debt_minor"]) != 68_000 {
+		t.Fatalf("unexpected card row after credit income: %v", row)
+	}
+	if got := c.accountBalance(cardID); got != -68_000 {
+		t.Fatalf("credit balance = %d, want -68000", got)
+	}
+	journalBalanced(t, database)
+
+	c.mustOK("DELETE", "/api/v1/transactions/"+incomeID, nil)
+	plan = getCreditDebtPlan(t, c)
+	row = findCreditCard(t, plan, cardID)
+	if number(plan["total_debt_minor"]) != 80_000 || number(row["next_due_minor"]) != 30_000 {
+		t.Fatalf("reversing credit income did not restore the bill: %v / %v", plan, row)
+	}
+}
+
+func TestCreditIncomeAfterCloseReducesBankBill(t *testing.T) {
+	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
+	defer database.Close()
+	defer ts.Close()
+
+	mustSetPayday(t, c, 25)
+	card := c.mustOK("POST", "/api/v1/accounts", map[string]any{
+		"kind": "credit", "name": "账单后收入卡", "statement_day": 1, "due_day": 25,
+	})
+	cardID := card["id"].(string)
+	expenseCategory := c.firstCategory("expense")
+	incomeCategory := c.firstCategory("income")
+	c.createExpense(120_000, "2026-10-15", expenseCategory, cardID)
+	var householdID string
+	if err := database.QueryRow(`SELECT id FROM households LIMIT 1`).Scan(&householdID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO card_statements
+		(id,household_id,account_id,period_start_on,period_end_on,due_on,currency,
+		 amount_due_minor,status,review_reason,created_at,updated_at)
+		VALUES('stmt_credit_income',?,?,'2026-10-02','2026-11-01','2026-11-25','CNY',120000,'pending_review','',
+		 '2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')`, householdID, cardID); err != nil {
+		t.Fatal(err)
+	}
+	c.createIncome(30_000, "2026-11-15", incomeCategory, cardID) // after the statement closed
+
+	plan := getCreditDebtPlan(t, c)
+	row := findCreditCard(t, plan, cardID)
+	if row["next_due_on"] != "2026-11-25" || number(row["next_due_minor"]) != 90_000 ||
+		number(row["total_debt_minor"]) != 90_000 || number(plan["overdue_minor"]) != 0 {
+		t.Fatalf("post-close credit income did not offset the bank amount: %v / %v", plan, row)
+	}
+}
+
 func TestCreditDebtPlanMissingPaydayAndUnconfigured(t *testing.T) {
 	ts, c, database := newTestServerWithOptions(t, Options{Clock: fixedBusinessClock()})
 	defer database.Close()

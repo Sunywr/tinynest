@@ -73,7 +73,8 @@ const progress = ref(loadProgress())
 const periodKey = (start: string, end: string) => `${start}/${end}`
 const activeKey = computed(() => activePeriod.value ? periodKey(activePeriod.value.start, activePeriod.value.end) : '')
 const checked = computed(() => new Set(progress.value.checked[activeKey.value] ?? []))
-const total = computed(() => results.value.reduce((sum, row) => sum + row.amount_minor, 0))
+const total = computed(() => results.value.reduce(
+  (sum, row) => sum + (row.type === 'income' ? -row.amount_minor : row.amount_minor), 0))
 const matched = computed(() => results.value.filter(row => checked.value.has(row.id)).length)
 const difference = computed(() => activePeriod.value?.amount == null ? null : activePeriod.value.amount - total.value)
 const aligned = computed(() => difference.value === 0 && !placeholder.value &&
@@ -83,7 +84,17 @@ const supportsEditing = computed(() => props.canWrite && props.account.status ==
 const confirmReversal = ref(false)
 const reversing = ref(false)
 const reverseError = ref('')
-watch(selectedEnd, () => { confirmReversal.value = false; reverseError.value = '' })
+const pendingDeleteId = ref<string>()
+const deleting = ref(false)
+const deleteError = ref('')
+const notice = ref('')
+watch(selectedEnd, () => {
+  confirmReversal.value = false
+  reverseError.value = ''
+  pendingDeleteId.value = undefined
+  deleteError.value = ''
+  notice.value = ''
+})
 
 async function reversePlaceholder() {
   if (!placeholder.value || !supportsEditing.value || reversing.value) return
@@ -125,10 +136,12 @@ async function loadRows() {
     const rows: Transaction[] = []
     do {
       const page = await api.transactions({
-        account_id: props.account.id, type: 'expense', from: period.start, to: end, cursor, limit: 200,
+        account_id: props.account.id, from: period.start, to: end, cursor, limit: 200,
       })
       if (sequence !== request) return
-      rows.push(...page.items.filter(row => row.status === 'posted' && row.category_name !== '待补明细' && !placeholders.has(row.id)))
+      rows.push(...page.items.filter(row => row.status === 'posted' &&
+        (row.type === 'expense' || row.type === 'income') &&
+        row.category_name !== '待补明细' && !placeholders.has(row.id)))
       cursor = page.next_cursor ?? undefined
     } while (cursor)
     results.value = rows
@@ -139,6 +152,38 @@ async function loadRows() {
   }
 }
 
+function askDelete(row: Transaction) {
+  if (deleting.value) return
+  pendingDeleteId.value = row.id
+  deleteError.value = ''
+  notice.value = ''
+}
+function cancelDelete() {
+  if (deleting.value) return
+  pendingDeleteId.value = undefined
+  deleteError.value = ''
+}
+async function confirmDelete(row: Transaction) {
+  if (deleting.value || pendingDeleteId.value !== row.id) return
+  deleting.value = true
+  deleteError.value = ''
+  try {
+    await api.deleteTransaction(row.id)
+    results.value = results.value.filter(item => item.id !== row.id)
+    const current = progress.value.checked[activeKey.value] ?? []
+    const remaining = current.filter(id => id !== row.id)
+    if (remaining.length !== current.length) {
+      store({ ...progress.value, checked: { ...progress.value.checked, [activeKey.value]: remaining } })
+    }
+    pendingDeleteId.value = undefined
+    notice.value = '已删除，并生成冲正流水'
+    emit('saved')
+  } catch (e) {
+    deleteError.value = e instanceof Error ? e.message : '删除流水失败，请重试'
+  } finally {
+    deleting.value = false
+  }
+}
 function toggle(row: Transaction) {
   const next = new Set(checked.value)
   if (next.has(row.id)) next.delete(row.id)
@@ -165,25 +210,27 @@ onMounted(() => panel.value?.showModal())
 
 <template>
   <dialog ref="panel" class="reconcile-dialog" aria-labelledby="reconcile-title"
-    @close="emit('close')" @cancel="(editor || reversing) && $event.preventDefault()">
+    @close="emit('close')" @cancel="(editor || reversing || deleting) && $event.preventDefault()">
     <div class="reconcile-content" :inert="!!editor">
       <header>
         <div><h2 id="reconcile-title">信用卡账单对账</h2><p>{{ account.name }}</p></div>
-        <button type="button" class="icon-btn" aria-label="关闭账单对账" :disabled="reversing" @click="panel?.close()"><X :size="20" /></button>
+        <button type="button" class="icon-btn" aria-label="关闭账单对账" :disabled="reversing || deleting" @click="panel?.close()"><X :size="20" /></button>
       </header>
       <div v-if="periods.length" class="period-fields">
         <label class="field-label">选择账期
-          <select v-model="selectedEnd" :disabled="reversing">
+          <select v-model="selectedEnd" :disabled="reversing || deleting">
             <option v-for="period in periods" :key="period.end" :value="period.end">
               {{ period.start }} 至 {{ period.end }}{{ period.end > today ? ' · 未出账' : '' }}
             </option>
           </select>
         </label>
-        <button v-if="hasCycle" class="btn-quiet" type="button" @click="months += 12">更早账期</button>
+        <button v-if="hasCycle" class="btn-quiet" type="button" :disabled="deleting" @click="months += 12">更早账期</button>
       </div>
       <p v-else class="info-line">请先设置信用卡账单日，或同步带完整账期的银行账单。</p>
       <p v-if="statementsFailed" class="info-line">银行账单暂不可用，账本消费仍可核对。</p>
       <p v-if="saveError" role="status" class="info-line">{{ saveError }}</p>
+      <p v-if="notice" role="status" class="inline-notice">{{ notice }}</p>
+      <p v-if="deleteError" role="alert" class="inline-error">{{ deleteError }}</p>
       <p v-if="error" class="inline-error" role="alert">
         {{ error }} <button type="button" class="btn-quiet" @click="loadRows">重试</button>
       </p>
@@ -191,7 +238,7 @@ onMounted(() => panel.value?.showModal())
       <section v-else-if="activePeriod" aria-label="账期核对结果">
         <p v-if="activePeriod.end > today" class="period-caption">未出账 · 统计至 {{ today }}</p>
         <dl class="reconcile-totals">
-          <div><dt>账本消费合计</dt><dd>{{ formatMinor(total) }}</dd></div>
+          <div><dt>账本消费净额</dt><dd>{{ formatMinor(total) }}</dd></div>
           <div v-if="activePeriod.amount !== null"><dt>银行账单</dt><dd>{{ formatMinor(activePeriod.amount) }}</dd></div>
           <div v-if="difference !== null"><dt>差额</dt><dd>{{ formatMinor(difference) }}</dd></div>
         </dl>
@@ -209,20 +256,30 @@ onMounted(() => panel.value?.showModal())
         </div>
         <div class="reconcile-toolbar">
           <p role="status">{{ aligned ? '账单已对齐' : `已核对 ${matched} / ${results.length} 笔` }}</p>
-          <button v-if="supportsEditing && !placeholder" type="button" class="btn-primary" @click="editor = { transaction: null }">补记流水</button>
+          <button v-if="supportsEditing && !placeholder" type="button" class="btn-primary" :disabled="deleting" @click="editor = { transaction: null }">补记流水</button>
         </div>
         <ul v-if="results.length" class="reconcile-list">
           <li v-for="row in results" :key="row.id">
-            <button type="button" class="ledger-row" :aria-pressed="checked.has(row.id)" @click="toggle(row)">
+            <button type="button" class="ledger-row" :aria-pressed="checked.has(row.id)" :disabled="deleting" @click="toggle(row)">
               <span class="check" aria-hidden="true"><Check v-if="checked.has(row.id)" :size="16" /></span>
-              <span><strong>{{ row.note || row.category_name || '信用卡消费' }}</strong>
-                <small>{{ row.occurred_on }} · {{ row.category_name || '未分类' }}</small></span>
-              <strong>{{ formatMinor(row.amount_minor) }}</strong>
+              <span><strong>{{ row.note || row.category_name || (row.type === 'income' ? '信用卡收入' : '信用卡消费') }}</strong>
+                <small>{{ row.occurred_on }} · {{ row.type === 'income' ? '收入' : '支出' }} · {{ row.category_name || '未分类' }}</small></span>
+              <strong :class="{ 'income-amount': row.type === 'income' }">{{ formatMinor(row.type === 'income' ? -row.amount_minor : row.amount_minor) }}</strong>
             </button>
-            <button v-if="supportsEditing && !placeholder" type="button" class="btn-quiet" @click="editor = { transaction: row }">更正</button>
+            <template v-if="pendingDeleteId === row.id">
+              <span class="delete-prompt">确认删除？将生成冲正分录</span>
+              <button type="button" class="btn-quiet" :disabled="deleting" @click="cancelDelete">取消</button>
+              <button type="button" class="btn-danger" :disabled="deleting" @click="confirmDelete(row)">
+                {{ deleting ? '删除中…' : '确认删除' }}
+              </button>
+            </template>
+            <template v-else-if="supportsEditing && !placeholder">
+              <button v-if="row.type === 'expense'" type="button" class="btn-quiet" :disabled="deleting" @click="editor = { transaction: row }">更正</button>
+              <button type="button" class="btn-quiet" :disabled="deleting" @click="askDelete(row)">删除</button>
+            </template>
           </li>
         </ul>
-        <p v-else>该账期暂无消费流水。</p>
+        <p v-else>该账期暂无消费或收入流水。</p>
       </section>
     </div>
     <EntrySheet v-if="editor" :transaction="editor.transaction" preset-type="expense"
@@ -245,7 +302,10 @@ h2, header p { margin: 0 0 4px; }
 dt { color: var(--muted); font-size: 12px; }
 dd { margin: 4px 0 0; font-weight: 700; overflow-wrap: anywhere; }
 .reconcile-list { list-style: none; margin: 0; padding: 0; }
-.reconcile-list li { display: flex; gap: 6px; align-items: center; border-top: 1px solid var(--border); }
+.reconcile-list li { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-top: 1px solid var(--border); }
+.ledger-row:disabled { opacity: .6; cursor: not-allowed; }
+.income-amount { color: var(--primary-deep); }
+.delete-prompt { flex: 1 1 130px; font-size: 13px; color: var(--muted); }
 .ledger-row { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: start; padding: 8px 2px; min-height: 44px; border: 0; color: inherit; background: transparent; cursor: pointer; }
 .ledger-row > span { overflow-wrap: anywhere; }
 .ledger-row small { display: block; color: var(--muted); }

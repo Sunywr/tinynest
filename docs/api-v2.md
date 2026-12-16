@@ -206,10 +206,10 @@
 | 方法 | 路径 | 请求 | 响应 | 失败 |
 | --- | --- | --- | --- | --- |
 | GET | `/transactions` | 查询 `from?`、`to?`（`YYYY-MM-DD`，含边界）、`type?`（`expense` / `income` / `transfer`）、`category_id?`、`account_id?`（匹配转出或转入）、`q?`（备注/分类名服务端 LIKE）、`cursor?`、`limit?`（1–200，默认 50） | 200 `{items:[流水行],next_cursor: string\|null}`；按 `occurred_on DESC, created_at DESC, id DESC` | 400 参数非法或游标无效 |
-| POST | `/transactions` | `type`、`amount_minor`（>0）、`occurred_on`、`category_id?`、`account_id?`、`to_account_id?`、`member_id?`、`note?`；可选 `Idempotency-Key` | 201 `{id,entry_id,status:"posted"}`；幂等重放 200 `{id,status:"posted",replayed:true}` | 400 `invalid_amount` / `invalid_request`（分类方向不匹配、账户停用、收入必须记现金账户等） |
+| POST | `/transactions` | `type`、`amount_minor`（>0）、`occurred_on`、`category_id?`、`account_id?`、`to_account_id?`、`member_id?`、`note?`；可选 `Idempotency-Key` | 201 `{id,entry_id,status:"posted"}`；幂等重放 200 `{id,status:"posted",replayed:true}` | 400 `invalid_amount` / `invalid_request`（分类方向不匹配、账户停用等） |
 | GET | `/transactions/{id}` | 无 | 200 流水行 + `journal_lines:[{account,debit_minor,credit_minor}]` | 404 |
-| PATCH | `/transactions/{id}` | 部分字段：`amount_minor?`、`occurred_on?`、`category_id?`、`account_id?`、`to_account_id?`、`member_id?`、`note?`；`type` 若传入必须与原值相同 | 200 `{id,replaces,entry_id,status:"posted"}`：原流水冲正并生成新流水 | 400（含「更正不支持修改流水类型」）、404、409 `conflict`（已冲正） |
-| DELETE | `/transactions/{id}` | 无 | 200 `{id,status:"reversed"}`：只写冲正分录，不物理删除 | 404、409（重复删除） |
+| PATCH | `/transactions/{id}` | 部分字段：`amount_minor?`、`occurred_on?`、`category_id?`、`account_id?`、`to_account_id?`、`member_id?`、`note?`；`type` 若传入必须与原值相同 | 200 `{id,replaces,entry_id,status:"posted"}`：原流水冲正并生成新流水；被 `statement_details` 引用的明细登记 `transaction_id` 改指向新流水 | 400（含「更正不支持修改流水类型」）、404、409 `conflict`（已冲正） |
+| DELETE | `/transactions/{id}` | 无 | 200 `{id,status:"reversed"}`：只写冲正分录，不物理删除；同事务移除引用该流水的 `statement_details` 登记（占位关联保留） | 404、409（重复删除） |
 | GET | `/transaction-tags` | `q?`，按子串搜索标签 | 200 `{items:[{tag,count}]}`，仅查当前家庭已入账的有效流水，按出现笔数降序返回前 8 个 | 400 |
 
 标签随备注保存为 `#标签`，兼容历史备注中的全角井号。相同流水内同一标签只计一次，大小写合并。
@@ -230,7 +230,7 @@
 | `status` | `posted` / `reversed` |
 | `entry_id` / `created_at` | 对应分录 ID 与创建时间（UTC RFC3339） |
 
-说明：`type=transfer` 时若 `to_account_id` 是 `credit` 账户，按**信用卡还款**入账（见 [账务规则](accounting-rules-v2.md) §3 规则 5），因此转账列表里会同时出现普通账户互转与还款流水。
+说明：`type=income` 的 `account_id` 可为现金或信用卡账户；记入信用卡时生成借 `2010:<信用卡>` / 贷 `4010:<分类>` 的分录，减少该卡负债与当期应还，不计入现金余额，仍计入收入统计。`type=transfer` 时若 `to_account_id` 是 `credit` 账户，按**信用卡还款**入账（见 [账务规则](accounting-rules-v2.md) §3 规则 5），因此转账列表里会同时出现普通账户互转与还款流水。
 
 ## 9. 统计（6 条）
 
@@ -297,7 +297,7 @@
 - 落库只写 `card_statements` / `card_statement_sources`（见 [数据模型](er-v2.md) §6.4），不写 `transactions` / `journal_entries`，也不被还款计划读取。同一 `(household_id, account_id, period_end_on)` 已存在时**保留首次记录的金额**，只有金额不一致才在 `review_reason=''` 时写入「银行账单金额与已记录金额不一致，请核对」并计为 `conflict`。
 - 来源幂等：`digest = SHA-256("email", provider, user_id, IMAP UID, account_id, statement_on, due_on, 卡尾号, amount_due, "CNY")`，配合 `UNIQUE(household_id, digest)`；同一封邮件重放只增加不重复，且不新增审计。
 - 审计只在 `created + conflicts > 0` 时写一条 `sync_card_statement`（`entity="card_statement"`，`entity_id` 为卡账户 ID，payload 含三种计数）。
-- `ledger_charge_minor` 由同一账期内该卡的**有效**支出分录聚合（`e.status='posted' AND e.reversal_of IS NULL AND biz_type='expense'` 且 `t.status='posted' AND t.type='expense'`，窗口 `occurred_on` ∈ `[period_start_on, period_end_on]`），`difference_minor = amount_due_minor − ledger_charge_minor`；两者仅作只读比对，任何非零差额都不触发自动过账。占位流水记在还款截止日、落在该窗口**之外**，因此生成占位后 `ledger_charge_minor` 不变、差额仍显示「明细未补」——占位解决的是现金流占位，不是对账差额。
+- `ledger_charge_minor` 由同一账期内该卡的**有效**支出与信用卡收入分录净额聚合：支出按 `biz_type='expense'` 且 `t.type='expense'` 计正，信用卡收入按 `biz_type='income'` 且 `t.type='income'` 计负（`e.status='posted' AND e.reversal_of IS NULL`、`t.status='posted'`，窗口 `occurred_on` ∈ `[period_start_on, period_end_on]`），`difference_minor = amount_due_minor − ledger_charge_minor`；两者仅作只读比对，任何非零差额都不触发自动过账。占位流水记在还款截止日、落在该窗口**之外**，因此生成占位后 `ledger_charge_minor` 不变、差额仍显示「明细未补」——占位解决的是现金流占位，不是对账差额。
 
 ### 11.1 待补明细占位
 
@@ -326,7 +326,7 @@
 - **入账日期**：`occurred_on` = 银行的**交易日期**（不是记账日期），`post_on` 只作为登记字段保留，方便回溯银行自己的记账日。
 - 账本匹配：同家庭、同卡、同一天、同金额且 `status='posted'` 的支出流水。命中 1 条 → `matched` 并记录该 `transaction_id`（不再记账）；命中 ≥2 条 → `held`，原因「无法唯一对应，请人工核对」。待补明细占位、以及被另一条明细行占用的流水都排除在匹配之外，因此两行明细不可能指向同一笔入账。
 - 账期约束：带 `statement_id` 时按该账单的 `period_start_on..period_end_on` 过滤（起点为空按「至 `period_end_on`」处理），窗口外的消费行 `held` 并注明窗口；不带 `statement_id` 时只按卡与日期判定，也不写来源行。
-- 逐行幂等：`row_key = SHA-256(交易日期或原文 \x1f 金额或原文 \x1f 卡尾 \x1f 币种 \x1f 摘要)`，同键重复出现的行用 `seq` 递增区分，`UNIQUE(household_id, account_id, row_key, seq)`。重复上传同一文件返回 `created:0`、`replayed:true`，只补真正新增的行；派生幂等键 `statement-detail:<row_key>`（`seq>0` 时追加 `#<seq>`）写入 `transactions.idempotency_key` / `journal_entries.idempotency_key`，**不读客户端的 `Idempotency-Key`**。
+- 逐行幂等：`row_key = SHA-256(交易日期或原文 \x1f 金额或原文 \x1f 卡尾 \x1f 币种 \x1f 摘要)`，同键重复出现的行用 `seq` 递增区分，`UNIQUE(household_id, account_id, row_key, seq)`。重复上传同一文件返回 `created:0`、`replayed:true`，只补真正新增的行；派生幂等键 `statement-detail:<row_key>`（`seq>0` 时追加 `#<seq>`）写入 `transactions.idempotency_key` / `journal_entries.idempotency_key`，**不读客户端的 `Idempotency-Key`**。若已入账流水被删除，对应的 `statement_details` 登记行在同一事务移除，重新上传同一行时会使用带 `~<n>` 后缀的新幂等键重新入账；更正流水则把登记行的 `transaction_id` 改指向新流水。
 - 与占位互斥：本批存在可入账消费、且该账期还有未冲正的「待补明细」占位时，409 `placeholder_not_reversed` 并回显占位（`transaction_id`/`statement_id`/`amount_minor`/`period_start_on`/`period_end_on`/`due_on`），整批不写。是否冲正占位由用户决定，服务端不会自动冲掉整笔占位换取导入成功。
 - 分类只由服务端决定：「账单补录」单层支出分类（`code=statement_detail`，`cat_<householdID>_statement_detail`）在写事务内按需 ensure（缺失则插入，被软删除则重新激活），不是默认种子；请求体里的 `category_id` 一律忽略，用户之后可用 `PATCH /transactions/{id}` 改分类。
 - 一次性写入：每笔支出的 `transactions` 行与配平分录、全部 `statement_details` 登记行、`card_statement_sources` 来源行、审计日志在同一 `WithTx` 内完成，任一失败整体回滚，不会留下半张账单。审计动作 `import_statement_details`（`entity="account"`，`entity_id` 为卡账户 ID，payload 含 `rows`/`created`/`stored`/`amount_minor`/`statement_id`），仅在有新登记行或新来源时写。

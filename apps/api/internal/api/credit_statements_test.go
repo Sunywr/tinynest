@@ -170,6 +170,27 @@ func TestEmailStatementComparisonTracksLedgerCorrections(t *testing.T) {
 	}
 }
 
+func TestEmailStatementComparisonNetsCreditIncome(t *testing.T) {
+	f := newStatementSyncFixture(t)
+	f.api.opts.Clock = fixedBusinessClock()
+	f.expense(100_000, "2026-10-15")
+	incomeID := f.income(30_000, "2026-10-20")
+	f.setMails(summaryMail(702, "2026-11-01", "2026-11-25", 70_000))
+	f.api.syncAutomaticStatements(context.Background())
+	row := f.statements()[0]
+	if number(row["ledger_charge_minor"]) != 70_000 || number(row["difference_minor"]) != 0 ||
+		row["status"] != "reconciled" {
+		t.Fatalf("credit income must net the statement comparison: %v", row)
+	}
+
+	f.client.mustOK("DELETE", "/api/v1/transactions/"+incomeID, nil)
+	reopened := f.statements()[0]
+	if number(reopened["ledger_charge_minor"]) != 100_000 || number(reopened["difference_minor"]) != -30_000 ||
+		reopened["status"] != "pending_review" {
+		t.Fatalf("reversing the income must reopen the comparison: %v", reopened)
+	}
+}
+
 func TestStatementComparisonExcludesPlaceholderOnClosingDay(t *testing.T) {
 	f := newStatementSyncFixture(t)
 	statement := f.postedStatement(t, "2026-11-01", "2026-11-01", 120000)
@@ -207,6 +228,14 @@ func (f *statementSyncFixture) expense(amount int64, on string) {
 		"type": "expense", "amount_minor": amount, "occurred_on": on,
 		"category_id": f.category, "account_id": f.cardID,
 	})
+}
+
+func (f *statementSyncFixture) income(amount int64, on string) string {
+	row := f.client.mustOK("POST", "/api/v1/transactions", map[string]any{
+		"type": "income", "amount_minor": amount, "occurred_on": on,
+		"category_id": f.client.firstCategory("income"), "account_id": f.cardID,
+	})
+	return row["id"].(string)
 }
 
 type statementCounts struct {

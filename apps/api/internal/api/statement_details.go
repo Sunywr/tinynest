@@ -874,9 +874,9 @@ func (a *API) bookStatementDetail(r *http.Request, tx *sql.Tx, p Principal, acco
 		AccountID:  &accountID,
 	}
 	transactionID, entryID := newID("tx"), newID("je")
-	key := detailKeyPrefix + line.RowKey
-	if line.Seq > 0 {
-		key += "#" + strconv.Itoa(line.Seq)
+	key, err := a.freshDetailKey(r.Context(), tx, line)
+	if err != nil {
+		return "", err
 	}
 	entry, err := a.buildTransactionEntry(r.Context(), tx, p.HouseholdID, values, transactionID, entryID)
 	if err != nil {
@@ -889,6 +889,27 @@ func (a *API) bookStatementDetail(r *http.Request, tx *sql.Tx, p Principal, acco
 		return "", err
 	}
 	return transactionID, nil
+}
+
+// freshDetailKey keeps the per-line key on the first booking and suffixes it
+// with ~2, ~3... when an earlier booking was deleted: the reversed transaction
+// still holds the original key, and the key columns are globally unique.
+func (a *API) freshDetailKey(ctx context.Context, tx *sql.Tx, line statementDetailLine) (string, error) {
+	base := detailKeyPrefix + line.RowKey
+	if line.Seq > 0 {
+		base += "#" + strconv.Itoa(line.Seq)
+	}
+	key := base
+	for attempt := 2; ; attempt++ {
+		var used int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM transactions WHERE idempotency_key=?`, key).Scan(&used); err != nil {
+			return "", err
+		}
+		if used == 0 {
+			return key, nil
+		}
+		key = base + "~" + strconv.Itoa(attempt)
+	}
 }
 
 func insertStatementDetail(ctx context.Context, tx *sql.Tx, householdID, accountID string,

@@ -98,10 +98,15 @@ func (a *API) handleListCardStatements(w http.ResponseWriter, r *http.Request) {
 			JOIN accounts a ON a.household_id=e.household_id AND a.ledger_code=l.account_code
 			JOIN transactions t ON t.id=e.biz_id AND t.household_id=e.household_id
 			WHERE e.household_id=? AND e.occurred_on>=? AND e.occurred_on<=?
-			  AND e.status='posted' AND e.reversal_of IS NULL AND e.biz_type='expense'
-			  AND t.status='posted' AND t.type='expense' AND t.account_id=a.id
-			  AND NOT EXISTS (SELECT 1 FROM statement_placeholders ph
-			    WHERE ph.household_id=t.household_id AND ph.transaction_id=t.id)
+			  AND e.status='posted' AND e.reversal_of IS NULL
+			  AND t.status='posted'
+			  AND a.ledger_code=l.account_code
+			  AND (
+			    (e.biz_type='expense' AND t.type='expense' AND t.account_id=a.id
+			     AND NOT EXISTS (SELECT 1 FROM statement_placeholders ph
+			       WHERE ph.household_id=t.household_id AND ph.transaction_id=t.id))
+			    OR (e.biz_type='income' AND t.type='income' AND t.account_id=a.id)
+			  )
 			GROUP BY t.account_id, e.occurred_on`,
 			p.HouseholdID, minStart, maxEnd)
 		if err != nil {

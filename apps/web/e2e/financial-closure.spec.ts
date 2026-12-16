@@ -3032,6 +3032,85 @@ test('credit statement reconciliation checks, corrects and supplements historica
   await expect(panel.getByRole('option', { name: `${year}-02-01 至 ${februaryEnd}`, exact: current >= februaryEnd })).toBeAttached()
 })
 
+test('credit income posted from the entry sheet nets the bill and can be deleted from reconciliation', async ({ page }) => {
+  const csrf = await signIn(page)
+  const cardName = `收入抵账单卡 ${uid('c')}`
+  const card = await (await page.request.post('/api/v1/accounts', {
+    data: { kind: 'credit', name: cardName, statement_day: 1, due_day: 25 },
+    headers: writeHeaders(csrf),
+  })).json()
+  const expenseCategory = await ensureCategory(page.request, csrf, 'expense')
+  const incomeCategory = await ensureCategory(page.request, csrf, 'income')
+  const today = shanghaiDate()
+  const charge = await page.request.post('/api/v1/transactions', {
+    data: { type: 'expense', account_id: card.id, category_id: expenseCategory.id,
+      amount_minor: 15000, occurred_on: today, note: '账单期消费' },
+    headers: writeHeaders(csrf),
+  })
+  expect(charge.ok()).toBeTruthy()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/bills')
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '记一笔' }).click()
+  const entry = page.getByRole('dialog', { name: '记一笔' })
+  await entry.getByRole('tab', { name: '收入' }).click()
+  await entry.getByRole('textbox', { name: /金额/ }).fill('50')
+  await entry.getByRole('listbox', { name: '选择分类' }).getByRole('option').first().click()
+  await entry.locator('.meta-row', { hasText: '账户' }).locator('.ss-trigger').click()
+  await entry.getByRole('option', { name: new RegExp(cardName) }).click()
+  await entry.getByLabel('备注').fill('信用卡退款抵账')
+  await entry.getByRole('button', { name: '完成' }).click()
+  await expect(entry).toHaveCount(0)
+
+  const ledger = await (await page.request.get('/api/v1/transactions?limit=200')).json()
+  const incomes = (ledger.items as any[]).filter(item => item.type === 'income' && item.account_id === card.id &&
+    item.status === 'posted' && item.note === '信用卡退款抵账')
+  expect(incomes).toHaveLength(1)
+  expect(incomes[0].amount_minor).toBe(5000)
+  expect(incomes[0].category_id).toBe(incomeCategory.id)
+  const incomeId = incomes[0].id
+
+  await page.route('**/api/v1/credit-statements', route => route.fulfill({ json: { items: [
+    { id: 'income', account_id: card.id, currency: 'CNY', period_start_on: shanghaiDate(-30),
+      period_end_on: today, due_on: shanghaiDate(5), amount_due_minor: 10000 },
+  ] } }))
+  await page.goto('/assets')
+  await page.getByRole('button', { name: '查看信用卡债务详情' }).click()
+  const plan = page.getByRole('region', { name: '信用卡还款计划' })
+  await plan.getByRole('button', { name: '账单对账' }).click()
+  await plan.getByRole('button', { name: '搜索卡名或尾号' }).click()
+  await plan.getByRole('textbox', { name: '搜索卡名或尾号' }).fill(cardName)
+  await plan.getByRole('option', { name: new RegExp(cardName) }).click()
+  await plan.getByRole('button', { name: '开始对账' }).click()
+  const panel = page.getByRole('dialog', { name: '信用卡账单对账' })
+  await panel.getByLabel('选择账期').selectOption(today)
+  const netTotal = panel.locator('.reconcile-totals div', { hasText: '账本消费净额' })
+  await expect(netTotal).toContainText('¥100.00')
+  const incomeRow = panel.getByRole('button', { name: /信用卡退款抵账/ })
+  await expect(incomeRow).toContainText('收入')
+  await expect(incomeRow).toContainText('-¥50.00')
+  const expenseRow = panel.getByRole('button', { name: /账单期消费/ })
+  await expect(expenseRow).toContainText('¥150.00')
+  await expect(panel.getByText('银行应还与账本消费金额一致。')).toBeVisible()
+
+  const incomeItem = panel.locator('.reconcile-list li', { hasText: '信用卡退款抵账' })
+  await incomeItem.getByRole('button', { name: '删除' }).click()
+  await expect(incomeItem.getByText('确认删除？将生成冲正分录')).toBeVisible()
+  await incomeItem.getByRole('button', { name: '取消' }).click()
+  await expect(incomeItem.getByRole('button', { name: '确认删除' })).toHaveCount(0)
+  await expect(incomeRow).toBeVisible()
+
+  await incomeItem.getByRole('button', { name: '删除' }).click()
+  await incomeItem.getByRole('button', { name: '确认删除' }).click()
+  await expect(panel.getByText('已删除，并生成冲正流水')).toBeVisible()
+  await expect(incomeRow).toHaveCount(0)
+  await expect(netTotal).toContainText('¥150.00')
+  await expect(panel.locator('.reconcile-totals div', { hasText: '差额' })).toContainText('-¥50.00')
+  await expect(panel.getByText('金额有差异，请核对银行明细，再补记遗漏消费或更正已有流水。')).toBeVisible()
+  const after = await (await page.request.get('/api/v1/transactions?limit=200')).json()
+  expect((after.items as any[]).some(item => item.id === incomeId && item.status === 'posted')).toBe(false)
+})
+
 test('cash balance adjustment records a signed difference in the account journal', async ({ page }) => {
   const csrf = await signIn(page)
   const response = await page.request.post('/api/v1/accounts', {

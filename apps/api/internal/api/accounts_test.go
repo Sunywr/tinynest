@@ -85,12 +85,10 @@ func TestCreditAccountOpeningIsLiability(t *testing.T) {
 	if number(got["balance_minor"]) != -5000 {
 		t.Fatalf("credit balance = %v, want -5000 (liability)", got["balance_minor"])
 	}
-	// A cash receipt cannot be booked into a credit account.
-	if status, _ := c.do("POST", "/api/v1/transactions", map[string]any{
-		"type": "income", "amount_minor": 100, "occurred_on": "2026-11-14",
-		"account_id": credit["id"], "category_id": c.firstCategory("income"),
-	}); status != 400 {
-		t.Fatalf("income into credit account returned %d", status)
+	// Income booked to the card reduces the liability instead of being rejected.
+	c.createIncome(100, "2026-11-14", c.firstCategory("income"), credit["id"].(string))
+	if got := c.accountBalance(credit["id"].(string)); got != -4900 {
+		t.Fatalf("credit balance after income = %d, want -4900", got)
 	}
 }
 
