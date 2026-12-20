@@ -133,6 +133,12 @@ async function profileSaved() {
       <button type="button" class="link-btn" @click="openSettings">去验证</button>
     </p>
 
+    <section class="me-menu work-group">
+      <h3>工作</h3>
+      <button class="me-menu-item" type="button" @click="router.push('/work/hourly')">
+        <span>时薪计算器</span><ChevronRight :size="16" />
+      </button>
+    </section>
     <nav v-sliding-highlight="'.me-menu-item'" class="me-menu" aria-label="设置菜单">
       <button type="button" class="me-menu-item" @click="membersOpen = true">
         <span>家庭成员</span><span class="me-menu-meta">{{ session.members.value.length }} 人 <ChevronRight :size="16" /></span>
@@ -209,3 +215,8 @@ async function profileSaved() {
       @confirm="logout" @cancel="logoutOpen = false" />
   </section>
 </template>
+
+<style scoped>
+.work-group h3 { font-size: 14px; margin: 8px 0 0; }
+@media (min-width:1024px) { .work-group { display:none; } }
+</style>

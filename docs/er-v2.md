@@ -1,5 +1,19 @@
 # TinyNest V2 · 数据模型与 ER
 
+## 038 工作与日历
+
+SQLite 和 MySQL 使用同名 `038_work.sql`。以下三表纳入清理清单。个人表分别外键关联 households 和 users，所有读写按登录家庭和用户共同限定。与 transactions、journal_entries 和 journal_lines 无关联。
+
+| 表 | 主键 | 数据与约束 |
+| --- | --- | --- |
+| work_settings | household_id, user_id, period_key | 月键 YYYY-MM。data_json 保存月薪分、口径、班次、工作制度。取最近且不晚于目标月的版本。 |
+| work_day_records | household_id, user_id, period_key | 日期键 YYYY-MM-DD。data_json 保存每日覆盖，含工时和加班收入分。跨夜按上班日归属。恢复排班只移除此行。 |
+| work_calendar_years | calendar_year | 公共缓存，包含来源地址、UTC 秒时间戳、SHA-256 摘要及年度原文。无个人字段。 |
+
+个人表的 revision 列是并发控制依据。保存和恢复排班在同一事务内写审计，日志不放入金额与班次。估算日期和三项时薪均按需派生。
+
+## 早期迁移记录
+
 > 依据：`apps/api/internal/db/migrations/`（SQLite）与 `apps/api/internal/db/mysql/`（MySQL）下同名 `001`–`025` 共 **25 个迁移文件**：
 > `001_core.sql`（身份、审计与内核）、`002_bookkeeping.sql`（记账 4 张表）、`003_category_style.sql`（分类颜色）、`004_credit_cycle.sql`（信用卡账单日/还款日）、
 > `005_investments.sql`（证券/理财估值快照 2 张表）、`006_auth_login_locks.sql`、`007_project_budgets.sql`、`008_transaction_source_metadata.sql`、

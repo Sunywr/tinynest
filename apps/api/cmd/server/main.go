@@ -195,6 +195,7 @@ func main() {
 		}
 	}
 	businessAPI := api.New(database, api.Options{
+		WorkHistorySync:        true,
 		DataDir:                dataDir,
 		SetupToken:             setupToken,
 		MailKey:                mailKey,
@@ -220,6 +221,7 @@ func main() {
 	defer stop()
 
 	businessAPI.StartMailWorker(ctx)
+	businessAPI.StartWorkCalendar(ctx)
 	businessAPI.StartCmbWealthPool(ctx)
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("TINYNEST_AUTO_CREDIT_STATEMENTS"))) {
 	case "true":

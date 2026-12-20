@@ -80,6 +80,9 @@ func seedAll(t *testing.T, admin *Admin) fixture {
 
 	mustExec(t, admin, `INSERT INTO users (id, household_id, username, password_hash, role, status) VALUES (?,?,?,?,?,?)`,
 		f.user, f.household, "admin", "$argon2id$fake", "admin", "active")
+	mustExec(t, admin, `INSERT INTO work_settings VALUES (?,?,'2026-12','{}',1)`, f.household, f.user)
+	mustExec(t, admin, `INSERT INTO work_day_records VALUES (?,?,'2026-12-01','{}',1)`, f.household, f.user)
+	mustExec(t, admin, `INSERT INTO work_calendar_years VALUES (2026,'fixture',0,'test','{}')`)
 	mustExec(t, admin, `INSERT INTO users (id, household_id, username, password_hash, role, status) VALUES (?,?,?,?,?,?)`,
 		"usr2", f.household, "viewer", "$argon2id$fake2", "viewer", "active")
 	mustExec(t, admin, `INSERT INTO sessions (id, user_id, token_hash, csrf_token, expires_at) VALUES (?,?,?,?,?)`,

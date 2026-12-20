@@ -34,7 +34,8 @@ const principalKey contextKey = 1
 // Transaction tag search adds one read route.
 // The manual wealth catalog refresh adds one authenticated write route.
 // Household asset allocation settings add authenticated read and write routes.
-const maxRoutes = 100
+// Private work settings (2), calendar (1), daily overrides (2).
+const maxRoutes = 105
 
 // Principal is the authenticated caller resolved from the session cookie.
 type Principal struct {
@@ -57,6 +58,7 @@ type LoginLimiterConfig struct {
 // implicit "guess from r.TLS" behaviour: security attributes must be declared.
 // A zero value is a local-development default, never a production default.
 type Options struct {
+	WorkHistorySync        bool
 	DataDir                string
 	InvestmentPushSocket   string
 	InvestmentPushUserID   string
@@ -88,6 +90,7 @@ type Options struct {
 }
 
 type API struct {
+	workAttempts         sync.Map // year -> next permitted historical sync
 	cmbPool              cmbWealthPool
 	investmentPush       *http.Client
 	captchas             captchaStore

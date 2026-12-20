@@ -1,5 +1,15 @@
 # TinyNest · 小家 · 开发与本地验证
 
+## 时薪计算器
+
+从 `apps/api` 执行 `go test ./internal/api -run '^TestWork'`。从 `apps/web` 执行 `npm run test:e2e -- --grep 个人时薪`。浏览器测试使用隔离 SQLite 和测试账号。MySQL 8 验证使用单独空库，按现有 CI 设置字符集 utf8mb4 和排序规则 utf8mb4_0900_bin。
+
+正式服务启动时和上海日期跨日时，由后端从 [holiday-cn](https://github.com/NateScarlet/holiday-cn) 获取当年 JSON。历史年份缺失时按需尝试，每年失败后至少间隔一小时再试。请求仅发送公开年份，超时 8 秒，拒绝跳转和超过 60,000 字节的响应。校验年份、日期唯一性、节日名和放假标记后才覆盖缓存。测试服务器不自动访问公网。
+
+需要复验真实日历时，在 `apps/api` 下仅为本次进程设置 `TINYNEST_TEST_LIVE_HOLIDAYS=1` 并执行 `go test ./internal/api -run '^TestWorkLiveCalendar$' -count=1 -v`。此测试使用隔离 SQLite。若当前网络须经代理访问 GitHub，给 Go 进程配置受信任的 `HTTPS_PROXY`。Windows 系统代理不会自动等同于 Go 进程的代理环境变量。代理地址和凭据不要写进仓库。
+
+来源不可用时优先沿用同年有效缓存。没有缓存时按常规排班估算，界面显示提示。可对照 [2026 年放假安排](https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm) 核验元旦及周日补班，并在日历上按个人安排修正。
+
 **当前基线：V2 记账重置**。保留身份/权限/家庭/邮件与复式记账内核（含信用卡账单日/还款日、只读还款计划与 pfm 导入的只读证券/理财估值快照）；信用账单、分期、负债、V1 投资交易、导入等模块已退役。唯一视觉主题是 **A · 奶油团子**（见 [设计规范](design-system.md)）。
 
 当前进度、已退役模块与未验证项见 [当前进度](project-status.md)。V1/Phase 0 报告仅作历史归档（[V0.1 实施报告](reviews/v1-implementation-report.md)、[Phase 0 执行报告](execution-report.md)）。

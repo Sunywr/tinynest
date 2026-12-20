@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ChartNoAxesCombined, ClipboardList, ImagePlus, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
 import { useSession } from '../composables/useSession'
@@ -9,7 +9,12 @@ const route = useRoute()
 const session = useSession()
 
 const name = computed(() => String(route.name || ''))
-const onMe = computed(() => ['me', 'settings', 'budgets'].includes(name.value))
+const wide = window.matchMedia('(min-width: 1024px)')
+const desktop = ref(wide.matches)
+const resize = () => { desktop.value = wide.matches }
+wide.addEventListener('change', resize)
+onUnmounted(() => wide.removeEventListener('change', resize))
+const onMe = computed(() => ['me', 'settings', 'budgets'].includes(name.value) || (!desktop.value && route.path.startsWith('/work/')))
 const canWrite = computed(() => session.canWrite.value)
 </script>
 
@@ -48,6 +53,10 @@ const canWrite = computed(() => session.canWrite.value)
       <Wallet :size="22" aria-hidden="true" />
       <span class="tab-label">资产</span>
     </router-link>
+    <details v-if="desktop" class="work-menu" open>
+      <summary>工作</summary>
+      <router-link to="/work/hourly" class="tab" :class="{active: route.path.startsWith('/work/')}">时薪计算器</router-link>
+    </details>
     <router-link to="/me" class="tab" :class="{ active: onMe }">
       <UserRound :size="22" aria-hidden="true" />
       <span class="tab-label">我的</span>
@@ -118,6 +127,7 @@ const canWrite = computed(() => session.canWrite.value)
 
 @media (min-width: 1024px) {
   .tabbar {
+    overflow-y: auto;
     inset-block: 0;
     inset-inline-end: auto;
     width: var(--rail-w);
@@ -177,7 +187,10 @@ const canWrite = computed(() => session.canWrite.value)
   .spending-tab .tab-label { font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
   .tab > svg { width: 26px; height: 26px; }
 }
+.work-menu summary { padding: 10px 14px; font-weight: 600; cursor: pointer; }
+.work-menu .tab { padding-left: 32px; }
 @media (max-width: 1023px) {
+  .work-menu { display: none; }
   .tabbar {
     padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
   }

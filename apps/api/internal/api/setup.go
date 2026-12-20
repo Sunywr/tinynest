@@ -88,6 +88,11 @@ func (a *API) registerBookkeeping(mux *http.ServeMux) {
 	a.route(mux, "POST /api/v1/properties/{id}/prepayment", a.handleProperty)
 
 	// Accounts
+	a.route(mux, "GET /api/v1/work/settings", a.workSettings)
+	a.route(mux, "PUT /api/v1/work/settings/{month}", a.saveWork)
+	a.route(mux, "GET /api/v1/work/calendar", a.workMonth)
+	a.route(mux, "PUT /api/v1/work/days/{date}", a.saveWork)
+	a.route(mux, "DELETE /api/v1/work/days/{date}", a.saveWork)
 	a.route(mux, "GET /api/v1/asset-allocation", a.handleAssetAllocation)
 	a.route(mux, "PUT /api/v1/asset-allocation", a.handleAssetAllocation)
 	a.route(mux, "GET /api/v1/accounts", a.handleListAccounts)

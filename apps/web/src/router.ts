@@ -15,6 +15,8 @@ export const router = createRouter({
     { path: '/charts', name: 'charts', component: () => import('./views/ChartsView.vue'), meta: { nav: '图表' } },
     { path: '/charts/spending', name: 'spending', component: () => import('./views/SpendingStructureView.vue'), meta: { nav: '消费结构' } },
     { path: '/assets', name: 'assets', component: () => import('./views/AssetsView.vue'), meta: { nav: '资产' } },
+    { path: '/work/hourly', name: 'hourly', component: () => import('./views/WorkView.vue'), meta: { nav: '时薪计算器' } },
+    { path: '/work/hourly/settings', name: 'work-settings', component: () => import('./views/WorkSettings.vue'), meta: { nav: '工作设置' } },
     { path: '/me', name: 'me', component: () => import('./views/MeView.vue'), meta: { nav: '我的' } },
     { path: '/me/settings', name: 'settings', component: () => import('./views/SettingsView.vue'), meta: { nav: '设置' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },

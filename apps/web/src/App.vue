@@ -83,7 +83,7 @@ onBeforeUnmount(() => {
       <router-view v-slot="{ Component, route: current }">
         <SurfaceTransition name="view" mode="out-in">
           <KeepAlive :include="['BillsView', 'ChartsView', 'SpendingStructureView', 'AssetsView', 'MeView']">
-            <component :is="Component" :key="current.path" />
+            <component :is="Component" :key="current.path.startsWith('/work/') ? current.path + notificationScope : current.path" />
           </KeepAlive>
         </SurfaceTransition>
       </router-view>

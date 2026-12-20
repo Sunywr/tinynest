@@ -70,6 +70,10 @@ var PurgeGroups = []Group{
 		Tables: []string{"properties"},
 	},
 	{
+		Name:   "工作设置、工时和公共日历缓存",
+		Tables: []string{"work_day_records", "work_settings", "work_calendar_years"},
+	},
+	{
 		Name:   "投资估值快照",
 		Note:   "迁移 005 从 pfm 导入的只读市值，不写分录",
 		Tables: []string{"asset_allocation_settings", "investment_return_estimates", "investment_wealth_values", "investment_manual_yields", "investment_history_corrections", "investment_history", "investment_month_end", "investment_dividend_reminders", "investment_operations", "investment_annual_returns", "investment_holdings", "investment_accounts"},
@@ -173,6 +177,7 @@ var deleteOrder = []string{
 	"investment_manual_yields",
 	"investment_history_corrections",
 	"investment_history",
+	"work_day_records", "work_settings", "work_calendar_years",
 	"asset_allocation_settings",
 	"investment_return_estimates",
 	"investment_wealth_values",

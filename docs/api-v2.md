@@ -1,7 +1,7 @@
 # TinyNest V2 · API 契约
 
 > 依据：`apps/api/internal/api/setup.go` 的 `Register` 路由注册、各 handler 实现与 `internal/api/*_test.go`。
-> 契约范围为 **87 条业务路由**（按「方法 + 路径」计，`TestRouteBudget` 实测 `Register wired 87 routes (budget 87)`）。`internal/server` 另注册 `/api/v1/healthz` 与 `/api/v1/readyz`。
+> 当前注册 **105 条业务路由**（按「方法 + 路径」计，`TestRouteBudget` 实测 `Register wired 105 routes (budget 105)`）。`internal/server` 另注册 `/api/v1/healthz` 与 `/api/v1/readyz`。
 > 信用卡还款计划与投资估值不是新路由，而是 `GET /accounts?include=credit_debt,investments` 的可选投影；`include` 接受空值、`credit_debt`、`investments` 或逗号组合。
 > 账单邮箱、绑卡、预览、同步、只读对账、待补明细占位与账单明细补录共 13 条路由见 §11：其中 11 条只读账本、不写分录，只有 `POST /accounts/{id}/credit-statement-placeholder`（生成「待补明细」占位流水）与 `POST /accounts/{id}/statement-detail-import`（把银行明细里的消费行入账）会写入账本。
 
@@ -423,3 +423,35 @@
 - `GET /api/v1/asset-allocation` 返回当前家庭的 `{ settings, revision }`。未保存时为 `{ "settings": null, "revision": 0 }`。
 - `PUT /api/v1/asset-allocation` 接收相同结构，保存分类、目标比例、偏离阈值及手填资产。请求携带读取到的版本，保存成功后版本递增。版本已变化时返回 `409 allocation_conflict`。只读成员只能读取。
 - 原先有浏览器本地配置的成员首次打开资产页时，若家庭尚未保存配置，页面会自动上传旧配置。之后各设备在打开或刷新资产页时读取家庭配置。
+
+## 工作与时薪计算器
+
+统一前缀 `/api/v1/work`，要求会话，写操作校验 CSRF。家庭和用户从会话取得，管理员不能代查。所有金额为整数分，日期按上海时区。期间以路径为准。首次写 revision 为 0，更新和恢复排班带上最近读取的 revision。冲突返回 409 `work_conflict`，非法日期、未来实录、班次或金额返回 400。
+
+| 方法与路径 | 约定 |
+| --- | --- |
+| GET /settings | 返回 today 和按生效月倒序的 items。 |
+| PUT /settings/{month} | 保存 YYYY-MM 的配置并返回新版列表。生效至下一版本之前，保留手动记录。 |
+| GET /calendar?month=YYYY-MM | 返回 month、today、有效 rule、days 及统计。尚未配置时仅返回 month 与 today。 |
+| PUT /days/{date} | 以 YYYY-MM-DD 为上班日，保存一条覆盖，返回该月日历。 |
+| DELETE /days/{date}?revision=N | 恢复默认排班并返回该月日历，不删除账本流水。 |
+
+配置示例
+
+```json
+{"revision":0,"salary_minor":1500000,"before_tax":false,"mode":"five","mask":31,"anchor":"2026-12-14","long":true,"shift":{"start":540,"end":1080,"next":false,"breaks":[[720,780],[1080,1110]]}}
+```
+
+mode 的 five、six、alternate、custom 依次表示双休、单休、大小周、自定义。mask 的最低位是周一。大小周的 anchor 是参考周周一，long 为真时该周上六天。班次使用午夜起的分钟数，next 表示次日下班，最长 24 小时。休息段按每日重复，结束早于开始视为跨夜，取与班次相交部分的并集。税前税后仅作标注。
+
+每日实录示例
+
+```json
+{"revision":0,"kind":"extra","pay_minor":80000,"shift":{"start":540,"end":1080,"next":false,"breaks":[[720,780]]}}
+```
+
+先用常规排班，再叠加放假与补班，最后应用手动覆盖。work 计入计划和工时，extra 仅计入工时及额外收入，rest 移除计划且工时、额外收入归零。一个日期只计一次。days 逐日包含 date、label、planned、minutes、record。fetched 为缓存更新时间，0 表示无有效缓存。
+
+- static_minor 按月薪乘 12，除以 52 周及每周平均净工时。大小周按 5.5 天。
+- actual_minor 将月薪按已过计划日 passed 占全月计划日 planned 的比例折算，加上累计额外收入 extra_minor，再除以累计实际工时。minutes 是累计分钟，含今天。缺少记录的计划日按标准班次估算，estimated 表示估算天数。
+- forecast_minor 用月薪加累计额外收入除以累计与剩余工时之和。left 是剩余计划分钟。除数为零时省略相应结果。按整数比运算，显示时薪时四舍五入到分。
