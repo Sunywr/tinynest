@@ -107,7 +107,7 @@
   box-shadow: inset 0 0 0 2px var(--primary-deep);
   font-weight: 700;
 }
-.work-page :is(a, [role='alert']) {
+.work-page [role='alert'] {
   color: #924839;
 }
 .work-page .save {

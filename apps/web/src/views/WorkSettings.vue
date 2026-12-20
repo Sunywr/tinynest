@@ -5,6 +5,7 @@ import { request } from '../services/api'
 import { formatMinor, parseMinor, today } from '../services/format'
 import { amount, copy, duration, guardDraft, modes, net, rate, weekDays, type Rule } from '../services/work'
 import WorkShift from '../components/WorkShift.vue'
+import WorkTabs from '../components/WorkTabs.vue'
 import './work.css'
 const route = useRoute(),
   router = useRouter()
@@ -14,7 +15,6 @@ const items = ref<Rule[]>([]),
   error = ref(''),
   salary = ref('')
 const rule = ref<Rule>()
-const back = computed(() => ({ path: '/work/hourly', query: { month: original || rule.value?.month } }))
 const { clean, leave } = guardDraft(() => [rule.value, salary.value], busy)
 const cents = computed(() => parseMinor(salary.value) || 0)
 const valid = computed(
@@ -105,10 +105,7 @@ init()
 </script>
 <template>
   <div class="work-page">
-    <header>
-      <h2>工作设置</h2>
-      <router-link :to="back">返回时薪计算器</router-link>
-    </header>
+    <WorkTabs :month="original || rule?.month" />
     <p v-if="error" role="alert">{{ error }}</p>
     <fieldset v-if="rule" class="layout" :disabled="busy">
       <div>

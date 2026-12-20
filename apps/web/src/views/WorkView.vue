@@ -16,6 +16,7 @@ import {
   type Entry,
 } from '../services/work'
 import WorkShift from '../components/WorkShift.vue'
+import WorkTabs from '../components/WorkTabs.vue'
 import './work.css'
 const route = useRoute(),
   router = useRouter()
@@ -143,10 +144,7 @@ read(/^\d{4}-(0[1-9]|1[0-2])$/.test(month.value) ? month.value : '')
 </script>
 <template>
   <div class="work-page">
-    <header>
-      <h2>时薪计算器</h2>
-      <router-link :to="{ path: '/work/hourly/settings', query: { month } }">工作设置</router-link>
-    </header>
+    <WorkTabs :month="month" />
     <div class="line" v-if="data">
       <button :disabled="busy || month === '1900-01'" @click="read(shiftMonth(month, -1))">上一月</button>
       <b>{{ monthLabel(month) }}</b

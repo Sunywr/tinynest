@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { ChartNoAxesCombined, ClipboardList, ImagePlus, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
+import { BriefcaseBusiness, ChartNoAxesCombined, ClipboardList, ImagePlus, PieChart, Plus, UserRound, Wallet } from 'lucide-vue-next'
 import { useSession } from '../composables/useSession'
 
 const emit = defineEmits<{ entry: []; receipt: [] }>()
@@ -53,10 +53,10 @@ const canWrite = computed(() => session.canWrite.value)
       <Wallet :size="22" aria-hidden="true" />
       <span class="tab-label">资产</span>
     </router-link>
-    <details v-if="desktop" class="work-menu" open>
-      <summary>工作</summary>
-      <router-link to="/work/hourly" class="tab" :class="{active: route.path.startsWith('/work/')}">时薪计算器</router-link>
-    </details>
+    <router-link v-if="desktop" to="/work/hourly" class="tab" :class="{ active: route.path.startsWith('/work/') }">
+      <BriefcaseBusiness :size="22" aria-hidden="true" />
+      <span class="tab-label">工作</span>
+    </router-link>
     <router-link to="/me" class="tab" :class="{ active: onMe }">
       <UserRound :size="22" aria-hidden="true" />
       <span class="tab-label">我的</span>
@@ -187,10 +187,7 @@ const canWrite = computed(() => session.canWrite.value)
   .spending-tab .tab-label { font-size: clamp(12px, 3.6vw, 14px); white-space: nowrap; }
   .tab > svg { width: 26px; height: 26px; }
 }
-.work-menu summary { padding: 10px 14px; font-weight: 600; cursor: pointer; }
-.work-menu .tab { padding-left: 32px; }
 @media (max-width: 1023px) {
-  .work-menu { display: none; }
   .tabbar {
     padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
   }
